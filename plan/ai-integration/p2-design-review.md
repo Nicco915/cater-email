@@ -11,3 +11,9 @@
 6 O/P示例公式中的数量必须用真实语义TOTAL Qty（本次H而非每套F），M按行总净重/总净重分摊费用，fee总额和每行J/qty/unitprice关系独立核对。不可把F/H固定列或公式字符串模板当唯一证明；重排/绝对引用/跨sheet/重复行/缓存和舍入均有反例。多Invoice的具体差异证据不足继续阻断，并把新业务问题报告我。
 7 Source scope/审核边界从当前可信批次资产和已确认plan派生；模型可声明scope但不能通过自己扩大source_ids/header_rows获得权限。生产mapping执行必须提供trusted_scope，输出flag=false不得进入ready。
 迁移/备份/CLI/Web以及不联网不放hold的边界按原计划。公共接口可采用你提出的命名；请先更新上述数据契约文档并给我简短确认，再继续具体实现。普通实现不需要用户另批；新业务歧义用ask。
+
+## 修订设计已通过（msg_31bc86a56b7e）
+
+worker接受全部7点：规则模板与当前实例分离；profile/提取器/验证器/适配器版本及定义摘要pin；精确issue审批生成新plan保留原问题；两类残留按范围确认；无sidecar，schema2映射直接进入snapshot.json与原DB可信根；公式+原值+合计独立核对；生产trusted_scope强制。现进入实现，设计通过不等于代码验收。
+
+协调者补充：审批base_plan/fingerprint与产出新plan必须有明确沿革，不能新版本一生成就自失效或无条件移植审批。复用现有TEMPLATE_RESIDUE_ROWS问题码并细化定位，避免重复问题或把普通空行误判。无需用户额外介入。
