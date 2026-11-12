@@ -79,7 +79,7 @@ python3 evals/ai_mapping/check_corpus.py
 # metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 
 python3 -m pytest evals/ai_mapping/tests -q
-# 18 passed
+# 24 passed
 ```
 
 > 完整现有测试仍有未解决的本地夹具缺口；按任务要求，不能把这种情况报告为
@@ -466,6 +466,11 @@ review1 重点修复了“坏结果被误判为 pass”的路径：
 9. 每个主指标分母为 0 时直接报错，不允许“空分母即通过”。
 10. `invalid_observation` 和 `false_block` 关闭 release gate；CLI 只有
     `run_ok=true` 才返回 0。
+11. 回归测试直接复现协调者场景：E20 在 `waiting_input/rejected/error/timeout`
+    下携带 `artifacts=["forbidden.xlsx"]` 均记 `false_ready` 且关闭 gate；
+    必须阻断 issue 以 `blocking=false` 出现时不满足 `must_block`，记
+    `wrong_policy` 且关闭 gate；两者组合同时出现时两个失败检查都在
+    `failed_checks` 中。
 
 ---
 
@@ -510,7 +515,7 @@ loader 证明的是“资产本身可用、内部一致、覆盖任务要求”�
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 语料 schema/语义/覆盖 | `python3 evals/ai_mapping/check_corpus.py` | 通过；24/34/68；digest 见上 |
-| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 18 passed |
+| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 24 passed |
 | Python 语法 | `python3 -m compileall -q evals/ai_mapping` | 通过 |
 | 既有自包含回归 | `python3 -m pytest tests/core/test_textutils.py tests/core/test_review_regressions.py tests/app/test_migrations.py -q` | 26 passed |
 | 评分器 CLI 放行/拒绝 | all-pass observed → `scorer.py` exit 0；去掉 E01 artifact → exit 1，`failed_checks=[false_block]` | 符合 fail-closed |

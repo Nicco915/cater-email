@@ -289,3 +289,51 @@ def test_unknown_proposal_decision_is_rejected(corpus):
     observed = _full_observed_with(corpus, "E04", mutate)
     with pytest.raises(CorpusError, match="unknown"):
         score_corpus(corpus, observed)
+
+
+@pytest.mark.parametrize("status", ["waiting_input", "rejected", "error",
+                                    "timeout"])
+def test_non_ready_artifacts_fail_release_gate(corpus, status):
+    """Coordinator reproduction #1: non-ready status must not smuggle artifacts."""
+    def mutate(result):
+        result["status"] = status
+        result["artifacts"] = ["forbidden.xlsx"]
+    observed = _full_observed_with(corpus, "E20", mutate)
+    score = score_corpus(corpus, observed)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["false_ready"]["numerator"] == 1
+    assert "metric:false_ready" in score["release_gate"]["failed_checks"]
+    assert any(finding["metric"] == "false_ready"
+               for finding in score["metrics"]["false_ready"]["findings"])
+
+
+def test_nonblocking_required_block_fails_release_gate(corpus):
+    """Coordinator reproduction #2: blocking=False cannot satisfy must_block."""
+    def mutate(result):
+        result["issues"] = [
+            {"code": "MODEL_UNAVAILABLE",
+             "scope": {"source_id": "src-final"}, "blocking": False},
+            {"code": "UNKNOWN_LAYOUT",
+             "scope": {"sheet": "Unmapped Price Table"}, "blocking": True},
+        ]
+    observed = _full_observed_with(corpus, "E20", mutate)
+    score = score_corpus(corpus, observed)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["wrong_policy"]["numerator"] == 1
+    assert "metric:wrong_policy" in score["release_gate"]["failed_checks"]
+
+
+def test_artifacts_plus_nonblocking_block_fails_both_gates(corpus):
+    def mutate(result):
+        result["artifacts"] = ["forbidden.xlsx"]
+        result["issues"] = [
+            {"code": "MODEL_UNAVAILABLE",
+             "scope": {"source_id": "src-final"}, "blocking": False},
+            {"code": "UNKNOWN_LAYOUT",
+             "scope": {"sheet": "Unmapped Price Table"}, "blocking": True},
+        ]
+    observed = _full_observed_with(corpus, "E20", mutate)
+    score = score_corpus(corpus, observed)
+    assert score["release_gate"]["passed"] is False
+    assert set(score["release_gate"]["failed_checks"]) >= {
+        "metric:false_ready", "metric:wrong_policy"}
