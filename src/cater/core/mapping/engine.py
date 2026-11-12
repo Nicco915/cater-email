@@ -95,6 +95,11 @@ def _classify_total_row(row_cells, consumed_ids: set) -> bool:
     return True
 
 
+def _norm_header_alias(text: Any) -> str:
+    """表头别名归一：小写 + 空白折叠（空格/制表/换行统一）。"""
+    return " ".join(str(text).lower().split())
+
+
 def _verify_header_row(row_cells, consumed_ids: set) -> tuple[bool, str]:
     """程序验证声明的表头行是否真像表头（独立可信边界）。
 
@@ -495,18 +500,53 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                    "按 incomplete_reasons 补齐材料或拆分后重提"))
 
     # 3c) 可信票域边界（应用接线前为可选；提供即强制）
+    # trusted_scope.boundaries 是可信调用方（源自已复核计划）显式
+    # 授权的表头行边界：{region_id: {"header_rows": [int, ...]}}。
+    # 授权只对本集合内的来源生效（scope-bound），且结构非法即阻断——
+    # 它来自调用方参数而非提案，模型无法在提案里复制一份来冒用。
+    allowed_scope_sources: set = set()
+    authorized_boundaries: dict[str, set] = {}
+    scope_problems: list = []
     if trusted_scope is not None:
-        allowed = set(trusted_scope.get("source_ids") or [])
-        over = sorted(s for s in scope_sources if s not in allowed)
-        _norm(v, Check(rule_id="TRUSTED_SCOPE",
-                       status="pass" if not over else "fail",
-                       blocking=True,
-                       observed=None if not over else over,
-                       reason="" if not over else
-                       "candidate_scope 越出可信调用方允许的票域"
-                       "（模型自行扩大来源不构成授权）",
-                       action="" if not over else
-                       "由可信调用方在 trusted_scope 中显式授权"))
+        allowed_scope_sources = set(trusted_scope.get("source_ids") or [])
+        over = sorted(s for s in scope_sources if s not in allowed_scope_sources)
+        if over:
+            scope_problems.append(
+                "candidate_scope 越出可信调用方允许的票域："
+                + ", ".join(over))
+        raw_b = trusted_scope.get("boundaries")
+        if raw_b is not None:
+            if not isinstance(raw_b, dict):
+                scope_problems.append(
+                    "trusted_scope.boundaries 必须是"
+                    " {region_id: {header_rows: [int]}} 结构")
+            else:
+                for rid, spec in raw_b.items():
+                    rows_v = spec.get("header_rows") \
+                        if isinstance(spec, dict) else None
+                    bad = (not isinstance(rid, str)
+                           or not isinstance(rows_v, list)
+                           or any(isinstance(r, bool)
+                                  or not isinstance(r, int)
+                                  or r < 1 or r > 1_000_000
+                                  for r in rows_v))
+                    if bad:
+                        scope_problems.append(
+                            f"trusted_scope.boundaries[{rid!r}] 结构非法"
+                            "（需要 header_rows: 1..1000000 的整数数组）")
+                    else:
+                        authorized_boundaries.setdefault(rid, set()).update(
+                            rows_v)
+    _norm(v, Check(rule_id="TRUSTED_SCOPE",
+                   status="pass" if not scope_problems else "fail",
+                   blocking=True,
+                   observed=None if not scope_problems else scope_problems,
+                   reason="" if not scope_problems else
+                   "candidate_scope 越出可信调用方允许的票域，或"
+                   " trusted_scope.boundaries 结构非法（模型自行扩大来源"
+                   "不构成授权）",
+                   action="" if not scope_problems else
+                   "由可信调用方在 trusted_scope 中显式授权"))
 
     # 4) 完整性：截断区域不得作为映射依据
     truncated = sorted(r for r in touched_regions
@@ -593,6 +633,28 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 末行）。可信上界 = 区域已用行，遇到 TOTAL 行结束明细块。范围
     # 内有内容但未归属、未排除的行一律阻断（不猜测删行）。
     identity_field = _identity_field(proposal)
+    # 语义表头别名表（版本化受控词表）：模型声明的 header 文本必须
+    # 命中其映射字段在 profile 注册的别名，未知文本不构成可信明细
+    # 边界。identity_links 的辅助身份字段（如 part_code_supp）语义上
+    # 等同身份字段，共用其别名。
+    profile = _primary_profile(proposal)
+    _alias_table = {} if profile is PROFILE_UNKNOWN else \
+        (profile.get("header_aliases") or {})
+    _link_aux: set = set()
+    for _lk in proposal.identity_links:
+        _lf, _rf = _lk["left"]["field"], _lk["right"]["field"]
+        if _lf == identity_field and _rf != identity_field:
+            _link_aux.add(_rf)
+        elif _rf == identity_field and _lf != identity_field:
+            _link_aux.add(_lf)
+
+    def _aliases_for(field: str):
+        target = identity_field if field in _link_aux else field
+        aliases = _alias_table.get(target)
+        if aliases is None:
+            return None  # 未知语义：无独立确认不得作为可信边界
+        return {_norm_header_alias(a) for a in aliases}
+
     unexplained: dict[str, list] = {}
     boundary_problems: list = []
     total_mismatches: list = []
@@ -606,13 +668,13 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
             region = resolver.regions.get(region_id)
             if region is None:
                 continue
-            declared_headers = {
+            declared_headers = sorted({
                 m["op"]["column"]["header_row"]
                 for m in proposal.field_mappings
                 if m["op"].get("op") == OP_COLUMN
                 and m["op"].get("region") == region_id
                 and m["op"].get("column", {}).get("kind") == "header"
-                and isinstance(m["op"]["column"].get("header_row"), int)}
+                and isinstance(m["op"]["column"].get("header_row"), int)})
             consumed = {item.row for item in items
                         if item.raw not in (None, "")}
             consumed_ids = {normalize_identifier(i.raw) for i in items
@@ -622,20 +684,48 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                 if ex["region"] == region_id:
                     excluded.update(ex["rows"])
             rows_map = resolver._rows.get(region_id, {})
-            # 声明表头必须经过程序验证（独立可信边界）：数据型行、
-            # 含消费身份值的行、晚于明细行的“表头”都不能缩小覆盖。
+            # 调用方授权的表头行（源自已复核计划，scope-bound：只对
+            # 可信来源集合内的区域生效）。
+            authorized = authorized_boundaries.get(region_id, set()) \
+                if region.source_id in allowed_scope_sources else set()
+            # 声明表头必须经过程序验证（独立可信边界）：结构性检查
+            # （数据型行/含消费身份值/晚于明细行）+ 语义确认（声明
+            # 文本必须是映射字段的已注册别名，或调用方显式授权的行）。
+            # 启发式“看起来像表头”不构成边界：文本丰富的数据行
+            # 被声明为表头时会在此被拦下，回退全区域覆盖后未归属
+            # 内容行由 ROW_COVERAGE 阻断，杜绝静默丢行。
             verified_headers = set()
-            for h in sorted(declared_headers):
+            for h in declared_headers:
                 ok, why = _verify_header_row(rows_map.get(h, []),
                                              consumed_ids)
                 if ok and consumed and h < min(consumed):
-                    verified_headers.add(h)
-                else:
-                    if ok:
-                        why = "声明表头行晚于或等于明细行（边界冲突）"
-                    boundary_problems.append({"region": region_id,
-                                              "header_row": h,
-                                              "reason": why})
+                    if h in authorized:
+                        verified_headers.add(h)
+                        continue
+                    specs = [
+                        (m["field"], m["op"]["column"].get("text"))
+                        for m in proposal.field_mappings
+                        if m["op"].get("op") == OP_COLUMN
+                        and m["op"].get("region") == region_id
+                        and m["op"].get("column", {}).get("kind") == "header"
+                        and m["op"]["column"].get("header_row") == h]
+                    bad = [f for f, text in specs
+                           if _aliases_for(f) is None
+                           or _norm_header_alias(text) not in _aliases_for(f)]
+                    if bad:
+                        why = ("声明表头未通过语义确认：字段 "
+                               + ", ".join(sorted(bad))
+                               + " 的表头文本不在已注册别名内"
+                                 "（未知语义，无独立确认不得作为"
+                                 "可信边界）")
+                    else:
+                        verified_headers.add(h)
+                        continue
+                elif ok:
+                    why = "声明表头行晚于或等于明细行（边界冲突）"
+                boundary_problems.append({"region": region_id,
+                                          "header_row": h,
+                                          "reason": why})
             if verified_headers:
                 floor = max(verified_headers) + 1
             else:

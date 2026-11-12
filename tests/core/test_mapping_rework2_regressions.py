@@ -386,3 +386,201 @@ def test_adjusted_exponent_bounds_accept_normal():
     assert parse_finite_decimal("999999999999999.9") is not None
     assert parse_finite_decimal("1e16") is None       # 超量级
     assert parse_finite_decimal("1e-51") is None      # 低于指数下界
+
+
+# ----------------------------------------------------------------------
+# 返工 3：语义表头边界（启发式“像表头”不构成可信边界）
+# ----------------------------------------------------------------------
+
+def test_text_rich_product_row_declared_header_blocked(tmp_path):
+    """三审复现：row8=('SYN-A',2,10)+可选文本列（Filter/CN/Notes/BOX），
+    rows 全部裁成 9..9，身份列声明 header_row=8 text='SYN-A'。该行
+    文本多于数值、身份值未被消费——旧 _verify_header_row 会放行，
+    row 8 被静默丢弃。现在声明文本不是已注册别名 → 语义确认失败 →
+    HEADER_BOUNDARY + 全区域回退 ROW_COVERAGE 阻断。"""
+    path = tmp_path / "text_rich.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10), ("SYN-B", 3, 20)],
+                   extra={"D8": "Filter", "E8": "CN",
+                          "F8": "Notes", "G8": "BOX"})
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 9, "last": 9})
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 9, "last": 9}
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "SYN-A", "header_row": 8}
+    v = validate_mapping(bundle, p)
+    assert v.check("HEADER_BOUNDARY").status == "fail"
+    assert v.check("ROW_COVERAGE").status == "fail"
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+def test_header_alias_of_wrong_field_rejected(tmp_path):
+    """把别的字段的注册别名声明到身份列上（part_code 声明 text='Qty'）
+    → 字段锚定的别名核验失败，不得借用受控词表里的任意词条。"""
+    bundle, p = _bundle_with_rows(
+        tmp_path, [("SYN-A", 2, 10.5), ("SYN-B", 3, 4.25)])
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "Qty", "header_row": 7}
+    # 让第 7 行 A 列真的含 "Qty"，保证 REFS_RESOLVE 能解析（表头冲突
+    # 防线在解析层），单纯考验语义边界层
+    v = validate_mapping(bundle, p)
+    # 解析层可能因多候选/表头冲突先阻断；无论哪层，必须 blocking
+    assert v.blocking
+
+
+def test_unregistered_field_header_not_trusted(tmp_path):
+    """profile 未注册别名的字段（无语义确认可能）声明为表头 →
+    该边界不可信；即便该行其余结构像表头，也不缩小覆盖。"""
+    path = tmp_path / "unreg.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10.5), ("SYN-B", 3, 4.25)])
+    wb = openpyxl.load_workbook(path)
+    ws = wb[SHEET]
+    ws["D7"] = "Cert No"
+    ws["D8"] = "C-1"
+    ws["D9"] = "C-2"
+    wb.save(path)
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 9, "last": 9})
+    p["field_mappings"].append({
+        "field": "cert_no", "role": "detail",
+        "op": {"op": "column", "region": region.region_id,
+               "column": {"kind": "header", "text": "Cert No",
+                          "header_row": 7},
+               "rows": {"kind": "explicit", "first": 9, "last": 9}}})
+    v = validate_mapping(bundle, p)
+    assert v.blocking
+    hb = v.check("HEADER_BOUNDARY")
+    if hb.status == "fail":
+        assert "cert_no" in str(hb.observed)
+    # 至少 ROW_COVERAGE 在全区域回退下检出第 8 行未归属
+    assert v.check("ROW_COVERAGE").status == "fail"
+
+
+def test_unknown_header_semantics_block_even_with_full_coverage(tmp_path):
+    """未知语义的声明表头一律阻断，与是否丢行无关：即使 rows 恰好
+    覆盖全部内容行（无静默丢行），模型自选的未注册表头文本也不构成
+    可信边界——fail closed，模型应改用 index 定位或注册别名。"""
+    path = tmp_path / "full_cov.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10), ("SYN-B", 3, 20)],
+                   extra={"D8": "Filter", "E8": "CN",
+                          "F8": "Notes", "G8": "BOX"})
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 8, "last": 9})
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 8, "last": 9}
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "SYN-A", "header_row": 8}
+    v = validate_mapping(bundle, p)
+    assert v.check("HEADER_BOUNDARY").status == "fail"
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+    # 对照：同一工作簿改用 index 定位（无语义声明）即通过
+    p2 = _proposal(bundle, region,
+                   identity_rows={"kind": "explicit", "first": 8, "last": 9})
+    v2 = validate_mapping(bundle, p2)
+    assert not v2.blocking, [c.reason for c in v2.checks if c.status == "fail"]
+    out = build_standard_records(bundle, p2)
+    assert sorted(r["record_key"] for r in out["records"]) == \
+        ["SYN-A", "SYN-B"]
+
+
+def test_caller_authorized_boundary_accepts_declared_header(tmp_path):
+    """可信调用方显式授权边界（源自已复核计划）：trusted_scope.
+    boundaries 授权该行后，声明表头即便文本不在注册别名内也通过；
+    授权来自调用方参数而非提案，模型无法在提案里伪造。"""
+    path = tmp_path / "auth.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10), ("SYN-B", 3, 20)],
+                   extra={"D8": "Filter", "E8": "CN",
+                          "F8": "Notes", "G8": "BOX"})
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 9, "last": 9})
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 9, "last": 9}
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "SYN-A", "header_row": 8}
+    src = bundle.sources[0].source_id
+    scope = {"source_ids": [src],
+             "boundaries": {region.region_id: {"header_rows": [8]}}}
+    v = validate_mapping(bundle, p, trusted_scope=scope)
+    assert not v.blocking, [c.reason for c in v.checks if c.status == "fail"]
+    out = build_standard_records(bundle, p, trusted_scope=scope)
+    assert [r["record_key"] for r in out["records"]] == ["SYN-B"]
+
+
+def test_caller_authorization_scope_bound_to_trusted_sources(tmp_path):
+    """授权只对可信来源集合内的区域生效：source_ids 不含该区域来源
+    时，boundaries 授权不生效，语义边界仍不可信 → 阻断。"""
+    path = tmp_path / "scoped.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10), ("SYN-B", 3, 20)],
+                   extra={"D8": "Filter", "E8": "CN",
+                          "F8": "Notes", "G8": "BOX"})
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 9, "last": 9})
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 9, "last": 9}
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "SYN-A", "header_row": 8}
+    scope = {"source_ids": ["src_not_this_ticket"],
+             "boundaries": {region.region_id: {"header_rows": [8]}}}
+    v = validate_mapping(bundle, p, trusted_scope=scope)
+    assert v.blocking  # TRUSTED_SCOPE 越域 + 边界不可信，双重阻断
+
+
+def test_malformed_caller_boundaries_rejected(tmp_path):
+    """trusted_scope.boundaries 结构非法（行号非整数/越界）→
+    TRUSTED_SCOPE 阻断，不允许含糊授权。"""
+    bundle, p = _bundle_with_rows(
+        tmp_path, [("SYN-A", 2, 10.5), ("SYN-B", 3, 4.25)])
+    src = bundle.sources[0].source_id
+    bad_scopes = [
+        {"source_ids": [src], "boundaries": "not-a-dict"},
+        {"source_ids": [src],
+         "boundaries": {bundle.regions[0].region_id: {"header_rows": ["8"]}}},
+        {"source_ids": [src],
+         "boundaries": {bundle.regions[0].region_id: {"header_rows": [0]}}},
+        {"source_ids": [src],
+         "boundaries": {bundle.regions[0].region_id: {"header_rows": [True]}}},
+    ]
+    for scope in bad_scopes:
+        v = validate_mapping(bundle, p, trusted_scope=scope)
+        assert v.check("TRUSTED_SCOPE").status == "fail", scope
+        assert v.blocking
+
+
+def test_late_header_with_optional_fields_below_blocked(tmp_path):
+    """“晚表头+可选列”组合伎俩：表体中部文本丰富的行被声明为
+    header_row 并配合 first=last 裁剪——语义确认失败 + 全区域回退
+    双重阻断，未被消费的可选列内容不得静默消失。"""
+    path = tmp_path / "late_opt.xlsx"
+    _write_invoice(path, [("SYN-A", 2, 10), ("SYN-B", 3, 20)])
+    wb = openpyxl.load_workbook(path)
+    ws = wb[SHEET]
+    ws["D8"] = "Air Filter"; ws["E8"] = "CN"     # row 8 可选字段
+    ws["D9"] = "Oil Filter"; ws["E9"] = "DE"
+    wb.save(path)
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _proposal(bundle, region,
+                  identity_rows={"kind": "explicit", "first": 9, "last": 9})
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 9, "last": 9}
+    # 声明第 8 行（文本丰富的明细行）为身份列表头
+    p["field_mappings"][0]["op"]["column"] = {
+        "kind": "header", "text": "SYN-A", "header_row": 8}
+    v = validate_mapping(bundle, p)
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)

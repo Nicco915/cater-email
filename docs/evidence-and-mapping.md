@@ -58,7 +58,8 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 `evidence_refs`/`reason`/`action`）。任何 blocking 失败即不可适配。
 `trusted_scope`（可选）是可信调用方允许的票域来源集合：candidate_scope
 由模型声明，模型自行扩大 source_ids 不构成授权；应用接线前必须由
-可信调用方提供。
+可信调用方提供。`trusted_scope.boundaries` 可携带已复核计划授权的
+表头行（见上“覆盖边界”），结构非法或越出 source_ids 即阻断。
 
 | check | 阻断 | 防线 |
 |---|---|---|
@@ -72,7 +73,7 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 | PROFILE_KNOWN | 是 | 必须恰好一个已实现 profile、参数在受控白名单内 |
 | REFS_RESOLVE | 是 | 空单元格引用、表头缺失/多候选冲突 |
 | FORMULA_CACHE | 是 | 缓存缺失公式被当作取值依据 |
-| HEADER_BOUNDARY | 是 | 声明的表头行必须经过程序验证（文本为主、无消费身份值、早于明细行）；未通过即阻断 |
+| HEADER_BOUNDARY | 是 | 声明的表头行必须经过程序验证：结构（文本为主、无消费身份值、早于明细行）+ 语义（声明文本是映射字段的已注册别名，或调用方在 trusted_scope.boundaries 显式授权的行） |
 | ROW_COVERAGE | 是 | 可信明细边界（验证表头行/全区域回退、TOTAL 结束）内有内容但未归属/未排除行 |
 | TOTAL_CONSISTENCY | 是 | TOTAL 行数量列与明细合计独立核对，不符即阻断 |
 | EXCLUSIONS_REVIEW | 是 | 提案排除声明未经独立 review（P2 接入） |
@@ -80,17 +81,41 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 | IDENTITY_LINK | 是 | 真实 join：按身份保序配对，集合/数量不一致、重复身份值（含相等多重性）即拒绝 |
 | FIELD_TYPES | 是 | 逐身份行必填 + 数值 finite/合理量级（≤1e15、指数 [-50,15]，拒 NaN/Inf/bool/微小指数） |
 
-覆盖边界（第二轮返工加固）：ROW_COVERAGE 的可信下界只来自
-**程序验证通过**的声明表头行（`_verify_header_row`：≥2 非空、文本
-多于数值、不含已消费身份值、且早于明细行）。伪造表头（把数据行
-声明为 header）在此被拦下；未通过/未声明任何表头行时，唯一可信
-解释是全区域逐行覆盖——模型把 first/last 裁成 9..9 丢下第 8 行
-内容仍被检出并阻断。可信上界为区域已用行；TOTAL 行由
-`_classify_total_row` 独立分类（含数值 + total 标签 + 不含消费身份
-值），结束明细块后进入尾注区；“Total …”开头的品名描述因含真实
-身份值不会被误判为终结行。TOTAL 之后的第二个数据型业务区域首版
-显式拒绝（不支持多区域表拼接）。任何 bundle 全局 incomplete 由
-GLOBAL_COVERAGE fail-closed 拦截。
+覆盖边界（第二轮/第三轮返工加固）：ROW_COVERAGE 的可信下界只来自
+**程序验证通过**的声明表头行。验证分两层：
+
+1. **结构层** `_verify_header_row`：≥2 非空、文本多于数值、不含已
+   消费身份值、且早于明细行。启发式“看起来像表头”到此为止——
+   文本丰富的数据行（如带 Filter/CN/Notes/BOX 可选列的品名行）
+   在结构层可能通过，但不足以构成可信边界。
+2. **语义层**：声明的表头文本必须命中映射字段在 profile 注册的
+   受控别名表（`header_aliases`，版本化词表，小写+空白归一匹配；
+   identity_links 的辅助身份字段如 `part_code_supp` 共用身份字段
+   别名）。模型自选的任意字面量（哪怕恰好等于某行的产品值）不
+   构成语义边界；未注册别名的字段（无语义确认可能）同理。
+   未知语义一律阻断（HEADER_BOUNDARY），与是否丢行无关——模型
+   应改用 `index` 列定位或注册别名。
+
+另一独立确认路径：可信调用方在 `trusted_scope.boundaries`
+（`{region_id: {"header_rows": [int]}}`，源自已复核计划）中显式
+授权的行可豁免别名要求（结构层仍生效）。授权来自调用方参数而非
+提案，模型无法在提案里复制冒用；授权只对 `source_ids` 内的区域
+生效（scope-bound），结构非法即 TRUSTED_SCOPE 阻断。
+
+伪造/未确认的表头边界被拦下后回退全区域覆盖：first/last 裁剪
+丢下任何有内容的行都由 ROW_COVERAGE 检出阻断，杜绝静默丢行。
+未声明任何表头行时唯一可信解释同样是全区域逐行覆盖。可信上界
+为区域已用行；TOTAL 行由 `_classify_total_row` 独立分类（含数值 +
+total 标签 + 不含消费身份值），结束明细块后进入尾注区；“Total …”
+开头的品名描述因含真实身份值不会被误判为终结行。TOTAL 之后的
+第二个数据型业务区域首版显式拒绝（不支持多区域表拼接）。任何
+bundle 全局 incomplete 由 GLOBAL_COVERAGE fail-closed 拦截。
+
+**独立使用 vs 应用接线边界**：standalone 验证（无 trusted_scope）
+只接受 profile 注册别名可确认的语义表头，未知布局一律阻断——
+宁可误拦不可误放。应用接线后由可信调用方提供 trusted_scope
+（票域来源 + 已复核的边界授权），此时经确认的边界可用非别名文本
+声明。两条路径下静默丢行都不可能：未确认边界回退全区域覆盖。
 
 重复料号（E 初审关注点）：默认阻断；确认真实多行后提案声明
 `identity_strategy="row_keyed"`，验证放行（非阻断记录），适配器按
@@ -112,7 +137,9 @@ join），适配器报 `LINK_AMBIGUOUS_REGION` 阻断，不得静默取第一个
 ## 4. 标准记录适配器（P1.5）
 
 `build_standard_records(bundle, proposal, *, validation=None,
-trusted_scope=None)`：
+trusted_scope=None)`：`trusted_scope` 语义与 validate_mapping 一致
+（票域来源 + 可选 boundaries 边界授权），原样透传，standalone 模式
+（无 trusted_scope）仅接受注册别名可确认的语义表头。
 
 - **总是重新校验**：调用方传入的 ValidationResult 不是审批凭据——
   伪造 digest、空 checks、跨 bundle 复用、同 proposal_id 改映射后
@@ -174,7 +201,11 @@ from cater.core.mapping import (MappingProposal, parse_proposal,
 ## 6. 已知限制（如实声明）
 
 - 表头候选是启发式定位候选，不构成“这就是表头”的事实；语义列定位
-  由映射的 `header` 引用在验证期复核。
+  由映射的 `header` 引用在验证期复核（结构 + 注册别名/调用方授权
+  两层确认，见 §3 覆盖边界）。
+- 声明表头只信任 profile 注册别名（`header_aliases`）或调用方授权
+  边界：别名表外的新表头词汇在 standalone 模式一律阻断，需要时
+  按版本化流程扩充 profile 词表（不接受模型临时自定义）。
 - 排除（exclusions）本阶段一律阻断等待 review；review 对象与
   registry 在 P2 实现。
 - profile 目前只有 `parts_invoice_v1`；整机/kit profile 随 P2 需求
@@ -188,11 +219,14 @@ from cater.core.mapping import (MappingProposal, parse_proposal,
 ## 7. 测试
 
 `tests/core/test_evidence_*.py`、`tests/core/test_mapping_*.py`
-共 129 例，全部合成输入（临时目录生成工作簿/HTML，含 tests/fixtures
+共 137 例，全部合成输入（临时目录生成工作簿/HTML，含 tests/fixtures
 下既有合成 xls）。覆盖：稳定 ID 重放、digest 伪造拒绝、截断标记
 （值/行/表/全局）、公式缓存、合并区域、移列/双行表头/表头多候选、
 可信边界覆盖（头/尾裁剪、TOTAL 边界、全局 incomplete）、程序验证
-表头（伪造表头裁剪/纯 index 全区域回退/晚于明细的伪造表头）、TOTAL
+表头（伪造表头裁剪/纯 index 全区域回退/晚于明细的伪造表头）、语义
+表头确认（文本丰富数据行声明表头/借用他字段别名/未注册字段/未知
+语义即使全覆盖也阻断/调用方授权边界放行/授权 scope-bound 与结构
+非法拒绝）、TOTAL
 独立分类与合计核对（正常合计放行、“Total”品名不误伤、合计不符
 阻断、TOTAL 后第二业务区域显式拒绝）、重复料号、跨票越域、真实
 join（乱序配对/数量不一致/重复身份歧义/多区域 LINK_AMBIGUOUS_REGION）、
