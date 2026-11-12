@@ -150,6 +150,24 @@ def _is_decorative_source(entry: dict[str, Any]) -> bool:
     )
 
 
+# 审查可放行的阻断类别白名单与 occurrence 匹配：单一可信定义在
+# cater.core.residue（core 执行期复核共用，绝不各写一份）。
+from cater.core.residue import (REVIEWABLE_CODES as REVIEWABLE_REVIEW_CODES,
+                                issue_blocking_after_review,
+                                residue_review_meta)
+
+
+def reviewed_meta(issue: dict[str, Any]) -> dict[str, Any] | None:
+    """提取 issue 上有效的窄范围审查元数据（无则 None）。兼容保留：
+    语义与 :func:`cater.core.residue.residue_review_meta` 完全一致。"""
+    return residue_review_meta(issue)
+
+
+def issue_effectively_blocking(issue: dict[str, Any]) -> bool:
+    """阻断判定：白名单 code 且已有有效审查的 issue 不再阻断（事实保留）。"""
+    return issue_blocking_after_review(issue)
+
+
 class BatchService:
     def __init__(
         self,
@@ -268,13 +286,31 @@ class BatchService:
             ) from exc
 
         expected = {
-            "schema": 1,
             "batch_id": str(batch_id),
             "plan_id": str(plan["id"]),
             "plan_version": int(plan["version"]),
             "source_fingerprint": str(plan["source_fingerprint"]),
         }
         problems: list[str] = []
+        schema = payload.get("schema")
+        if isinstance(schema, bool) or schema not in (1, 2):
+            problems.append(f"schema={schema!r}（仅支持 1/2）")
+        else:
+            mapping = payload.get("mapping")
+            if schema == 1 and mapping is not None:
+                problems.append("schema=1 的快照不允许携带 mapping 块"
+                                "（伪装 v1 拒绝）")
+            if schema == 2:
+                if not isinstance(mapping, dict):
+                    problems.append("schema=2 快照缺少 mapping 冻结块")
+                else:
+                    from cater.core.mapping import (
+                        FrozenMappingError, validate_frozen_block_structure)
+                    try:
+                        validate_frozen_block_structure(mapping)
+                    except FrozenMappingError as exc:
+                        problems.append(f"mapping 冻结块结构非法："
+                                        f"{'；'.join(exc.reasons)}")
         for field, want in expected.items():
             got = payload.get(field)
             if got != want:
@@ -1155,6 +1191,7 @@ class BatchService:
         batch_id: str,
         plan: dict[str, Any],
         candidates: list[dict[str, Any]],
+        mapping_blocks: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """在确认事务内为每票发布独占不可变快照目录并做完整业务校验。
 
@@ -1205,7 +1242,7 @@ class BatchService:
                         "regions": ref.get("regions") or [],
                     })
                 snapshot = {
-                    "schema": 1,
+                    "schema": 2 if mapping_blocks and key in mapping_blocks else 1,
                     "batch_id": batch_id,
                     "plan_id": str(plan["id"]),
                     "plan_version": int(plan["version"]),
@@ -1215,6 +1252,10 @@ class BatchService:
                     "mail_rows": cand.get("mail_row_refs", []),
                     "created_at": utc_now(),
                 }
+                if mapping_blocks and key in mapping_blocks:
+                    # 冻结映射块整体进入 canonical 快照载荷（单一可信根，
+                    # 无 sidecar 文件）；trusted_hash 覆盖其全部字节。
+                    snapshot["mapping"] = mapping_blocks[key]
                 _write_file_atomic(
                     publish_dir / "snapshot.json",
                     json.dumps(snapshot, ensure_ascii=False, indent=2,
@@ -1268,6 +1309,7 @@ class BatchService:
         selected: list[str],
         exclusions: dict[str, str],
         actor: str,
+        mapping_blocks: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """“确认并创建任务”单一操作：校验 → 同步边界内复核 → 发布独占
         快照 → 单事务建票。
@@ -1283,6 +1325,9 @@ class BatchService:
         可变（``snapshots/<plan_id>/<cand>-<token>``），已引用目录永不
         被覆盖；确认失败的私有目录作为未引用残留由
         sweep_orphan_snapshots 在同一同步边界内复核引用后回收。
+
+        ``mapping_blocks``：候选键 -> 冻结映射块（staging 已全量验证）。
+        提供的块在发布前做结构复核并整体进入该票快照载荷（schema=2）。
         """
         batch = self.require_batch(batch_id)
         if batch["status"] == "materialized":
@@ -1302,7 +1347,8 @@ class BatchService:
                 "方案指纹不匹配：页面内容已过期或材料已变化，请刷新后重新核对")
         preview = json.loads(str(plan["preview_json"]))
 
-        blockers = [i for i in preview.get("issues", []) if i.get("blocking")]
+        blockers = [i for i in preview.get("issues", [])
+                    if issue_effectively_blocking(i)]
         if blockers:
             codes = ", ".join(sorted({str(i.get("code")) for i in blockers}))
             raise ValidationError(
@@ -1345,8 +1391,12 @@ class BatchService:
             raise ValidationError("所选候选不能为空：至少选入一票才能建任务")
         for key in chosen:
             cand = candidates[key]
-            blocking = [i for i in cand.get("issues", []) if i.get("blocking")]
-            if cand.get("needs_confirmation") or blocking:
+            blocking = [i for i in cand.get("issues", [])
+                        if issue_effectively_blocking(i)]
+            needs_confirmation = any(
+                issue_effectively_blocking(i)
+                for i in cand.get("issues", []))
+            if needs_confirmation or blocking:
                 raise ValidationError(
                     f"候选 {key} 仍存在未解决问题，不能选入建票；请先调整"
                     "或改为有理由排除")
@@ -1363,6 +1413,22 @@ class BatchService:
         #    可信哈希随任务关联持久化）；提交前再全量复核一次。
         # 3) 单事务：确认 + 建票 + 关联 + 物化 + 事件。
         selected_cands = [candidates[key] for key in chosen]
+        validated_blocks: dict[str, dict[str, Any]] = {}
+        if mapping_blocks:
+            from cater.core.mapping import (
+                FrozenMappingError, validate_frozen_block_structure)
+            unknown = sorted(set(mapping_blocks) - set(chosen))
+            if unknown:
+                raise ValidationError(
+                    f"冻结映射块对应未选入的候选：{unknown}")
+            for key, block in mapping_blocks.items():
+                try:
+                    validated_blocks[key] = \
+                        validate_frozen_block_structure(block)
+                except FrozenMappingError as exc:
+                    raise ValidationError(
+                        f"候选 {key} 的冻结映射块结构非法："
+                        f"{'；'.join(exc.reasons)}") from exc
         now = utc_now()
         with self._confirm_lock(batch_id):
             try:
@@ -1391,7 +1457,8 @@ class BatchService:
                             "方案指纹不匹配：页面内容已过期或材料已变化，"
                             "请刷新后重新核对")
                     published = self._publish_snapshot_dirs(
-                        conn, batch_id, plan, selected_cands)
+                        conn, batch_id, plan, selected_cands,
+                        mapping_blocks=validated_blocks or None)
                     # 提交前最终复核：发布目录内快照仍与本方案完全一致
                     # （含逐文件哈希与路径边界），且与可信哈希一致。
                     for cand in selected_cands:

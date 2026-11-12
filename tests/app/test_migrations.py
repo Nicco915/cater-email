@@ -45,7 +45,7 @@ def test_existing_database_is_upgraded_without_losing_reference_rows(
 
     database = Database(path)
     try:
-        assert database.schema_version() == 15
+        assert database.schema_version() == 16
         assert database.quick_check() == "ok"
         rows = [dict(row) for row in database.fetchall("SELECT * FROM machine_materials")]
         assert len(rows) == 1
@@ -117,7 +117,7 @@ def test_nonempty_old_db_upgrades_keeping_tasks_and_outbox(tmp_path: Path) -> No
 
     database = Database(path)
     try:
-        assert database.schema_version() == 15
+        assert database.schema_version() == 16
         assert database.quick_check() == "ok"
         # Task and outbox preserved.
         assert database.scalar("SELECT COUNT(*) FROM tasks") == 1
@@ -170,7 +170,7 @@ def test_migration_11_layout_columns_and_confirmed_table(tmp_path: Path) -> None
     """布局持久化：task_versions.layout_json 列与 confirmed_layouts 表。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 15
+        assert database.schema_version() == 16
         columns = {
             row[1]
             for row in database.fetchall("PRAGMA table_info(task_versions)")
@@ -220,7 +220,7 @@ def test_migration_12_task_version_source_mails(tmp_path: Path) -> None:
     同角色可累积多封来源邮件（连续部分表格补件各自留痕）。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 15
+        assert database.schema_version() == 16
         tables = {
             row[0]
             for row in database.fetchall(
@@ -300,7 +300,7 @@ def test_migration_14_multi_ticket_batch_tables(tmp_path: Path) -> None:
     """多票批次表：迁移14 新建批次/方案/候选/资产/关联/事件表，约束生效。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 15
+        assert database.schema_version() == 16
         tables = {
             row[0]
             for row in database.fetchall(

@@ -199,8 +199,10 @@ def test_tampered_staged_snapshot_refused(service, monkeypatch):
 
     real_publish = batches_mod.BatchService._publish_snapshot_dirs
 
-    def tampering_publish(self, conn, batch_id, plan, candidates):
-        published = real_publish(self, conn, batch_id, plan, candidates)
+    def tampering_publish(self, conn, batch_id, plan, candidates,
+                          mapping_blocks=None):
+        published = real_publish(self, conn, batch_id, plan, candidates,
+                                 mapping_blocks=mapping_blocks)
         # 模拟“发布校验后、事务提交前”目录内附件被改写
         target = Path(published[keys[0]]["dir"])
         asset_file = next(p for p in target.iterdir() if p.name != "snapshot.json")

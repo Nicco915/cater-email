@@ -107,8 +107,10 @@ def test_tampered_snapshot_content_refused(service, monkeypatch):
     keys = [c["candidate_id"] for c in result["preview"]["candidates"]]
     real_publish = batches_mod.BatchService._publish_snapshot_dirs
 
-    def tampering_publish(self, conn, batch_id, plan, candidates):
-        published = real_publish(self, conn, batch_id, plan, candidates)
+    def tampering_publish(self, conn, batch_id, plan, candidates,
+                          mapping_blocks=None):
+        published = real_publish(self, conn, batch_id, plan, candidates,
+                                 mapping_blocks=mapping_blocks)
         for key in keys:
             snap = Path(published[key]["dir"]) / "snapshot.json"
             payload = json.loads(snap.read_text())

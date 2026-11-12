@@ -278,6 +278,22 @@ class AppService:
         self.batches = BatchService(
             self.db, config, self.logger, self.tasks, self.mail_store
         )
+        # P2（plan/ai-integration §55–63）：映射规则注册表 / 提案登记 /
+        # 本票窄范围审查 / 冻结映射确认 staging。三者共享同一 Database
+        # 与 BatchService，规则模板与冻结快照互不依赖、独立生效。
+        from .mapping_confirm import MappingConfirmationService
+        from .registry import ProposalStore, RuleRegistry
+        from .review import SourceReviewService
+
+        self.rule_registry = RuleRegistry(self.db, self.logger)
+        self.proposal_store = ProposalStore(self.db, self.logger)
+        self.source_reviews = SourceReviewService(
+            self.db, self.batches, self.logger
+        )
+        self.mapping_confirm = MappingConfirmationService(
+            self.db, self.batches, self.rule_registry,
+            proposal_store=self.proposal_store, logger=self.logger,
+        )
         self._reference_importer = reference_importer
         self.recovery_report: dict[str, Any] = {}
         # Global, task-less poll failures (for example IMAP down) surface only

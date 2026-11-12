@@ -193,9 +193,13 @@ def _read_snapshot_file(snapshot_file: Path) -> dict:
 
 def _validate_schema(snapshot: dict) -> None:
     schema = snapshot.get("schema")
-    if isinstance(schema, bool) or not isinstance(schema, int) \
-            or schema != SNAPSHOT_SCHEMA:
-        _fail(f"不支持的快照 schema={schema!r}（仅支持 {SNAPSHOT_SCHEMA}）")
+    if isinstance(schema, bool) or schema not in (SNAPSHOT_SCHEMA, 2):
+        _fail(f"不支持的快照 schema={schema!r}（仅支持 {SNAPSHOT_SCHEMA}/2）")
+    has_mapping = snapshot.get("mapping") is not None
+    if schema == SNAPSHOT_SCHEMA and has_mapping:
+        _fail("schema=1 快照不允许携带 mapping 冻结块（伪装 v1 拒绝）")
+    if schema == 2 and not isinstance(snapshot.get("mapping"), dict):
+        _fail("schema=2 快照缺少 mapping 冻结块")
 
 
 def _validate_candidate(candidate: Any) -> tuple[dict, list[dict]]:
@@ -528,6 +532,11 @@ def build_confirmed_request(
             "source_fingerprint": fingerprint,
         },
     }
+    mapping = snapshot.get("mapping")
+    if mapping is not None:
+        # 冻结映射块经可信快照哈希核验后以内存态传递：核心不重新读任何
+        # 可掉包的 sidecar 文件，执行期对实际资产重提证据并重算摘要复核。
+        request["confirmed_input"]["mapping"] = copy.deepcopy(mapping)
     if rows or header_aliases is not None:
         # 含受控 invoice_no overlay；调用方别名已合并保留。
         request["header_aliases"] = effective_aliases

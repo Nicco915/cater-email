@@ -652,6 +652,98 @@ ALTER TABLE batch_tasks ADD COLUMN snapshot_hash TEXT;
 """
 
 
+MIGRATION_16 = """
+-- 阶段 P2：规则记忆、审查与冻结映射（plan/ai-integration README §55-63）。
+-- 规则模板不可变：内容/适用条件/测试依据只允许新增版本（parent 指针），
+-- status 生命周期单独走 rule_reviews 审计；模板不含任何单票实例引用
+-- （bundle_id/digest/source_id/evidence_id），实例化在采用时重建。
+
+CREATE TABLE IF NOT EXISTS mapping_rules (
+    rule_key        TEXT NOT NULL,
+    version         INTEGER NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft', 'enabled', 'disabled')),
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    applies_to      TEXT NOT NULL,
+    rejects         TEXT NOT NULL DEFAULT '[]',
+    mapping_template TEXT NOT NULL,
+    profile_refs    TEXT NOT NULL DEFAULT '[]',
+    profile_pins    TEXT NOT NULL DEFAULT '{}',
+    test_source     TEXT,
+    parent_key      TEXT,
+    parent_version  INTEGER,
+    created_by      TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_by      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (rule_key, version)
+);
+CREATE INDEX IF NOT EXISTS idx_mapping_rules_status
+    ON mapping_rules(status, rule_key, version);
+
+-- 审批分层：模型提案 / 本票确认 / 通用规则启用是三个不同权限动作；
+-- enable/disable 必须有对应 review 记录，actor/role/time 仅服务端注入。
+CREATE TABLE IF NOT EXISTS rule_reviews (
+    id              TEXT PRIMARY KEY,
+    rule_key        TEXT NOT NULL,
+    rule_version    INTEGER NOT NULL,
+    action          TEXT NOT NULL
+                    CHECK (action IN ('create', 'enable', 'disable', 'supersede')),
+    actor           TEXT NOT NULL,
+    role            TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    FOREIGN KEY (rule_key, rule_version)
+        REFERENCES mapping_rules(rule_key, version)
+);
+CREATE INDEX IF NOT EXISTS idx_rule_reviews_rule
+    ON rule_reviews(rule_key, rule_version);
+
+-- 模型/系统提案存储：与规则模板、本票确认分开；payload 必须过
+-- parse_proposal（不含任何审批键）；采用时保存验证结果快照。
+CREATE TABLE IF NOT EXISTS mapping_proposals (
+    proposal_id     TEXT PRIMARY KEY,
+    batch_id        TEXT,
+    plan_id         TEXT,
+    candidate_key   TEXT,
+    bundle_id       TEXT,
+    bundle_digest   TEXT,
+    payload_json    TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'adopted', 'rejected')),
+    validation_json TEXT,
+    created_by      TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    decided_by      TEXT,
+    decided_at      TEXT
+);
+
+-- 本票窄范围审查（旧 BL / 模板身份尾行残留等）：绑定确切
+-- batch/plan version/fingerprint/candidate/source hash/region/issue
+-- occurrence；生成新的不可变 plan 版本（原 issue 保留 + reviewed 元数据），
+-- 绝不查询时删问题或给旧确认动态补授权。
+CREATE TABLE IF NOT EXISTS source_reviews (
+    id              TEXT PRIMARY KEY,
+    batch_id        TEXT NOT NULL,
+    plan_id         TEXT NOT NULL,
+    plan_version    INTEGER NOT NULL,
+    fingerprint     TEXT NOT NULL,
+    candidate_key   TEXT NOT NULL,
+    source_sha256   TEXT NOT NULL,
+    region_sheet    TEXT,
+    cell            TEXT,
+    code            TEXT NOT NULL,
+    approval_type   TEXT NOT NULL,
+    actor           TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_source_reviews_batch
+    ON source_reviews(batch_id, candidate_key, code);
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -668,4 +760,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(13, "task_version_source_mails_accumulate", MIGRATION_13),
     Migration(14, "multi_ticket_batches", MIGRATION_14),
     Migration(15, "batch_task_snapshot_hash", MIGRATION_15),
+    Migration(16, "rule_registry_reviews_proposals", MIGRATION_16),
 )

@@ -15,6 +15,10 @@ from .adapter import (ADAPTER_SCHEMA_VERSION, MappingRejectedError,
                       build_standard_records)
 from .engine import (RESULT_SCHEMA_VERSION, VALIDATOR_VERSION, Check,
                      ValidationResult, validate_mapping)
+from .frozen import (FROZEN_MAPPING_SCHEMA, FrozenMappingError,
+                     adapter_result_digest, build_frozen_block,
+                     compute_mapping_digest, profile_definition_digest,
+                     validate_frozen_block_structure)
 from .profiles import PROFILES, get_profile
 from .proposal import (FORBIDDEN_KEYS, SCHEMA_VERSION, MappingProposal,
                        ProposalSchemaError, parse_proposal)
@@ -22,6 +26,9 @@ from .proposal import (FORBIDDEN_KEYS, SCHEMA_VERSION, MappingProposal,
 __all__ = [
     "SCHEMA_VERSION", "VALIDATOR_VERSION", "RESULT_SCHEMA_VERSION",
     "ADAPTER_SCHEMA_VERSION",
+    "FROZEN_MAPPING_SCHEMA", "FrozenMappingError", "build_frozen_block",
+    "compute_mapping_digest", "adapter_result_digest",
+    "profile_definition_digest", "validate_frozen_block_structure",
     "MappingProposal", "parse_proposal", "ProposalSchemaError",
     "FORBIDDEN_KEYS",
     "ValidationResult", "Check", "validate_mapping",

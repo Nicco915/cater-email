@@ -82,10 +82,14 @@ def _dec(value) -> Decimal:
 def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
                          fee_amount="10", aux_total=None,
                          row_overrides: dict | None = None,
-                         blank_fields: dict | None = None) -> tuple:
+                         blank_fields: dict | None = None,
+                         final: dict | None = None) -> tuple:
     """按真实 Health Care Kit 发票页结构写一张合成表。
 
-    返回 (line_amount, line_net)，供箱单/断言使用。
+    返回 (line_amount, line_net)，供箱单/断言使用。``final``（可选）为
+    kit_allocated_final_v1 最终申报价列（N/O/P：申报单价/申报金额/
+    分摊费用），``rows`` 与 parts 一一对应，键 fu/fl/fee 任一可为 None
+    （写空单元格，用于证据不足反例）。
     """
     ws["G6"] = f"INVOICE NO.: {invoice_no}\n\nPRICE EFF DATE: NOV 03, 2026"
     headers = ["Health Care Kit No", "CHN HS Code", "COO",
@@ -99,6 +103,10 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
     ws["Q11"] = "HS"
     ws["R11"] = "中文品名"
     ws["S11"] = "申报要素"
+    if final is not None:
+        ws.cell(10, 14).value = final.get("fu_header", "申报单价")
+        ws.cell(10, 15).value = final.get("fl_header", "申报金额")
+        ws.cell(10, 16).value = final.get("fee_header", "分摊费用")
 
     row = 12
     line_amount = Decimal("0")
@@ -134,6 +142,12 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
         ws.cell(row, 17).value = hs
         ws.cell(row, 18).value = name
         ws.cell(row, 19).value = part["spec"]
+        if final is not None:
+            spec_final = final["rows"][index]
+            for col, key in ((14, "fu"), (15, "fl"), (16, "fee")):
+                value = spec_final.get(key)
+                ws.cell(row, col).value = None if value is None \
+                    else float(_dec(value))
         line_amount += total
         line_net += net
         row += 1
@@ -152,6 +166,8 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
         "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
     ws.cell(total_row, 10).value = float(line_amount)
     ws.cell(total_row, 12).value = float(line_net)
+    if final is not None and final.get("total_fl") is not None:
+        ws.cell(total_row, 15).value = float(_dec(final["total_fl"]))
     if aux_total is not None:
         ws.cell(total_row, 16).value = float(_dec(aux_total))
     return line_amount, line_net
@@ -267,8 +283,12 @@ def build_kit_workbook(path: Path, *, parts=None, invoice_no="CQLTEST261101ABC",
                        gross_total=None, parts_net_total=None,
                        include_parts=True, application=None,
                        sets: int = 3, packages: int = 2,
-                       order_code="QM99") -> Path:
-    """构造一份合成的 Health Care Kit 工作簿（可只写部分区域）。"""
+                       order_code="QM99", final=None) -> Path:
+    """构造一份合成的 Health Care Kit 工作簿（可只写部分区域）。
+
+    ``final`` 传入时发票页写 kit_allocated_final_v1 最终申报价列；
+    两个发票页只给首页写最终列（第二页无最终列，用于跨页核对路径）。
+    """
     parts = copy.deepcopy(parts or DEFAULT_PARTS)
     wb = Workbook()
     if write_invoice:
@@ -277,7 +297,8 @@ def build_kit_workbook(path: Path, *, parts=None, invoice_no="CQLTEST261101ABC",
         _write_invoice_sheet(ws, parts, invoice_no, fee_amount=fee_amount,
                              aux_total=aux_total,
                              row_overrides=row_overrides,
-                             blank_fields=blank_fields)
+                             blank_fields=blank_fields,
+                             final=final)
         for sheet_name in invoice_sheets[1:]:
             other = wb.create_sheet(sheet_name)
             other_parts = (copy.deepcopy(invoice2_parts)
@@ -803,7 +824,13 @@ def test_application_identity_matches_and_mismatch_blocks(tmp_path):
                           invoice_sheets=(INVOICE_SHEET,),
                           include_application=True)})
     result = _parse(path, cand)
-    assert _blocking(result) == []
+    # 模板身份尾行残留（P2.5）：不再静默跳过——带精确 sheet/cell 定位登记
+    # 阻断；可由操作者对该 occurrence 做窄范围审查后放行（事实保留）。
+    residue = [i for i in result.issues if i.code == "TEMPLATE_RESIDUE_ROWS"]
+    assert len(residue) == 1
+    assert residue[0].sources[0].cell == "C33"
+    assert residue[0].blocking
+    # 残留行绝不并入身份集合：身份核对仍通过（KIT_IDENTITY 独立记录）。
     assert any(check["rule"] == "KIT_IDENTITY"
                and check["result"] == "pass"
                for check in result.layout["checks"])

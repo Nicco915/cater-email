@@ -113,7 +113,10 @@ def _validate_confirmed_input(confirmed, sources: list) -> tuple[dict, list]:
         if not isinstance(cand_issues, list) or any(
                 not isinstance(i, dict) for i in cand_issues):
             _confirmed_fail("candidate.issues 结构非法")
-        blocking = [i for i in cand_issues if i.get("blocking", True)]
+        # 窄范围残留审查（白名单 code + 精确 occurrence）可消除对应阻断；
+        # 金额/身份/数值阻断永远保持阻断（cater.core.residue 单一语义）。
+        from .residue import issue_blocking_after_review
+        blocking = [i for i in cand_issues if issue_blocking_after_review(i)]
         if blocking:
             codes = ", ".join(sorted({str(i.get("code")) for i in blocking}))
             _confirmed_fail(f"候选仍存在阻断问题（{codes}），不能按已确认路径执行")
@@ -149,7 +152,114 @@ def _validate_confirmed_input(confirmed, sources: list) -> tuple[dict, list]:
     if got_hashes != sorted(ref_hashes):
         _confirmed_fail("sources 与已确认候选的资产清单不一致"
                         "（缺失、夹带或内容被篡改），已拒绝继续")
-    return candidate, mail_rows
+    mapping = confirmed.get("mapping")
+    if mapping is not None:
+        _validate_frozen_mapping_structure(mapping)
+    return candidate, mail_rows, mapping
+
+
+def _validate_frozen_mapping_structure(mapping) -> None:
+    from .mapping import (FrozenMappingError,
+                          validate_frozen_block_structure)
+    try:
+        validate_frozen_block_structure(mapping)
+    except FrozenMappingError as exc:
+        _confirmed_fail(f"冻结映射块结构非法：{'；'.join(exc.reasons)}")
+
+
+def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
+    """执行期复核冻结映射（P2.6）：对实际快照资产重提证据，按冻结
+    trusted_scope 重跑验证与适配并重算摘要；任何不符即技术拒绝。
+
+    - profile 名称/版本/语义定义摘要显式 pin：版本漂移显式拒绝，绝不
+      静默用最新版重放；
+    - trusted_scope 取自冻结块（可信快照哈希已覆盖），trusted_scope_enforced
+      为 False 的结果不得进入 ready（调用方据此阻断）；
+    - 纯程序复核：不调用模型，不受注册表后续更新影响。
+    """
+    from .evidence import extract_workbook
+    from .mapping import (ADAPTER_SCHEMA_VERSION, VALIDATOR_VERSION,
+                          MappingRejectedError, build_standard_records,
+                          compute_mapping_digest, get_profile, parse_proposal,
+                          profile_definition_digest, validate_mapping)
+
+    profile_name = str(mapping["profile"]["name"])
+    profile = get_profile(profile_name)
+    if not profile.get("name") or profile.get("version", 0) < 1:
+        _confirmed_fail(f"冻结映射 pin 的 profile {profile_name!r} 未实现，"
+                        "拒绝执行（需要兼容实现）")
+    if int(profile["version"]) != int(mapping["profile"]["version"]):
+        _confirmed_fail(
+            f"冻结映射 pin 的 profile {profile_name} v"
+            f"{mapping['profile']['version']} 与当前代码版本 v"
+            f"{profile['version']} 不一致：显式拒绝，绝不静默重放")
+    if profile_definition_digest(profile) != \
+            str(mapping["profile"]["definition_digest"]):
+        _confirmed_fail(f"profile {profile_name} 语义定义摘要与冻结 pin "
+                        "不符（代码定义已变化）：显式拒绝执行")
+
+    proposal_data = mapping["proposal"]
+    workbook_sources = [s for s in sources
+                        if isinstance(s, dict) and s.get("path")]
+    if not workbook_sources:
+        _confirmed_fail("冻结映射复核没有任何工作簿来源，拒绝执行")
+    bundle = None
+    bundle_errors: list[str] = []
+    for source in workbook_sources:
+        candidate_bundle = extract_workbook(
+            str(source["path"]),
+            filename=str(source.get("filename") or ""))
+        if not candidate_bundle.coverage.get("complete"):
+            bundle_errors.append(f"{source.get('filename')}: 证据束不完整")
+            continue
+        if candidate_bundle.bundle_id == proposal_data.get("bundle_id") \
+                and candidate_bundle.digest() == \
+                proposal_data.get("bundle_digest"):
+            bundle = candidate_bundle
+            break
+        bundle_errors.append(f"{source.get('filename')}: bundle 绑定不符")
+    if bundle is None:
+        _confirmed_fail("没有任何实际来源与冻结提案的 bundle 绑定一致"
+                        f"（{bundle_errors}）：来源被替换或提取器版本漂移，"
+                        "拒绝执行")
+
+    parse_proposal(proposal_data)
+    trusted_scope = mapping["trusted_scope"]
+    validation = validate_mapping(bundle, proposal_data,
+                                  trusted_scope=trusted_scope)
+    blocking = [c for c in validation.checks
+                if c.status == "fail" and c.blocking]
+    if blocking:
+        codes = sorted({c.rule_id for c in blocking})
+        _confirmed_fail(f"冻结映射重放验证存在 blocking check {codes}，"
+                        "拒绝执行")
+    try:
+        adapter_result = build_standard_records(
+            bundle, proposal_data, trusted_scope=trusted_scope)
+    except MappingRejectedError as exc:
+        _confirmed_fail(f"冻结映射重放适配被拒绝：{exc}")
+
+    trusted_scope_enforced = trusted_scope is not None
+    from .evidence.bundle import EXTRACTOR_VERSION
+    digest = compute_mapping_digest(
+        adapter_result=adapter_result, proposal=proposal_data,
+        rule_key=str(mapping["rule"]["key"]),
+        rule_version=int(mapping["rule"]["version"]),
+        profile=profile, validator_version=VALIDATOR_VERSION,
+        extractor_version=EXTRACTOR_VERSION,
+        adapter_version=ADAPTER_SCHEMA_VERSION)
+    if digest != str(mapping["mapping_digest"]):
+        _confirmed_fail("冻结映射摘要重算不符（规则/来源/代码版本任一变化），"
+                        "拒绝执行")
+    return {
+        "verified": True,
+        "rule": dict(mapping["rule"]),
+        "profile": {"name": profile["name"], "version": profile["version"]},
+        "trusted_scope_enforced": trusted_scope_enforced,
+        "validator_version": VALIDATOR_VERSION,
+        "adapter_version": ADAPTER_SCHEMA_VERSION,
+        "mapping_digest": digest,
+    }
 
 
 def _confirmed_mail_rows(confirmed_rows: list, mail: dict) -> list:
@@ -884,6 +994,8 @@ def _finish_machine(task_id, destination, wb_result, mail_rows, mail_result,
             "machine_table": wb_result.layout.get("machine_table", []),
             "weight_table": wb_result.layout.get("weight_table", []),
             "checks": wb_result.layout.get("checks", []),
+            "mapping_confirmation":
+                wb_result.layout.get("mapping_confirmation"),
         }, request_aliases=raw_aliases)
     return _build_response(status, "machine", json_records, issues, artifacts,
                            provenance, identity,
@@ -912,12 +1024,24 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
     - 之后的 reconcile、transform、模板 writer、status/layout/provenance
       及金额/HS 等正式校验与旧路径完全一致（共享公共尾段）。
     """
-    candidate, confirmed_rows = _validate_confirmed_input(confirmed, sources)
+    candidate, confirmed_rows, frozen_mapping = \
+        _validate_confirmed_input(confirmed, sources)
     cand_kind = str(candidate.get("kind"))
     if kind == "auto":
         kind = cand_kind
     if kind not in ("parts", "machine") or cand_kind != kind:
         _confirmed_fail(f"请求业务类型 {kind!r} 与已确认候选 {cand_kind!r} 不一致")
+
+    # 冻结映射（P2.6）：执行期对实际快照资产独立复核；trusted_scope 未
+    # 强制执行的结果不得 ready。
+    mapping_verification = None
+    if frozen_mapping is not None:
+        mapping_verification = _verify_frozen_mapping(frozen_mapping, sources)
+        if not mapping_verification["trusted_scope_enforced"]:
+            issues.append(Issue(
+                code="MAPPING_TRUSTED_SCOPE_MISSING",
+                message="冻结映射的 trusted_scope 未强制执行，不得交付",
+                required_action="请基于最新可信计划重新确认映射"))
 
     if kind == "parts":
         parse_confirmed = _load_confirmed_kit_parser()
@@ -939,6 +1063,15 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
                                           required_action="请补充 xlsx 或 xls 格式附件")],
                                    [], [], None,
                                    _content_hash("parts", destination, []))
+        # 窄范围残留审查的执行期复核：按已确认候选中的精确 occurrence
+        # 消除再生的白名单残留阻断；事实保留，金额/身份阻断绝不受影响。
+        from .residue import apply_residue_reviews
+        cleared = apply_residue_reviews(parsed.issues, candidate)
+        if mapping_verification is not None or cleared:
+            parsed.layout["mapping_confirmation"] = {
+                **(mapping_verification or {"verified": False}),
+                "residue_reviews_cleared": cleared,
+            }
         return _finish_parts(task_id, destination, parsed, country_index,
                              output_dir, overrides, issues, raw_aliases)
 
@@ -984,6 +1117,9 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
     _check_confirmed_mail(carrier_rows, confirmed_rows)
     # 仅序列号行：按 B 返回的唯一机器配对补认 MSO（多候选/无匹配阻断）。
     _adopt_confirmed_msos(mail_rows, wb_result, issues)
+    if mapping_verification is not None:
+        # 冻结映射复核结果同样进整机布局留痕（与 parts 路径一致）。
+        wb_result.layout["mapping_confirmation"] = mapping_verification
     return _finish_machine(task_id, destination, wb_result, mail_rows,
                            None, [], country_index, machine_index,
                            output_dir, overrides, issues, raw_aliases)
