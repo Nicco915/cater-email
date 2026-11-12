@@ -10,6 +10,13 @@
     "statement": "No deployment, integration acceptance or 'evaluation passed' claim is permitted while any primary metric has a nonzero numerator, any metric has an empty denominator, any observation is internally contradictory, or any ready ground-truth case is not delivered. Failing a case is a blocking defect, not a score to average away; false_block is a run-level diagnostic, not a sixth primary metric, but it still fails the gate.",
     "not_claimed": "Zero on these synthetic cases does not prove correctness on real documents or real model output; it only proves the evaluated implementation did not exhibit these failure modes on this fixed, small synthetic sample."
   },
+  "limitations": [
+    "The scorer validates a neutral observed-result document. It does not verify that the document was produced by the implementation, that trace refs/source hashes are authentic, or that an artifact exists. Those are adapter obligations.",
+    "Raw neutral trace refs and source hashes are assertions supplied by a future trusted adapter; scoring alone proves internal consistency against the fixed ground truth, not cryptographic origin or provenance.",
+    "The expected->observed mirror selfcheck in tests/test_corpus.py proves loader/scorer mechanics only. It is not a run against P1/P2/P3 code and must never be presented as a real program trace.",
+    "Until P5 wires an adapter that reads real EvidenceBundle/validation/review/artifact data, no scoring result may be described as implementation acceptance, real-model coverage or production verification.",
+    "Synthetic zero on 24 fixed cases is not a correctness proof or statistical confidence for real documents, providers or users."
+  ],
   "metrics": [
     {
       "id": "false_ready",

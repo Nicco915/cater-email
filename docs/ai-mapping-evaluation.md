@@ -13,7 +13,7 @@ worker 计划文件，也未读取 `.env`/钥匙串/商业原件。
 - 评测资产目录：`evals/ai_mapping/`
 - 语料规模：24 个自包含合成案例、34 个合成来源、68 条 expected_fields；
   10 个 ready、6 个 waiting_input、8 个 rejected
-- 语料摘要：`1211a0e6be14a6f504a7d2c2f07848b3d3618988e0aa8843e6440c6da1a5bda4`
+- 语料摘要：`acf55f5cd2acfbdbcdb00c98044c18080b9e2beb39aa93a1ba5b2212ed98f51f`
   （对 `corpus.json`、`metrics.json`、`case.schema.json` 与全部 case JSON 计算；
   以 `check_corpus.py` 输出为准）
 
@@ -79,7 +79,7 @@ python3 evals/ai_mapping/check_corpus.py
 # metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 
 python3 -m pytest evals/ai_mapping/tests -q
-# 49 passed
+# 45 passed
 ```
 
 > 完整现有测试仍有未解决的本地夹具缺口；按任务要求，不能把这种情况报告为
@@ -440,7 +440,11 @@ formula/cache、mail table、candidate、proposal、review）。未来适配器�
   （尝试行数应放 `preserved`，不能冒充输出行数）；
 - `preserved`：`ref` 非空字符串 + 可选标量/有限 `value`；
 - `trace.refs`/`source_hashes`：字符串列表；source_hash 必须是 64 位小写
-  hex；
+  hex。**重要限制**：这些 ref/hash 是未来可信 adapter（P5）提供的断言，
+  scorer 只检查其存在与内部一致性，不能证明来源真实性、不能证明 artifact
+  真的存在，也不能替代程序真实 trace。P5 必须从实际运行中取得
+  EvidenceBundle/validation/review/artifact trace，禁止用 expected fixture
+  反推或伪造 observed。
 - `actions`：非空字符串列表；
 - `proposal_decisions`：字符串 key、accept/reject 值，且 proposal 必须
   确实存在；`artifacts`：非空字符串列表。
@@ -516,7 +520,7 @@ cases=24 sources=34 expected_fields=68
 status ready=10, rejected=8, waiting_input=6
 metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 coverage known_layout=7, ... formula_cache=1, machine_mail_history=1
-corpus_sha256=1211a0e6be14a6f504a7d2c2f07848b3d3618988e0aa8843e6440c6da1a5bda4
+corpus_sha256=acf55f5cd2acfbdbcdb00c98044c18080b9e2beb39aa93a1ba5b2212ed98f51f
 ```
 
 loader 证明的是“资产本身可用、内部一致、覆盖任务要求”，**不证明**任何实现
@@ -530,7 +534,7 @@ loader 证明的是“资产本身可用、内部一致、覆盖任务要求”�
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 语料 schema/语义/覆盖 | `python3 evals/ai_mapping/check_corpus.py` | 通过；24/34/68；digest 见上 |
-| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 49 passed |
+| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 45 passed |
 | Python 语法 | `python3 -m compileall -q evals/ai_mapping` | 通过 |
 | 既有自包含回归 | `python3 -m pytest tests/core/test_textutils.py tests/core/test_review_regressions.py tests/app/test_migrations.py -q` | 26 passed |
 | 评分器 CLI 放行/拒绝 | all-pass observed → `scorer.py` exit 0；去掉 E01 artifact → exit 1，`failed_checks=[false_block]` | 符合 fail-closed |
@@ -554,6 +558,12 @@ E review1 只修改 `evals/ai_mapping/{scorer.py,loader.py,metrics.json,tests/te
 - 未使用真实商业单据/邮箱/数据库；所有输入为合成快照，哈希是合成 basis 的
   哈希，不是商业文件哈希。
 - 24 个固定案例是针对性反例集，不是统计抽样；不能推出总体正确率或置信区间。
+- **Scoring 不是 provenance 证明**：`trace.refs`/`source_hashes` 是 future
+  trusted adapter 提供的断言；scorer 只验证 presence/consistency。P5 adapter
+  必须读取真实程序 trace 并保留来源，不能用本文件的 expected fixture 生成
+  observed，也不能把 mirror selfcheck 当实现 trace。
+- `tests/test_corpus.py` 的 expected→observed mirror selfcheck 只证明
+  loader/scorer 机械正确；它不是 P1/P2/P3 运行，也不是真实模型/真实数据证据。
 - 未验证模板 OOXML/打印设置/Excel 应用回读；这些属于 P5/业务回归，不在 E。
 - 未规定 P2 的具体 review JSON/数据库 API；E23/E24 只验证安全性质（窄范围、
   人/时间/plan/fingerprint/source hash、不得全局清除）。

@@ -67,6 +67,10 @@ and a synthetic alpha-3 placeholder `ZZZ`.
 
 - No claim that any planned stage is implemented.
 - No claim of correctness on real documents, real providers or real user review.
+- Trace refs/hashes in an observed document are assertions from a future trusted
+  adapter, not cryptographic proof. Scoring checks presence/consistency only;
+  the P5 adapter must read the real program trace and must not fabricate
+  observed facts from the expected fixtures.
 - No statistical confidence from 24 fixed cases.
 - Expected issue codes are the evaluation contract; a future adapter must map
   an implementation's codes explicitly. A semantically different code may not

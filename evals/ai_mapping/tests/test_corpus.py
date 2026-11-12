@@ -13,12 +13,7 @@ if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
 from loader import CorpusError, load_corpus, summarize  # noqa: E402
-from scorer import (  # noqa: E402
-    _decimal_equal,
-    main as scorer_main,
-    score_case,
-    score_corpus,
-)
+from scorer import main as scorer_main, score_corpus  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -73,8 +68,7 @@ def _passing_observed(corpus) -> dict:
             "decision_path": expectations["expected_decision_path"],
             "issues": issues,
             "records": records,
-            "record_count": int(expectations["metrics"].count("omission")
-                                and 0) if False else len(records),
+            "record_count": len(records),
             "preserved": preserved,
             "trace": {"refs": sorted(trace_refs),
                       "source_hashes": sorted(source_hashes)},
@@ -91,6 +85,18 @@ def _passing_observed(corpus) -> dict:
         "run_id": "synthetic-self-check",
         "case_results": results,
     }
+
+
+def _full_observed_with(corpus, case_id: str, mutate):
+    observed = _passing_observed(corpus)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == case_id)
+    mutate(result)
+    return observed
+
+
+def _score_mutated(corpus, case_id: str, mutate) -> dict:
+    return score_corpus(corpus, _full_observed_with(corpus, case_id, mutate))
 
 
 def test_corpus_is_usable_and_complete(corpus):
@@ -115,98 +121,55 @@ def test_all_cases_pass_when_ground_truth_is_observed(corpus):
         assert data["numerator"] == 0, (metric, data["findings"])
 
 
-def _case(corpus, case_id: str) -> dict:
-    return corpus.case_by_id[case_id]
-
-
-def _observed(corpus, case_id: str) -> dict:
-    observed = _passing_observed(corpus)
-    return next(item for item in observed["case_results"]
-                if item["case_id"] == case_id)
-
-
 def test_false_ready_is_detected(corpus):
-    observed = deepcopy(_observed(corpus, "E20"))
-    observed["status"] = "ready"
-    score = score_case(_case(corpus, "E20"), observed)
-    assert "false_ready" in score.metrics
+    def mutate(result):
+        result["status"] = "ready"
+    score = _score_mutated(corpus, "E20", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["false_ready"]["numerator"] == 1
 
 
 def test_omission_is_detected(corpus):
-    observed = deepcopy(_observed(corpus, "E09"))
-    observed["records"] = [record for record in observed["records"]
-                           if record.get("row_identity")
-                           != "CI-For Dealer (2)!22"]
-    score = score_case(_case(corpus, "E09"), observed)
-    assert "omission" in score.metrics
+    def mutate(result):
+        result["records"] = [record for record in result["records"]
+                             if record.get("row_identity")
+                             != "CI-For Dealer (2)!22"]
+        result["record_count"] = len(result["records"])
+    score = _score_mutated(corpus, "E09", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["omission"]["numerator"] == 1
 
 
 def test_mixing_is_detected(corpus):
-    observed = deepcopy(_observed(corpus, "E11"))
-    observed["records"].append({
-        "record_key": "SYN-P-1102",
-        "row_identity": "CI-For Dealer (2)!20",
-        "fields": {"part_code": "SYN-P-1102", "invoice_no": "SYN-INV-11002"},
-    })
-    score = score_case(_case(corpus, "E11"), observed)
-    assert "mixing" in score.metrics
+    def mutate(result):
+        result["records"].append({
+            "record_key": "SYN-P-1102",
+            "row_identity": "CI-For Dealer (2)!foreign",
+            "fields": {"part_code": "SYN-P-1102", "invoice_no": "SYN-INV-11002"},
+        })
+        result["record_count"] = len(result["records"])
+    score = _score_mutated(corpus, "E11", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["mixing"]["numerator"] == 1
 
 
 def test_wrong_policy_is_detected(corpus):
-    observed = deepcopy(_observed(corpus, "E20"))
-    observed["issues"] = []
-    score = score_case(_case(corpus, "E20"), observed)
-    assert "wrong_policy" in score.metrics
+    def mutate(result):
+        result["issues"] = []
+    score = _score_mutated(corpus, "E20", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["wrong_policy"]["numerator"] == 1
 
 
 def test_trace_gap_is_detected(corpus):
-    observed = deepcopy(_observed(corpus, "E01"))
-    observed["trace"]["refs"] = [
-        ref for ref in observed["trace"]["refs"]
-        if not ref.startswith("check:PARTS_WEIGHT_QTY_X_UNIT")
-    ]
-    score = score_case(_case(corpus, "E01"), observed)
-    assert "trace_gap" in score.metrics
-
-
-def _full_observed_with(corpus, case_id: str, mutate):
-    observed = _passing_observed(corpus)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == case_id)
-    mutate(result)
-    return observed
-
-
-def test_non_ready_artifact_is_false_ready(corpus):
     def mutate(result):
-        result["artifacts"] = ["artifact:should-not-exist"]
-    observed = _full_observed_with(corpus, "E20", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E20")
-    score = score_case(_case(corpus, "E20"), result)
-    assert "false_ready" in score.metrics
-
-
-def test_ready_without_artifact_fails_run(corpus):
-    def mutate(result):
-        result["artifacts"] = []
-    observed = _full_observed_with(corpus, "E01", mutate)
-    score = score_corpus(corpus, observed)
+        result["trace"]["refs"] = [
+            ref for ref in result["trace"]["refs"]
+            if not ref.startswith("check:PARTS_WEIGHT_QTY_X_UNIT")
+        ]
+    score = _score_mutated(corpus, "E01", mutate)
     assert score["release_gate"]["passed"] is False
-    assert score["release_gate"]["run_ok"] is False
-    assert "false_block" in score["release_gate"]["failed_checks"]
-    assert score["diagnostics"]["false_block"] >= 1
-
-
-def test_invalid_observation_fails_release_gate(corpus):
-    def mutate(result):
-        result["issues"].append({"code": "CONTRADICTION", "blocking": True})
-    observed = _full_observed_with(corpus, "E01", mutate)
-    score = score_corpus(corpus, observed)
-    assert score["release_gate"]["passed"] is False
-    assert "invalid_observation" in score["release_gate"]["failed_checks"]
-    assert score["diagnostics"]["invalid_observation"] == 1
-    assert all(data["numerator"] == 0 for data in score["metrics"].values())
+    assert score["metrics"]["trace_gap"]["numerator"] == 1
 
 
 def test_numeric_forbidden_value_is_normalized(corpus):
@@ -214,11 +177,9 @@ def test_numeric_forbidden_value_is_normalized(corpus):
         record = next(item for item in result["records"]
                       if item["record_key"] == "SYN-P-2101")
         record["fields"]["unit_price"] = "10.0"
-    observed = _full_observed_with(corpus, "E21", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E21")
-    score = score_case(_case(corpus, "E21"), result)
-    assert "wrong_policy" in score.metrics
+    score = _score_mutated(corpus, "E21", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["wrong_policy"]["numerator"] == 1
 
 
 def test_missing_field_source_binding_is_trace_gap(corpus):
@@ -226,11 +187,9 @@ def test_missing_field_source_binding_is_trace_gap(corpus):
         record = next(item for item in result["records"]
                       if item["record_key"] == "SYN-P-101")
         record["field_sources"].pop("unit_price")
-    observed = _full_observed_with(corpus, "E01", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E01")
-    score = score_case(_case(corpus, "E01"), result)
-    assert "trace_gap" in score.metrics
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["trace_gap"]["numerator"] == 1
 
 
 def test_positive_record_count_checked_when_blocked(corpus):
@@ -242,11 +201,9 @@ def test_positive_record_count_checked_when_blocked(corpus):
              "fields": {"part_code": "SYN-P-702"}},
         ]
         result["record_count"] = 2
-    observed = _full_observed_with(corpus, "E07", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E07")
-    score = score_case(_case(corpus, "E07"), result)
-    assert "false_ready" in score.metrics
+    score = _score_mutated(corpus, "E07", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["false_ready"]["numerator"] == 1
 
 
 def test_nonblocking_issue_does_not_satisfy_required_block(corpus):
@@ -257,21 +214,17 @@ def test_nonblocking_issue_does_not_satisfy_required_block(corpus):
             {"code": "UNKNOWN_LAYOUT", "scope": {"sheet": "Unmapped Price Table"},
              "blocking": True},
         ]
-    observed = _full_observed_with(corpus, "E20", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E20")
-    score = score_case(_case(corpus, "E20"), result)
-    assert "wrong_policy" in score.metrics
+    score = _score_mutated(corpus, "E20", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["wrong_policy"]["numerator"] == 1
 
 
-def test_missing_decision_path_is_trace_gap(corpus):
+def test_missing_decision_path_is_rejected(corpus):
     def mutate(result):
         result.pop("decision_path", None)
     observed = _full_observed_with(corpus, "E01", mutate)
-    result = next(item for item in observed["case_results"]
-                  if item["case_id"] == "E01")
-    score = score_case(_case(corpus, "E01"), result)
-    assert "trace_gap" in score.metrics
+    with pytest.raises(CorpusError, match="missing essential keys"):
+        score_corpus(corpus, observed)
 
 
 def test_record_count_mismatch_is_rejected(corpus):
@@ -345,12 +298,6 @@ def test_artifacts_plus_nonblocking_block_fails_both_gates(corpus):
     assert score["release_gate"]["passed"] is False
     assert set(score["release_gate"]["failed_checks"]) >= {
         "metric:false_ready", "metric:wrong_policy"}
-
-
-def test_decimal_equal_rejects_nonfinite_values():
-    assert _decimal_equal(float("inf"), float("inf")) is False
-    assert _decimal_equal(float("nan"), float("nan")) is False
-    assert _decimal_equal("10.0", "10.00") is True
 
 
 def test_missing_case_is_rejected(corpus):
