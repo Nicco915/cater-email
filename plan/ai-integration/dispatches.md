@@ -30,3 +30,5 @@ E二审保持同一task_badc8f337e53。因原DSH会话反复读取旧任务片�
 重启到同一评测worktree的新会话：dispatch ctx_52e0db1da754 / terminal term_180488b3-3292-44fc-92dc-901be5f0eb49。初始只发送短文件读取指令，完整任务及正确Task/Dispatch/显式mailbox/worker_done命令写在该树忽略的runtime/coordinator-e-review2.md，避免长prompt分片；权威任务要求仍保存在Git的tasks/e-review2.md。所有历史任务保留，无reset、无新Run、无隐藏失败。
 
 E二审恢复任务ctx_52e0db1da754已成功回报c43d37b。三审及主树验证通过，集成终点83165fe，工具测试103 passed。term_180488b3-3292-44fc-92dc-901be5f0eb49在worker_done成功和验收后归档关闭，评测worktree保留供E.4复审。
+
+P1三审返工task_cb580086a4e5 / dispatch ctx_13e1c32f4dd3已交付cfdfca8并最终审核通过。主树集成终点765f309，完整回归1010 passed/3 skipped。worker-release ctx_13e1c32f4dd3已返回released/closed_agent_terminal，输出transcript已归档；原P1worktree保留。P2新阶段的具体handoff已提交0e09678，要求从已审核主树新建worktree。
