@@ -1038,6 +1038,281 @@ def cmd_credentials(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# 阶段 P2（plan/ai-integration §55–63）：映射规则注册表 / 本票窄范围审查 /
+# 冻结映射 staging。全部经 AppService 公共服务；actor 由 CLI 固定注入
+# "cli"（服务端身份），绝不接受命令行伪造 actor/role/review 字段。
+# ---------------------------------------------------------------------------
+
+
+def _load_json_arg(text: str, what: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise ValidationError(f"{what} 不是合法 JSON：{exc}") from exc
+
+
+def _load_template_file(path: str) -> Any:
+    template = json.loads(Path(path).read_text(encoding="utf-8"))
+    return template
+
+
+def _rule_brief(rule: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "rule_key": rule["rule_key"],
+        "version": rule["version"],
+        "status": rule["status"],
+        "name": rule["name"],
+        "parent": f"{rule['parent_key']}@{rule['parent_version']}"
+        if rule.get("parent_key") else None,
+        "created_by": rule["created_by"],
+        "created_at": rule["created_at"],
+    }
+
+
+def cmd_rules(args: argparse.Namespace) -> int:
+    action = args.rules_command
+    with _service(args) as service:
+        registry = service.rule_registry
+        if action == "list":
+            rows = registry.list_rules(rule_key=args.key, status=args.status)
+            if args.json:
+                _emit_json([_rule_brief(row) for row in rows])
+            else:
+                _print_table(
+                    ["规则", "版本", "状态", "名称", "替代自", "创建人", "创建时间"],
+                    (
+                        [
+                            row["rule_key"], row["version"], row["status"],
+                            _clean_cell(row["name"], 40),
+                            f"{row['parent_key']}@{row['parent_version']}"
+                            if row.get("parent_key") else "-",
+                            row["created_by"], row["created_at"],
+                        ]
+                        for row in rows
+                    ),
+                )
+            return 0
+
+        if action == "show":
+            version = args.version
+            if version is None:
+                version = registry.latest_version(args.key)
+                if version is None:
+                    print(f"规则不存在: {args.key}", file=sys.stderr)
+                    return 1
+            try:
+                rule = registry.require_rule(args.key, version)
+            except KeyError:
+                print(f"规则不存在: {args.key}@{version}", file=sys.stderr)
+                return 1
+            payload = {"rule": rule,
+                       "reviews": registry.reviews(args.key, version)}
+            if args.json:
+                _emit_json(payload)
+            else:
+                brief = _rule_brief(rule)
+                for key, value in brief.items():
+                    print(f"{key}: {value}")
+                print(f"description: {rule['description'] or '-'}")
+                print(f"applies_to: {json.dumps(rule['applies_to'], ensure_ascii=False)}")
+                print(f"rejects: {json.dumps(rule['rejects'], ensure_ascii=False)}")
+                print(f"profile_refs: {json.dumps(rule['profile_refs'], ensure_ascii=False)}")
+                print(f"profile_pins: {json.dumps(rule['profile_pins'], ensure_ascii=False)}")
+                print(f"test_source: {json.dumps(rule['test_source'], ensure_ascii=False)}")
+                print("reviews:")
+                for review in payload["reviews"]:
+                    print(f"- [{review['action']}] {review['actor']}"
+                          f"({review['role']}) {review['created_at']}"
+                          f"  {review['reason']}")
+            return 0
+
+        if action == "create":
+            rule = registry.create_rule(
+                rule_key=args.key,
+                name=args.name,
+                mapping_template=_load_template_file(args.template),
+                applies_to=_load_json_arg(args.applies, "--applies")
+                if args.applies else None,
+                rejects=_load_json_arg(args.rejects, "--rejects")
+                if args.rejects else None,
+                profile_pins=_load_json_arg(args.pins, "--pins")
+                if args.pins else None,
+                description=args.description or "",
+                actor="cli", role="operator", reason=args.reason or "")
+        elif action == "supersede":
+            rule = registry.supersede_rule(
+                rule_key=args.key,
+                base_version=args.version,
+                mapping_template=_load_template_file(args.template),
+                applies_to=_load_json_arg(args.applies, "--applies")
+                if args.applies else None,
+                rejects=_load_json_arg(args.rejects, "--rejects")
+                if args.rejects else None,
+                profile_pins=_load_json_arg(args.pins, "--pins")
+                if args.pins else None,
+                actor="cli", role="operator", reason=args.reason)
+        elif action in ("enable", "disable"):
+            rule = registry.review_rule(
+                rule_key=args.key, version=args.version, action=action,
+                actor="cli", role="operator", reason=args.reason)
+        else:
+            raise ValidationError(f"未知 rules 子命令: {action}")
+    if args.json:
+        _emit_json(_rule_brief(rule))
+    else:
+        print(f"{rule['rule_key']}@{rule['version']} -> {rule['status']}"
+              f"（操作人 cli，已留痕）")
+    return 0
+
+
+def cmd_reviews(args: argparse.Namespace) -> int:
+    action = args.reviews_command
+    with _service(args) as service:
+        reviews = service.source_reviews
+        if action == "list":
+            try:
+                service.batches.require_batch(args.batch_id)
+            except KeyError:
+                print(f"批次不存在: {args.batch_id}", file=sys.stderr)
+                return 1
+            rows = reviews.reviews(args.batch_id, candidate_key=args.candidate)
+            if args.json:
+                _emit_json(rows)
+            else:
+                _print_table(
+                    ["审查号", "类别", "批准类型", "候选", "来源哈希", "位置",
+                     "方案版本", "actor", "时间"],
+                    (
+                        [
+                            review["id"], review["code"],
+                            review["approval_type"],
+                            _clean_cell(review["candidate_key"], 24),
+                            str(review["source_sha256"])[:16] + "…",
+                            f"{review['region_sheet']}!{review['cell']}",
+                            review["plan_version"], review["actor"],
+                            review["created_at"],
+                        ]
+                        for review in rows
+                    ),
+                )
+            return 0
+
+        if action == "apply":
+            try:
+                batch = service.batches.require_batch(args.batch_id)
+            except KeyError:
+                print(f"批次不存在: {args.batch_id}", file=sys.stderr)
+                return 1
+            plan_id = batch.get("current_plan_id")
+            if not plan_id:
+                print(f"批次 {args.batch_id} 没有当前方案，不能登记审查",
+                      file=sys.stderr)
+                return 1
+            try:
+                outcome = reviews.apply_review(
+                    args.batch_id,
+                    base_plan_id=str(plan_id),
+                    code=args.code,
+                    candidate_key=args.candidate,
+                    source_sha256=args.sha256,
+                    sheet=args.sheet,
+                    cell=args.cell,
+                    actor="cli",
+                    reason=args.reason,
+                )
+            except KeyError:
+                print("批次或方案不存在（未做任何写入）", file=sys.stderr)
+                return 1
+            plan = outcome["plan"]
+            review = outcome["review"]
+            if args.json:
+                _emit_json({"review": review,
+                            "plan": {"id": plan["id"],
+                                     "version": plan["version"]}})
+            else:
+                print(f"已登记审查 {review['id']}（{review['code']} "
+                      f"{review['region_sheet']}!{review['cell']}），"
+                      f"生成新方案 v{plan['version']}（{plan['id']}）")
+            return 0
+        raise ValidationError(f"未知 reviews 子命令: {action}")
+
+
+def cmd_mapping(args: argparse.Namespace) -> int:
+    if args.mapping_command != "stage":
+        raise ValidationError(f"未知 mapping 子命令: {args.mapping_command}")
+    with _service(args) as service:
+        try:
+            batch = service.batches.require_batch(args.batch_id)
+        except KeyError:
+            print(f"批次不存在: {args.batch_id}", file=sys.stderr)
+            return 1
+        plan_id = batch.get("current_plan_id")
+        if not plan_id:
+            print(f"批次 {args.batch_id} 没有当前方案，不能 staging",
+                  file=sys.stderr)
+            return 1
+        try:
+            staged = service.mapping_confirm.stage(
+                args.batch_id,
+                plan_id=str(plan_id),
+                candidate_key=args.candidate,
+                rule_key=args.rule_key,
+                rule_version=args.rule_version,
+                actor="cli",
+                reason=args.reason,
+            )
+        except KeyError:
+            print("批次/方案/候选/规则不存在（未做任何写入）",
+                  file=sys.stderr)
+            return 1
+    if args.json:
+        _emit_json({
+            "proposal_id": staged["proposal_id"],
+            "filename": staged["filename"],
+            "mapping_digest": staged["block"]["mapping_digest"],
+            "rule": staged["block"]["rule"],
+            "profile": staged["block"]["profile"],
+            "validation": staged["validation"],
+            "block": staged["block"],
+        })
+    else:
+        block = staged["block"]
+        checks = staged["validation"]["checks"]
+        failed = [c for c in checks if c.get("status") != "pass"]
+        print(f"候选 {args.candidate}（{staged['filename']}）映射 staging 通过：")
+        print(f"规则: {block['rule']['key']}@{block['rule']['version']}  "
+              f"profile: {block['profile']['name']}@{block['profile']['version']}")
+        print(f"提案: {staged['proposal_id']}（pending，待确认时采用/拒绝）")
+        print(f"映射摘要: {block['mapping_digest']}")
+        print(f"验证: {len(checks) - len(failed)}/{len(checks)} 项通过")
+        print("冻结块未写入快照；确认建票时经 BatchService.confirm_and_create"
+              " 的 mapping_blocks 随快照发布（schema=2）。")
+    return 0
+
+
+def cmd_proposals(args: argparse.Namespace) -> int:
+    with _service(args) as service:
+        rows = service.proposal_store.list_proposals(
+            batch_id=args.batch_id, status=args.status)
+    if args.json:
+        _emit_json(rows)
+    else:
+        _print_table(
+            ["提案号", "批次", "候选", "状态", "创建人", "创建时间", "决定人"],
+            (
+                [
+                    row["proposal_id"], row.get("batch_id") or "-",
+                    _clean_cell(row.get("candidate_key") or "-", 24),
+                    row["status"], row["created_by"], row["created_at"],
+                    row.get("decided_by") or "-",
+                ]
+                for row in rows
+            ),
+        )
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
 
@@ -1253,6 +1528,110 @@ def build_parser() -> argparse.ArgumentParser:
     store.add_argument("--service", choices=["imap", "smtp"], required=True)
     store.add_argument("--username")
     store.set_defaults(handler=cmd_credentials)
+
+    # 阶段 P2：映射规则注册表（版本化不可变模板 + 显式审核）。
+    p = command("rules", cmd_rules,
+                "Mapping rule registry (versioned, immutable, audited)")
+    rules_sub = p.add_subparsers(dest="rules_command", required=True)
+
+    sub = rules_sub.add_parser("list", help="List rules (optionally filtered)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("--key", help="Only this rule key")
+    sub.add_argument("--status", choices=["draft", "enabled", "disabled"])
+    sub.set_defaults(handler=cmd_rules)
+
+    sub = rules_sub.add_parser("show", help="Show one rule version with reviews")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("key")
+    sub.add_argument("--version", type=int, default=None,
+                     help="Defaults to the latest version")
+    sub.set_defaults(handler=cmd_rules)
+
+    sub = rules_sub.add_parser("create", help="Create a new rule as draft (v1)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("--key", required=True,
+                     help="Rule key (lowercase snake_case)")
+    sub.add_argument("--name", required=True)
+    sub.add_argument("--template", required=True,
+                     help="Path to the rule template JSON (no per-ticket refs)")
+    sub.add_argument("--applies", help="applies_to JSON, e.g. "
+                    "'{\"kind\": \"parts\", \"profile\": \"parts_invoice_v1\"}'")
+    sub.add_argument("--rejects", help="rejects JSON array")
+    sub.add_argument("--pins", help="profile pins JSON, e.g. "
+                    "'{\"parts_invoice_v1\": 2}'")
+    sub.add_argument("--description", default="")
+    sub.add_argument("--reason", default="")
+    sub.set_defaults(handler=cmd_rules)
+
+    sub = rules_sub.add_parser("supersede",
+                               help="Create a new version replacing an old one")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("--key", required=True)
+    sub.add_argument("--version", type=int, required=True,
+                     help="Base version to supersede")
+    sub.add_argument("--template", required=True)
+    sub.add_argument("--applies")
+    sub.add_argument("--rejects")
+    sub.add_argument("--pins")
+    sub.add_argument("--reason", required=True)
+    sub.set_defaults(handler=cmd_rules)
+
+    for action_name in ("enable", "disable"):
+        sub = rules_sub.add_parser(
+            action_name, help=f"Explicitly {action_name} a draft rule")
+        _add_globals(sub, suppress=True)
+        sub.add_argument("--key", required=True)
+        sub.add_argument("--version", type=int, required=True)
+        sub.add_argument("--reason", required=True)
+        sub.set_defaults(handler=cmd_rules)
+
+    # 阶段 P2：本票窄范围审查（仅 STALE_BL_INVOICE / TEMPLATE_RESIDUE_ROWS，
+    # 金额/身份冲突绝不可审查放行）。
+    p = command("reviews", cmd_reviews,
+                "Per-ticket narrow source reviews (residue whitelist only)")
+    reviews_sub = p.add_subparsers(dest="reviews_command", required=True)
+
+    sub = reviews_sub.add_parser("list", help="List reviews of a batch")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("batch_id")
+    sub.add_argument("--candidate")
+    sub.set_defaults(handler=cmd_reviews)
+
+    sub = reviews_sub.add_parser("apply",
+                                 help="Review one exact issue occurrence "
+                                      "(generates a new plan version)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("batch_id")
+    sub.add_argument("--code", required=True,
+                     choices=["STALE_BL_INVOICE", "TEMPLATE_RESIDUE_ROWS"])
+    sub.add_argument("--candidate", required=True)
+    sub.add_argument("--sha256", required=True,
+                     help="Source asset sha256 the issue belongs to")
+    sub.add_argument("--sheet", required=True)
+    sub.add_argument("--cell", required=True)
+    sub.add_argument("--reason", required=True)
+    sub.set_defaults(handler=cmd_reviews)
+
+    # 阶段 P2：冻结映射 staging（走 AppService 公共服务；确认建票仍由
+    # BatchService.confirm_and_create 的 mapping_blocks 显式携带）。
+    p = command("mapping", cmd_mapping,
+                "Frozen mapping confirmation staging")
+    mapping_sub = p.add_subparsers(dest="mapping_command", required=True)
+
+    sub = mapping_sub.add_parser("stage", help="Stage a rule against a candidate")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("batch_id")
+    sub.add_argument("--candidate", required=True)
+    sub.add_argument("--rule-key", dest="rule_key", required=True)
+    sub.add_argument("--rule-version", dest="rule_version", type=int,
+                     required=True)
+    sub.add_argument("--reason", required=True)
+    sub.set_defaults(handler=cmd_mapping)
+
+    p = command("proposals", cmd_proposals,
+                "List recorded mapping proposals (advice, never approval)")
+    p.add_argument("--batch", dest="batch_id")
+    p.add_argument("--status", choices=["pending", "adopted", "rejected"])
 
     return parser
 

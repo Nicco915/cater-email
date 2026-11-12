@@ -396,3 +396,63 @@ def test_fake_v1_snapshot_with_mapping_rejected(service, staged_batch):
     with pytest.raises(ValidationError, match="伪装 v1"):
         service.batches._verify_staged_snapshot(
             batch_id, plan, {"candidate_id": key}, base_dir=fake_dir)
+
+
+def test_rule_update_after_confirm_does_not_affect_replay(
+        service, staged_batch, tmp_path):
+    """规则更新不影响旧任务；同票重放（重试）一致（P2 验收）。
+
+    确认后规则库演化（supersede 新版本并启用、旧版本停用），已冻结快照
+    的自包含载荷不查注册表：同票两次执行重算摘要一致、业务记录一致。
+    """
+    from cater.app.confirmed_input import build_confirmed_request
+
+    batch_id, plan, key, staged = staged_batch
+    outcome = service.batches.confirm_and_create(
+        batch_id, plan_id=str(plan["id"]),
+        fingerprint=str(plan["source_fingerprint"]),
+        selected=[key], exclusions={}, actor="confirmer",
+        mapping_blocks={key: staged["block"]})
+    task_id = outcome["tasks"][0]["task_id"]
+
+    # 规则库在确认之后演化：v2 替代 v1 并启用，v1 停用。
+    service.rule_registry.supersede_rule(
+        rule_key="kit_parts_v1", base_version=1,
+        mapping_template=_rule_template(),
+        actor="admin-1", role="operator", reason="规则演进（确认后）")
+    service.rule_registry.review_rule(
+        rule_key="kit_parts_v1", version=2, action="enable",
+        actor="reviewer-2", role="reviewer", reason="新版本审核启用")
+    service.rule_registry.review_rule(
+        rule_key="kit_parts_v1", version=1, action="disable",
+        actor="reviewer-2", role="reviewer", reason="旧版本停用")
+    # 旧版本内容不可变：仍原样保留
+    old = service.rule_registry.require_rule("kit_parts_v1", 1)
+    assert old["status"] == "disabled"
+    assert old["mapping_template"]["field_mappings"]
+
+    verification = service.batches.verify_batch_task_snapshot(task_id)
+    snap_dir = Path(verification["snapshot_path"])
+    payload = json.loads((snap_dir / "snapshot.json").read_text(
+        encoding="utf-8"))
+
+    def _run(name: str):
+        request = build_confirmed_request(
+            payload, snapshot_path=str(snap_dir), task_id=task_id,
+            destination=DESTINATION, references=_machine_references(),
+            output_dir=tmp_path / name)
+        response = process_job(request)
+        assert response["status"] == "ready", response["issues"]
+        return response
+
+    first = _run("retry-a")
+    second = _run("retry-b")
+    marker_a = first["layout"]["mapping_confirmation"]
+    marker_b = second["layout"]["mapping_confirmation"]
+    # 两次重放（重试）的映射复核摘要与规则 pin 完全一致（仍 pin v1）
+    assert marker_a["mapping_digest"] == marker_b["mapping_digest"] \
+        == staged["block"]["mapping_digest"]
+    assert marker_a["rule"] == marker_b["rule"] == \
+        {"key": "kit_parts_v1", "version": 1}
+    # 业务记录逐字段一致（同票重试一致）
+    assert first["records"] == second["records"]

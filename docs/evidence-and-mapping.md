@@ -237,3 +237,63 @@ join（乱序配对/数量不一致/重复身份歧义/多区域 LINK_AMBIGUOUS_
 累计格数/嵌套格式。本 worktree 无商业
 input/database 夹具，既有真实样例测试按基线缺失跳过/失败（与
 E 树相同的已记录基线限制）；最终全套由协调者在主机核验。
+
+# 阶段 P2 补充：规则记忆、窄范围审查、冻结映射与配件最终申报价
+
+以下公共导入面在 P2 保持稳定（后续阶段依赖）：
+
+- `cater.app.registry`：`RuleRegistry`（版本化不可变规则模板，
+  draft/enabled/disabled + `rule_reviews` 显式审核；`match_rules`
+  返回候选集合，0/多匹配由调用方阻断）、`ProposalStore`（模型/系统
+  提案登记与采用/拒绝，采用必须附当时 ValidationResult）。
+- `cater.app.review`：`SourceReviewService.apply_review`（本票窄范围
+  审查，生成新的不可变 plan 版本；actor/reason 必填，绑定 batch/
+  plan 版本/fingerprint/candidate/source sha256/sheet/cell/code）。
+- `cater.app.mapping_confirm`：`MappingConfirmationService.stage`
+  （启用规则模板在当前可信来源上实例化提案 → parse_proposal +
+  validate_mapping + build_standard_records 全量通过 → 冻结映射块）、
+  `finalize_proposal`（确认后采用/拒绝提案）。
+- `cater.core.residue`：残留审查白名单与 occurrence 匹配的唯一可信
+  定义（`REVIEWABLE_CODES`、`issue_blocking_after_review`、
+  `apply_residue_reviews`），app 登记与 core 执行期复核共用。
+- `cater.core.mapping.frozen`：冻结映射块构造/结构校验/摘要
+  （`build_frozen_block`、`validate_frozen_block_structure`、
+  `compute_mapping_digest`、`profile_definition_digest`）。
+
+关键边界（contracts.md §4）：
+
+1. 三层权限分离：模型提案 → 本票确认 → 通用规则启用是三个不同可信
+   动作；本票确认绝不自动启用规则，规则启用不改写任何已确认快照。
+2. 规则模板不含单票实例引用（bundle_id/digest/source_id/evidence_id）；
+   实例化在 staging 时从当前可信来源重建；profile 名称/版本与语义
+   定义摘要显式 pin，版本漂移显式拒绝。
+3. 冻结映射块作为确认快照（schema=2）的 `mapping` 块整体进入既有
+   canonical trusted_hash（单一可信根，无 sidecar）；v1 快照兼容，
+   带 mapping 块的 schema=1 伪装一律拒绝。
+4. 核心执行期（`_verify_frozen_mapping`）对实际快照资产重提证据、
+   按冻结 trusted_scope 重跑验证与适配并重算摘要；纯程序复核，
+   重试不调用模型；trusted_scope 未强制执行的结果不得 ready。
+5. 本票窄范围审查只覆盖 `STALE_BL_INVOICE` 与
+   `TEMPLATE_RESIDUE_ROWS`；金额/身份/数值阻断永远不可审查放行；
+   审查消除的是对应 occurrence 的阻断属性，issue 事实完整保留。
+6. kit_allocated_final_v1：最终申报单价/金额/分摊费用按语义别名定位
+   （绝不固定列字母）；逐行独立核对 P=qty×O、O=ROUND((J+M)/qty,2)、
+   费用恰好分摊一次，数量一律取语义总数量列；原/最终总额与舍入差
+   异全部留痕；总额巧合绝不放行，证据不足保留
+   ALLOCATED_FINAL_INSUFFICIENT 阻断；跨表公式引用视为证据不足。
+   启用后 ledger H 写最终申报单价，总价列保持空，原 I/J 与 O/P/
+   分摊费用在 layout 与业务记录中全部留痕。
+
+CLI（全部经 AppService 公共服务，actor 固定注入 "cli"）：
+
+- `rules list|show|create|supersede|enable|disable`：规则注册表
+  生命周期；create/supersede 的模板从 JSON 文件读入并立即严格校验。
+- `reviews list|apply`：本票窄范围审查查询与登记（apply 生成新
+  方案版本）。
+- `mapping stage`：冻结映射 staging（输出提案号/映射摘要/验证结果；
+  JSON 模式输出完整冻结块供确认流程使用）。
+- `proposals [--batch B] [--status S]`：提案查询（建议层留痕）。
+
+migration 16 新增 mapping_rules / rule_reviews / mapping_proposals /
+source_reviews 四表；备份为整库 SQLite 一致性备份，新表自动纳入，
+恢复路径不变。
