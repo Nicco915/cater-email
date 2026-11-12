@@ -19,9 +19,10 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
   xlsx 公式记录文本（`formula`）与缓存状态（`cached_value`/
   `cache_present`，缺失即 `False`），不执行任何公式/宏；xls 与正文
   无公式信息，`formula_info=False`、`cache_present=None`。
-- **定位**：工作簿 `sheet`+A1 cell；正文表格 `table`/`row`/`col`（1 基）
-  与合并跨度（`merges`）；正文文本按原始行号。引用区（历史回复）表格
-  与嵌套表不单独提取。
+- **定位**：工作簿 `sheet`+A1 cell；正文表格 `table`/`row`/`col`（1 基，
+  逻辑网格坐标）与合并跨度（`merges`）；正文文本按原始行号。引用区
+  （历史回复）表格与嵌套表不单独提取；引用区被跳过时覆盖状态显式
+  记 `QUOTED_OMITTED`（`complete=False`），不暗示整封邮件全覆盖。
 - **完整性**：`coverage.complete` + `incomplete_reasons`
   （TRUNCATED_SHEETS/ROWS/CELLS/TEXT）；超限截断的 bundle 可查看，
   但映射验证一律阻断（`COVERAGE_COMPLETE`）。
@@ -71,17 +72,24 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 | PROFILE_KNOWN | 是 | 必须恰好一个已实现 profile、参数在受控白名单内 |
 | REFS_RESOLVE | 是 | 空单元格引用、表头缺失/多候选冲突 |
 | FORMULA_CACHE | 是 | 缓存缺失公式被当作取值依据 |
-| ROW_COVERAGE | 是 | 可信明细边界（声明表头行/TOTAL 结束）内有内容但未归属/未排除行 |
+| HEADER_BOUNDARY | 是 | 声明的表头行必须经过程序验证（文本为主、无消费身份值、早于明细行）；未通过即阻断 |
+| ROW_COVERAGE | 是 | 可信明细边界（验证表头行/全区域回退、TOTAL 结束）内有内容但未归属/未排除行 |
+| TOTAL_CONSISTENCY | 是 | TOTAL 行数量列与明细合计独立核对，不符即阻断 |
 | EXCLUSIONS_REVIEW | 是 | 提案排除声明未经独立 review（P2 接入） |
 | DUPLICATE_IDENTITY | 默认是 | 重复身份值；声明 `row_keyed` 后放行并记录 |
-| IDENTITY_LINK | 是 | 真实 join：按身份保序配对，集合/数量不一致即拒绝 |
-| FIELD_TYPES | 是 | 逐身份行必填 + 数值 finite/合理量级（≤1e15，拒 NaN/Inf/bool） |
+| IDENTITY_LINK | 是 | 真实 join：按身份保序配对，集合/数量不一致、重复身份值（含相等多重性）即拒绝 |
+| FIELD_TYPES | 是 | 逐身份行必填 + 数值 finite/合理量级（≤1e15、指数 [-50,15]，拒 NaN/Inf/bool/微小指数） |
 
-覆盖边界（审核返工加固）：ROW_COVERAGE 的可信下界来自身份区域上
-**声明的表头行**（`header_row`）而非模型自选的 rows 范围——模型把
-first/last 裁成 9..9 时，第 8 行内容仍被检出并阻断；未声明任何
-表头行时唯一可信解释是全区域逐行覆盖。可信上界为区域已用行，遇
-TOTAL 行结束明细块（尾注区放行）。任何 bundle 全局 incomplete 由
+覆盖边界（第二轮返工加固）：ROW_COVERAGE 的可信下界只来自
+**程序验证通过**的声明表头行（`_verify_header_row`：≥2 非空、文本
+多于数值、不含已消费身份值、且早于明细行）。伪造表头（把数据行
+声明为 header）在此被拦下；未通过/未声明任何表头行时，唯一可信
+解释是全区域逐行覆盖——模型把 first/last 裁成 9..9 丢下第 8 行
+内容仍被检出并阻断。可信上界为区域已用行；TOTAL 行由
+`_classify_total_row` 独立分类（含数值 + total 标签 + 不含消费身份
+值），结束明细块后进入尾注区；“Total …”开头的品名描述因含真实
+身份值不会被误判为终结行。TOTAL 之后的第二个数据型业务区域首版
+显式拒绝（不支持多区域表拼接）。任何 bundle 全局 incomplete 由
 GLOBAL_COVERAGE fail-closed 拦截。
 
 重复料号（E 初审关注点）：默认阻断；确认真实多行后提案声明
@@ -94,8 +102,12 @@ GLOBAL_COVERAGE fail-closed 拦截。
 `(region_id, row)` 结合；跨区域字段必须经 identity_links 形成确定的
 一对一 join——link 一侧为身份字段，另一侧为对方表身份列（以辅助
 字段名映射，如 `part_code_supp`），按规范化身份在对方区域按行序
-配对物理行，对方表同 ID 数量不一致、身份缺失或多余即拒绝；
-禁止按相同行号默认拼接。
+配对物理行。对方表同 ID 数量不一致、身份缺失或多余即拒绝；对方
+区域同一身份值出现重复（即使两侧多重性相等）同样拒绝——重复多重性
+不构成确定的一对一语义，禁止按桶内行序推断关联，除非提供经验证的
+唯一复合键。同一身份值在多个 link 对方区域同时出现时（多区域
+join），适配器报 `LINK_AMBIGUOUS_REGION` 阻断，不得静默取第一个；
+首版多区域 join 要求全部 link 被显式且无歧义地消费，否则显式拒绝。
 
 ## 4. 标准记录适配器（P1.5）
 
@@ -116,7 +128,9 @@ trusted_scope=None)`：
 ```
 
 - 数值字段经 `parse_finite_decimal` 规范化（NaN/Infinity/极端量级/
-  bool 统一拒绝，|x|≤1e15）；标识符经 `normalize_identifier` 保留
+  bool/微小指数统一拒绝，|x|≤1e15、adjusted exponent ∈ [-50,15]——
+  防 `1e-99999` 这类值在 `format(...,'f')` 时展开成超大定点串的
+  内存/运行时风险）；标识符经 `normalize_identifier` 保留
   前导零；标量 `cell` 映射单独校验后广播到全部记录；逐行必填与
   标量广播分别处理，不以 blank 跳过。
 - **可执行资格**：必须恰好一个已注册 profile 且参数在受控白名单；
@@ -138,9 +152,13 @@ trusted_scope=None)`：
 应用层快照保留（P2）。截断语义：单元格/正文文本超长度上限 →
 `TRUNCATED_VALUE` + region.truncated；HTML 表格格数上限**跨行累计**；
 非法 rowspan/colspan 按 1 处理并标记 `MALFORMED_SPAN`；正文
-`raw_value` 保留原文、`normalized_value` 为派生展示值；一切截断
-都使 `coverage.complete=False`，验证层 fail-closed。原文仍可追查：
-source manifest 保留原始 payload 的 sha256。
+`raw_value` 保留原文（含内联 b/a/em/strong 等格式文本，恰好一次、
+可重放定位）、`normalized_value` 为派生展示值；正文表格坐标为
+**逻辑网格**（colspan/rowspan 占位后推导，`colspan=2` 的后续表头
+落在实际逻辑列，不静默错位）；引用区（历史回复）内容跳过并显式记
+`QUOTED_OMITTED`。一切截断/显式省略都使 `coverage.complete=False`，
+验证层 fail-closed。原文仍可追查：source manifest 保留原始 payload
+的 sha256。
 
 ## 5. 公共导入面（后续阶段依赖，保持稳定）
 
@@ -170,13 +188,18 @@ from cater.core.mapping import (MappingProposal, parse_proposal,
 ## 7. 测试
 
 `tests/core/test_evidence_*.py`、`tests/core/test_mapping_*.py`
-共 109 例，全部合成输入（临时目录生成工作簿/HTML，含 tests/fixtures
+共 129 例，全部合成输入（临时目录生成工作簿/HTML，含 tests/fixtures
 下既有合成 xls）。覆盖：稳定 ID 重放、digest 伪造拒绝、截断标记
 （值/行/表/全局）、公式缓存、合并区域、移列/双行表头/表头多候选、
-可信边界覆盖（头/尾裁剪、TOTAL 边界、全局 incomplete）、重复料号、
-跨票越域、真实 join（乱序配对/数量不一致）、逐行数值（NaN/Inf/
-bool/极端指数）、validation 复用伪造、可执行资格（profile/unresolved/
-trusted_scope）、严格反序列化（派生 ID/重复坐标/布尔冒充）、HTML
-裸文本/非法跨度/累计格数/嵌套格式。本 worktree 无商业
+可信边界覆盖（头/尾裁剪、TOTAL 边界、全局 incomplete）、程序验证
+表头（伪造表头裁剪/纯 index 全区域回退/晚于明细的伪造表头）、TOTAL
+独立分类与合计核对（正常合计放行、“Total”品名不误伤、合计不符
+阻断、TOTAL 后第二业务区域显式拒绝）、重复料号、跨票越域、真实
+join（乱序配对/数量不一致/重复身份歧义/多区域 LINK_AMBIGUOUS_REGION）、
+逐行数值（NaN/Inf/bool/极端指数与微小指数有界拒绝）、validation
+复用伪造、可执行资格（profile/unresolved/trusted_scope）、严格反序
+列化（派生 ID/重复坐标/布尔冒充）、HTML 裸文本/内联格式恰好一次/
+逻辑网格坐标（colspan/rowspan）/引用省略 QUOTED_OMITTED/非法跨度/
+累计格数/嵌套格式。本 worktree 无商业
 input/database 夹具，既有真实样例测试按基线缺失跳过/失败（与
 E 树相同的已记录基线限制）；最终全套由协调者在主机核验。

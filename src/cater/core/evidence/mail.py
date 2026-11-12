@@ -20,9 +20,9 @@ from bs4 import BeautifulSoup
 
 from ..parsing.mail_html import _cell_text, _is_quoted, _own_rows
 from .bundle import (EvidenceBundle, EvidenceCell, Region, SourceManifest,
-                     MALFORMED_SPAN, TRUNCATED_CELLS, TRUNCATED_TEXT,
-                     TRUNCATED_VALUE, new_cell_id, new_region_id,
-                     new_source_id, sha256_bytes)
+                     MALFORMED_SPAN, QUOTED_OMITTED, TRUNCATED_CELLS,
+                     TRUNCATED_TEXT, TRUNCATED_VALUE, new_cell_id,
+                     new_region_id, new_source_id, sha256_bytes)
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,37 @@ def _manifest(role: str, media_type: str, payload: str,
 
 def _normalize_ws(text: str) -> str:
     return " ".join(text.replace("\xa0", " ").split())
+
+
+# 块级元素：嵌套块单独成行；其内的内联元素（b/i/em/strong/a 等）
+# 文本归并入所属块的原文，不得静默丢失。
+_BLOCK_TAGS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6",
+               "table", "td", "th", "tr", "body", "html", "blockquote",
+               "section", "article", "header", "footer", "ul", "ol"}
+
+
+def _own_text(element) -> str:
+    """元素“自身”文本：全部后代文本中，扣除属于嵌套块级元素的部分。
+
+    内联格式（b/i/em/strong/a/span/font 等）的文本保留在原文中，
+    保证“目的国：<b>哈萨克斯坦</b>”不丢加粗部分且只出现一次。
+    """
+    from bs4 import NavigableString
+    parts: list = []
+
+    def _walk(node, inside_block):
+        for child in node.children:
+            if isinstance(child, NavigableString):
+                if not inside_block:
+                    parts.append(str(child))
+                continue
+            name = getattr(child, "name", None)
+            if name is None:
+                continue
+            _walk(child, inside_block or name.lower() in _BLOCK_TAGS)
+
+    _walk(element, False)
+    return "".join(parts)
 
 
 def _line_cell(manifest_sha: str, region_id: str, line_no: int,
@@ -130,20 +161,33 @@ def _table_region(manifest: SourceManifest, table, table_index: int,
     malformed = False
     value_truncated = False
     count = 0
+    # 逻辑网格：colspan/rowspan 占位的坐标与后续单元格对齐
+    # （<th colspan=2>Name</th><th>Qty</th> 的 Qty 必须在逻辑第 3 列），
+    # 证据坐标必须反映真实逻辑位置，不能静默错位。
+    occupied: set = set()
+
+    def _place(row_idx: int, colspan: int, rowspan: int) -> int:
+        col = 1
+        while (row_idx, col) in occupied:
+            col += 1
+        for dr in range(rowspan):
+            for dc in range(colspan):
+                occupied.add((row_idx + dr, col + dc))
+        return col
+
     for row_idx, tr in enumerate(
             _own_rows(table, limit=limits.max_rows_per_table), start=1):
-        col_idx = 0
         for cell in tr.find_all(["td", "th"], recursive=False):
             if count >= limits.max_cells_per_table:
                 truncated = True
                 break
-            col_idx += 1
             count += 1
             text = _cell_text(cell)
             rowspan, ok_r = _parse_span(cell.get("rowspan"))
             colspan, ok_c = _parse_span(cell.get("colspan"))
             if not (ok_r and ok_c):
                 malformed = True
+            col_idx = _place(row_idx, colspan, rowspan)
             if rowspan > 1 or colspan > 1:
                 region.merges.append({"row": row_idx, "col": col_idx,
                                       "rowspan": rowspan, "colspan": colspan})
@@ -191,6 +235,10 @@ def extract_mail_html(html: str, *, message_id: Optional[str] = None,
 
     tables = [t for t in soup.find_all("table")
               if not _is_quoted(t) and t.find_parent("table") is None]
+    if any(_is_quoted(t) for t in soup.find_all("table")):
+        # 引用区（历史回复）内容被显式排除：可追查、不算提取失败，
+        # 但完整性声明必须如实反映——不得暗示整封邮件全覆盖。
+        bundle.mark_incomplete(QUOTED_OMITTED)
     if len(tables) > limits.max_tables:
         tables = tables[:limits.max_tables]
         bundle.mark_incomplete(TRUNCATED_CELLS)
@@ -216,12 +264,15 @@ def extract_mail_html(html: str, *, message_id: Optional[str] = None,
         formula_info=False)
     line_no = 0
     elements = soup.find_all(
-        ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "span",
+        ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6",
          "body", "html"])
     for element in elements[:limits.max_segment_elements]:
-        if _is_quoted(element) or element.find_parent("table") is not None:
+        if _is_quoted(element):
+            bundle.mark_incomplete(QUOTED_OMITTED)
             continue
-        direct = "".join(element.find_all(string=True, recursive=False))
+        if element.find_parent("table") is not None:
+            continue
+        direct = _own_text(element)
         if not direct.strip():
             continue
         for raw_line in direct.splitlines():

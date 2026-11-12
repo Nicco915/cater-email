@@ -29,6 +29,9 @@ TRUNCATED_CELLS = "TRUNCATED_CELLS"
 TRUNCATED_TEXT = "TRUNCATED_TEXT"
 TRUNCATED_VALUE = "TRUNCATED_VALUE"   # 单个单元格/行文本被长度上限截断
 MALFORMED_SPAN = "MALFORMED_SPAN"     # HTML 表格跨度属性非法
+# 引用区/嵌套内容被显式排除：不是提取失败，但完整性声明不得暗示
+# “整封邮件全覆盖”——coverage.complete=False 必须有明确的来源解释。
+QUOTED_OMITTED = "QUOTED_OMITTED"
 
 RAW_TYPES = ("string", "number", "date", "bool", "error", "blank")
 

@@ -65,11 +65,16 @@ def _build_link_queues(proposal, resolved, identity_field):
     """从 identity_links 构造跨区域配对队列。
 
     只接受“一侧是身份字段”的 link：另一侧即外键身份（如补充表自己的
-    料号列）。返回 ``{foreign_region_id: {norm_id: [row, ...]}}``——
+    料号列）。返回 (queues, ambiguous)：
+    ``queues`` 为 ``{foreign_region_id: {norm_id: [row, ...]}}``——
     每个身份值在对方区域按行序对应物理行；跨区域字段从配对行取值，
     形成确定的一对一 join（不按相同行号默认拼接）。
+    ``ambiguous`` 为含重复身份值的对方区域列表：重复多重性不能建立
+    确定一对一语义（顺序相反/属性不同的重复 ID 禁止按桶内行序推断
+    关联），必须拒绝或提供经验证的唯一复合键。
     """
     queues: dict[str, dict] = {}
+    ambiguous: list = []
     for link in proposal.identity_links:
         left, right = link["left"], link["right"]
         if left["field"] == identity_field:
@@ -83,8 +88,13 @@ def _build_link_queues(proposal, resolved, identity_field):
             if i.region_id != other["region"] or i.raw in (None, ""):
                 continue
             queue.setdefault(normalize_identifier(i.raw), []).append(i.row)
+        duplicates = sorted(k for k, rows in queue.items()
+                            if len(rows) > 1)
+        if duplicates:
+            ambiguous.append({"region": other["region"],
+                              "duplicates": duplicates})
         queues[other["region"]] = queue
-    return queues
+    return queues, ambiguous
 
 
 def build_standard_records(bundle: Any, proposal_data: dict, *,
@@ -137,7 +147,22 @@ def build_standard_records(bundle: Any, proposal_data: dict, *,
     identity_values = [i for i in resolved.get(identity_field, [])
                        if i.raw not in (None, "")]
     id_region_ids = {i.region_id for i in identity_values}
-    link_queues = _build_link_queues(proposal, resolved, identity_field)
+    link_queues, link_ambiguous = _build_link_queues(
+        proposal, resolved, identity_field)
+    if link_ambiguous:
+        raise MappingRejectedError(
+            "identity_link 对方区域存在重复身份值，join 不确定"
+            f"（禁止按桶内行序推断关联）：{link_ambiguous}")
+    if link_queues:
+        id_counts: dict[str, int] = {}
+        for i in identity_values:
+            nid = normalize_identifier(i.raw)
+            id_counts[nid] = id_counts.get(nid, 0) + 1
+        dup_ids = sorted(k for k, n in id_counts.items() if n > 1)
+        if dup_ids:
+            raise MappingRejectedError(
+                "身份列存在重复值时不能执行跨区域 join（重复多重性不构成"
+                f"确定一对一语义）：{dup_ids}")
 
     # 同区域字段按完整物理行身份 (region_id, row) 结合
     by_field_key: dict[str, dict] = {
@@ -221,14 +246,19 @@ def build_standard_records(bundle: Any, proposal_data: dict, *,
         if item.region_id in link_state:
             pass  # 身份值自身所在区域即身份区域，无需外键配对
         elif link_state:
-            for region, queue in link_state.items():
-                nid = normalize_identifier(item.raw)
-                if nid in queue and queue[nid]:
-                    foreign_row = queue[nid].pop(0)
-                    foreign_region = region
-                    leftover_links[region] -= 1
-                    break
-            if foreign_row is None:
+            nid = normalize_identifier(item.raw)
+            matches = [region for region, queue in link_state.items()
+                       if queue.get(nid)]
+            if len(matches) > 1:
+                issues.append({
+                    "code": "LINK_AMBIGUOUS_REGION",
+                    "record_key": record_key,
+                    "message": f"身份 {item.raw!r} 在多个 link 对方区域"
+                               f"出现（{matches}）：多区域 join 首版不"
+                               "支持猜测，全部 link 必须被显式消费",
+                    "blocking": True,
+                    "sources": [item.source_dict()]})
+            elif not matches:
                 issues.append({
                     "code": "LINK_MISSING_PAIR",
                     "record_key": record_key,
@@ -237,6 +267,10 @@ def build_standard_records(bundle: Any, proposal_data: dict, *,
                                "不确定，禁止按行号默认拼接",
                     "blocking": True,
                     "sources": [item.source_dict()]})
+            else:
+                foreign_region = matches[0]
+                foreign_row = link_state[foreign_region][nid].pop(0)
+                leftover_links[foreign_region] -= 1
         for name, key_map in by_field_key.items():
             if name in fields or name == identity_field:
                 continue

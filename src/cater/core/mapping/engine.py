@@ -44,11 +44,13 @@ MAX_OBSERVED = 50  # observed 列表上限，防止验证结果无界膨胀
 
 
 def parse_finite_decimal(raw: Any) -> Optional[Decimal]:
-    """可交付数值的唯一入口：finite 且在合理量级内，否则 None。
+    """可交付数值的唯一入口：finite、量级合理且输出有界，否则 None。
 
-    拒绝 bool、None、NaN/Infinity/-Infinity、不可解析字符串与
-    超出 NUMERIC_MAX_ABS 的数量级；不抛异常（InvalidOperation 已在
-    to_decimal 内捕获，这里再补有限性/量级防线）。
+    拒绝 bool、None、NaN/Infinity/-Infinity、不可解析字符串、
+    超出 NUMERIC_MAX_ABS 的量级，以及 adjusted exponent 超出
+    [-50, 15] 的值（防 1e-99999 这类在 format(...,'f') 时展开成
+    超大定点串的内存/运行时风险）。不抛异常（InvalidOperation 已在
+    to_decimal 内捕获，这里再补有限性/量级/指数防线）。
     """
     if raw is None or isinstance(raw, bool):
         return None
@@ -60,7 +62,60 @@ def parse_finite_decimal(raw: Any) -> Optional[Decimal]:
         return None
     if d.copy_abs() > NUMERIC_MAX_ABS:
         return None
+    if d != 0:
+        adjusted = d.adjusted()
+        if adjusted > 15 or adjusted < -50:
+            return None
     return d
+
+
+def _classify_total_row(row_cells, consumed_ids: set) -> bool:
+    """独立分类 TOTAL 行：必须同时满足
+
+    - 有非空单元格且其中至少一个可解析为数值（合计行带数量）；
+    - 有单元格文本以 ``total`` 词边界开头（标签）；
+    - 行内不含有已消费的明细身份值（含真实料号的行是明细行——
+      “Total …”开头的品名描述不得以行号顺序截断后续明细）。
+
+    任一不满足即不是 TOTAL 终结行，按明细/未解释行继续处理。
+    """
+    non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
+    if not non_empty:
+        return False
+    if not any(parse_finite_decimal(c.raw_value) is not None
+               for c in non_empty):
+        return False
+    if not any(isinstance(c.raw_value, str) and _TOTAL_RE.match(c.raw_value)
+               for c in non_empty):
+        return False
+    for c in non_empty:
+        if isinstance(c.raw_value, str) and \
+                normalize_identifier(c.raw_value) in consumed_ids:
+            return False
+    return True
+
+
+def _verify_header_row(row_cells, consumed_ids: set) -> tuple[bool, str]:
+    """程序验证声明的表头行是否真像表头（独立可信边界）。
+
+    - 至少 2 个非空单元格；
+    - 数据型（可解析数值）单元格少于文本单元格（表头以文本为主；
+      含数量/单价的行更像明细）；
+    - 不含有已消费的明细身份值（模型把数据行当表头来缩小覆盖时
+      在此被拦下）。
+    """
+    non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
+    if len(non_empty) < 2:
+        return False, "表头行非空单元格少于 2 个"
+    numerics = [c for c in non_empty
+                if parse_finite_decimal(c.raw_value) is not None]
+    if len(numerics) >= len(non_empty) - len(numerics):
+        return False, "表头行数据型单元格不少于文本单元格（更像明细行）"
+    for c in non_empty:
+        if isinstance(c.raw_value, str) and \
+                normalize_identifier(c.raw_value) in consumed_ids:
+            return False, "表头行含有已消费的明细身份值（伪造表头边界）"
+    return True, ""
 
 
 # ----------------------------------------------------------------------
@@ -314,6 +369,35 @@ def _norm(v: ValidationResult, check: Check) -> None:
     v.checks.append(check)
 
 
+def _column_index(locator: dict) -> Optional[int]:
+    """从 sheet A1 定位取列号（1 基）；表格定位取 col。"""
+    if "cell" in locator:
+        m = _CELL_REF_RE.match(str(locator["cell"]))
+        if not m:
+            return None
+        col = 0
+        for ch in m.group(1):
+            col = col * 26 + ord(ch) - 64
+        return col
+    if "col" in locator:
+        return int(locator["col"])
+    return None
+
+
+def _cell_at_col(row_cells, col: Optional[int]):
+    if col is None:
+        return None
+    for c in row_cells:
+        if _column_index(c.locator) == col:
+            return c
+    return None
+
+
+def _decimals_close_sum(a: Decimal, b: Decimal) -> bool:
+    from ..numbertext import decimals_close, MAX_DP_QTY
+    return decimals_close(a, b, MAX_DP_QTY)
+
+
 def validate_mapping(bundle: Any, proposal_data: Any, *,
                      trusted_scope: Optional[dict] = None) -> ValidationResult:
     """验证提案；返回逐条 check 的 ValidationResult（不抛业务异常）。
@@ -510,6 +594,8 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 内有内容但未归属、未排除的行一律阻断（不猜测删行）。
     identity_field = _identity_field(proposal)
     unexplained: dict[str, list] = {}
+    boundary_problems: list = []
+    total_mismatches: list = []
     if identity_field and identity_field in resolved and \
             not resolve_errors.get(identity_field):
         identity_values = resolved[identity_field]
@@ -529,33 +615,100 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                 and isinstance(m["op"]["column"].get("header_row"), int)}
             consumed = {item.row for item in items
                         if item.raw not in (None, "")}
+            consumed_ids = {normalize_identifier(i.raw) for i in items
+                            if i.raw not in (None, "")}
             excluded = set()
             for ex in proposal.exclusions:
                 if ex["region"] == region_id:
                     excluded.update(ex["rows"])
-            if declared_headers:
-                floor = max(declared_headers) + 1
+            rows_map = resolver._rows.get(region_id, {})
+            # 声明表头必须经过程序验证（独立可信边界）：数据型行、
+            # 含消费身份值的行、晚于明细行的“表头”都不能缩小覆盖。
+            verified_headers = set()
+            for h in sorted(declared_headers):
+                ok, why = _verify_header_row(rows_map.get(h, []),
+                                             consumed_ids)
+                if ok and consumed and h < min(consumed):
+                    verified_headers.add(h)
+                else:
+                    if ok:
+                        why = "声明表头行晚于或等于明细行（边界冲突）"
+                    boundary_problems.append({"region": region_id,
+                                              "header_row": h,
+                                              "reason": why})
+            if verified_headers:
+                floor = max(verified_headers) + 1
             else:
-                # 无声明表头：模型裁剪的范围不可信，只能按全区域覆盖
-                # 复核（floor 取区域首行，任何未归属的有内容行都会
-                # 在下面被检出并阻断）。
+                # 无经验证的声明表头：模型裁剪的范围不可信，只能按
+                # 全区域覆盖复核（floor 取区域首行，任何未归属的有
+                # 内容行都会在下面被检出并阻断）。
                 floor = (region.used_range or {}).get("first_row", 1)
             used_last = (region.used_range or {}).get(
                 "last_row", max(consumed) if consumed else floor)
-            rows_map = resolver._rows.get(region_id, {})
             content_rows = set()
+            total_rows: dict[int, list] = {}
+            terminated = False
             for r in sorted(rows_map):
                 if r < floor or r > used_last:
                     continue
                 row_cells = rows_map[r]
-                if any(c.raw_value not in (None, "") for c in row_cells):
-                    content_rows.add(r)
-                if any(isinstance(c.raw_value, str)
-                       and _TOTAL_RE.match(c.raw_value) for c in row_cells):
-                    break  # TOTAL 行结束明细块
+                if not any(c.raw_value not in (None, "") for c in row_cells):
+                    continue
+                if not terminated and \
+                        _classify_total_row(row_cells, consumed_ids):
+                    total_rows[r] = row_cells  # TOTAL 行：不是明细
+                    terminated = True
+                    continue
+                if terminated:
+                    # TOTAL 之后的内容属于尾注区；但出现“数据型”行
+                    # 说明可能存在第二个业务区域——首版不支持，显式
+                    # 拒绝而非静默忽略。
+                    non_empty = [c for c in row_cells
+                                 if c.raw_value not in (None, "")]
+                    numerics = [c for c in non_empty
+                                if parse_finite_decimal(c.raw_value)
+                                is not None]
+                    if len(non_empty) >= 2 and numerics:
+                        content_rows.add(r)
+                    continue
+                content_rows.add(r)
             missing = sorted(content_rows - consumed - excluded)
             if missing:
                 unexplained[region_id] = missing
+            # TOTAL 行独立核对：映射了 qty 时，TOTAL 行同列数值应
+            # 等于明细合计（次表差异不能仅凭总额巧合放行）。
+            if total_rows:
+                qty_values = [i for i in resolved.get("qty") or []
+                              if i.raw not in (None, "")
+                              and parse_finite_decimal(i.raw) is not None
+                              and i.row in consumed]
+                if qty_values:
+                    qty_col = _column_index(qty_values[0].locator)
+                    total_sum = sum(parse_finite_decimal(i.raw)
+                                    for i in qty_values)
+                    for r, row_cells in total_rows.items():
+                        cell = _cell_at_col(row_cells, qty_col)
+                        if cell is None:
+                            continue
+                        total_value = parse_finite_decimal(cell.raw_value)
+                        if total_value is not None and \
+                                not _decimals_close_sum(total_sum,
+                                                        total_value):
+                            total_mismatches.append({
+                                "region": region_id, "row": r,
+                                "expected": format(total_sum, "f"),
+                                "observed": format(total_value, "f")})
+    _norm(v, Check(rule_id="HEADER_BOUNDARY",
+                   status="pass" if not boundary_problems else "fail",
+                   blocking=True,
+                   observed=None if not boundary_problems
+                   else boundary_problems[:MAX_OBSERVED],
+                   reason="" if not boundary_problems else
+                   "声明的表头/边界未通过程序验证（伪造表头缩小覆盖"
+                   "或边界冲突）",
+                   action="" if not boundary_problems else
+                   "由程序验证的语义表头/可信调用方授权的确切范围建立"
+                   "边界，冲突即阻断"))
     _norm(v, Check(rule_id="ROW_COVERAGE",
                    status="pass" if not unexplained else "fail",
                    blocking=True,
@@ -564,9 +717,19 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                    {k: rows[:MAX_OBSERVED] for k, rows in unexplained.items()},
                    reason="" if not unexplained else
                    "明细区存在未归属的有内容行（静默丢行禁止）；覆盖边界"
-                   "独立可信，不接受模型裁剪范围自证完整",
+                   "独立可信，不接受模型裁剪范围自证完整；TOTAL 之后的"
+                   "第二个业务区域首版显式拒绝",
                    action="" if not unexplained else
                    "扩展映射覆盖该行，或由审核人按可信边界声明排除（P2 review）"))
+    _norm(v, Check(rule_id="TOTAL_CONSISTENCY",
+                   status="pass" if not total_mismatches else "fail",
+                   blocking=True,
+                   observed=None if not total_mismatches
+                   else total_mismatches[:MAX_OBSERVED],
+                   reason="" if not total_mismatches else
+                   "TOTAL 行数量与明细合计不一致（合计行须独立核对）",
+                   action="" if not total_mismatches else
+                   "核对合计行来源与明细范围"))
 
     # 8) 排除声明：必须经独立 review，提案自身不能放行
     has_exclusions = bool(proposal.exclusions)
@@ -642,6 +805,18 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
         if not lmap or not rmap:
             link_failures.append({"left": left, "right": right,
                                   "problem": "empty_side"})
+            continue
+        # 重复身份不构成确定的一对一语义：相同多重性但顺序相反/
+        # 属性不同的重复 ID 不能靠桶内行序推断关联，必须拒绝或提供
+        # 经验证的唯一复合键。
+        dup_left = sorted(k for k, rows in lmap.items() if len(rows) > 1)
+        dup_right = sorted(k for k, rows in rmap.items() if len(rows) > 1)
+        if dup_left or dup_right:
+            link_failures.append({
+                "left": left, "right": right,
+                "problem": "ambiguous_duplicate_join",
+                "duplicates_left": dup_left[:MAX_OBSERVED],
+                "duplicates_right": dup_right[:MAX_OBSERVED]})
             continue
         only_left = sorted(set(lmap) - set(rmap))
         only_right = sorted(set(rmap) - set(lmap))
