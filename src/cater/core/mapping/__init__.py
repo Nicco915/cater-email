@@ -1,0 +1,30 @@
+"""受控映射公共入口（plan/ai-integration 阶段 P1，contracts.md §2/§3）。
+
+稳定导入面（后续阶段依赖）：
+
+- :class:`MappingProposal` / :func:`parse_proposal` /
+  :class:`ProposalSchemaError` / ``FORBIDDEN_KEYS``
+- :class:`ValidationResult` / :class:`Check` / :func:`validate_mapping`
+- :func:`build_standard_records` / :class:`MappingRejectedError`
+- :func:`get_profile` / ``PROFILES``
+- 常量 ``SCHEMA_VERSION`` / ``VALIDATOR_VERSION``
+
+JSON 契约与 check 语义见 docs/evidence-and-mapping.md §2/§3。
+"""
+from .adapter import (ADAPTER_SCHEMA_VERSION, MappingRejectedError,
+                      build_standard_records)
+from .engine import (RESULT_SCHEMA_VERSION, VALIDATOR_VERSION, Check,
+                     ValidationResult, validate_mapping)
+from .profiles import PROFILES, get_profile
+from .proposal import (FORBIDDEN_KEYS, SCHEMA_VERSION, MappingProposal,
+                       ProposalSchemaError, parse_proposal)
+
+__all__ = [
+    "SCHEMA_VERSION", "VALIDATOR_VERSION", "RESULT_SCHEMA_VERSION",
+    "ADAPTER_SCHEMA_VERSION",
+    "MappingProposal", "parse_proposal", "ProposalSchemaError",
+    "FORBIDDEN_KEYS",
+    "ValidationResult", "Check", "validate_mapping",
+    "build_standard_records", "MappingRejectedError",
+    "PROFILES", "get_profile",
+]

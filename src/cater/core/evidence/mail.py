@@ -1,0 +1,175 @@
+"""正文证据提取（HTML 表格与文本段落，plan/ai-integration 阶段 P1.2）。
+
+- 只读解析（BeautifulSoup/lxml），复用 mail_html 的引用区识别与单元格
+  文本规范化；不执行正文中的任何内容，正文里的指令一律当数据处理；
+- 表格证据保留 table/row/col（1 基）定位、原文本与合并跨度；引用区
+  （历史回复）表格不提取，避免把历史内容当作当前证据；
+- 文本按行定位；HTML 非表格段落按“块级元素自身直接文本”定位，避免
+  嵌套块重复计数；超限截断标记 incomplete。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+from bs4 import BeautifulSoup
+
+from ..parsing.mail_html import _cell_text, _is_quoted, _own_rows
+from .bundle import (EvidenceBundle, EvidenceCell, Region, SourceManifest,
+                     TRUNCATED_CELLS, TRUNCATED_TEXT, new_cell_id,
+                     new_region_id, new_source_id, sha256_bytes)
+
+
+@dataclass(frozen=True)
+class MailLimits:
+    max_tables: int = 32
+    max_rows_per_table: int = 2_000
+    max_cells_per_table: int = 20_000
+    max_lines: int = 5_000
+    max_cell_text: int = 2_000
+
+
+def _manifest(role: str, media_type: str, payload: str,
+              message_id: Optional[str]) -> SourceManifest:
+    sha = sha256_bytes(payload.encode("utf-8", errors="replace"))
+    return SourceManifest(
+        source_id=new_source_id(role, sha), role=role, sha256=sha,
+        media_type=media_type, filename=message_id)
+
+
+def _line_cell(manifest_sha: str, region_id: str, line_no: int,
+               text: str, max_text: int) -> EvidenceCell:
+    return EvidenceCell(
+        evidence_id=new_cell_id(manifest_sha, {"line": line_no}),
+        region_id=region_id, locator={"line": line_no},
+        raw_type="string", raw_value=text[:max_text])
+
+
+def extract_mail_text(text: str, *, message_id: Optional[str] = None,
+                      limits: MailLimits = MailLimits()) -> EvidenceBundle:
+    """纯文本正文 → 单一 text 区域（非空行，1 基原始行号定位）。"""
+    manifest = _manifest("mail_text", "text/plain", text or "", message_id)
+    bundle = EvidenceBundle(sources=[manifest])
+    region = Region(
+        region_id=new_region_id(manifest.source_id, "text", {}),
+        source_id=manifest.source_id, kind="text", locator={},
+        formula_info=False)
+    count = 0
+    for line_no, raw in enumerate((text or "").splitlines(), start=1):
+        line = " ".join(raw.replace("\xa0", " ").split())
+        if not line:
+            continue
+        if count >= limits.max_lines:
+            region.truncated = True
+            bundle.mark_incomplete(TRUNCATED_TEXT, region.region_id)
+            break
+        region.cells.append(_line_cell(manifest.sha256, region.region_id,
+                                       line_no, line, limits.max_cell_text))
+        count += 1
+    if region.cells:
+        region.used_range = {"first_row": region.cells[0].locator["line"],
+                             "last_row": region.cells[-1].locator["line"],
+                             "cell_count": len(region.cells)}
+    bundle.add_region(region)
+    return bundle
+
+
+def _table_region(manifest: SourceManifest, table, table_index: int,
+                  limits: MailLimits) -> tuple[Region, bool]:
+    """单个非引用表格 → table 区域；返回 (region, truncated)。"""
+    region = Region(
+        region_id=new_region_id(manifest.source_id, "table",
+                                {"table": table_index}),
+        source_id=manifest.source_id, kind="table",
+        locator={"table": table_index}, formula_info=False)
+    truncated = False
+    count = 0
+    for row_idx, tr in enumerate(
+            _own_rows(table, limit=limits.max_rows_per_table), start=1):
+        col_idx = 0
+        for cell in tr.find_all(["td", "th"], recursive=False):
+            if col_idx >= limits.max_cells_per_table:
+                truncated = True
+                break
+            col_idx += 1
+            text = _cell_text(cell)
+            rowspan = int(cell.get("rowspan") or 1)
+            colspan = int(cell.get("colspan") or 1)
+            if rowspan > 1 or colspan > 1:
+                region.merges.append({"row": row_idx, "col": col_idx,
+                                      "rowspan": rowspan, "colspan": colspan})
+            if not text and rowspan == 1 and colspan == 1:
+                continue
+            locator = {"table": table_index, "row": row_idx, "col": col_idx}
+            region.cells.append(EvidenceCell(
+                evidence_id=new_cell_id(manifest.sha256, locator),
+                region_id=region.region_id, locator=locator,
+                raw_type="string", raw_value=text[:limits.max_cell_text]))
+            count += 1
+        if truncated:
+            break
+    own_rows = _own_rows(table)
+    if len(own_rows) > limits.max_rows_per_table:
+        truncated = True
+    if region.cells:
+        rows = [c.locator["row"] for c in region.cells]
+        region.used_range = {"first_row": min(rows), "last_row": max(rows),
+                             "cell_count": len(region.cells)}
+    header = [c for c in region.cells if c.locator["row"] == 1]
+    if len(header) >= 2:
+        region.header_candidates.append({
+            "row": 1, "cells": [c.locator["col"] for c in header],
+            "text": " | ".join(str(c.raw_value) for c in header)[:200]})
+    return region, truncated
+
+
+def extract_mail_html(html: str, *, message_id: Optional[str] = None,
+                      limits: MailLimits = MailLimits()) -> EvidenceBundle:
+    """HTML 正文 → table 区域（非引用、非嵌套）+ 段落 text 区域。"""
+    manifest = _manifest("mail_html", "text/html", html or "", message_id)
+    bundle = EvidenceBundle(sources=[manifest])
+    soup = BeautifulSoup(html or "", "lxml")
+
+    tables = [t for t in soup.find_all("table")
+              if not _is_quoted(t) and t.find_parent("table") is None]
+    if len(tables) > limits.max_tables:
+        tables = tables[:limits.max_tables]
+        bundle.mark_incomplete(TRUNCATED_CELLS)
+    for table_index, table in enumerate(tables):
+        region, truncated = _table_region(manifest, table, table_index, limits)
+        if truncated:
+            region.truncated = True
+            bundle.mark_incomplete(TRUNCATED_CELLS, region.region_id)
+        if region.cells or region.merges:
+            bundle.add_region(region)
+
+    # 非表格段落：块级元素的“自身直接文本”，不重复嵌套块内容。
+    seg = Region(
+        region_id=new_region_id(manifest.source_id, "text", {}),
+        source_id=manifest.source_id, kind="text", locator={},
+        formula_info=False)
+    line_no = 0
+    for element in soup.find_all(
+            ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "span"]):
+        if _is_quoted(element) or element.find_parent("table") is not None:
+            continue
+        direct = "".join(element.find_all(string=True, recursive=False))
+        text = " ".join(direct.replace("\xa0", " ").split())
+        if not text:
+            continue
+        line_no += 1
+        if line_no > limits.max_lines:
+            seg.truncated = True
+            bundle.mark_incomplete(TRUNCATED_TEXT, seg.region_id)
+            break
+        seg.cells.append(_line_cell(manifest.sha256, seg.region_id,
+                                    line_no, text, limits.max_cell_text))
+    if seg.cells:
+        seg.used_range = {"first_row": 1,
+                          "last_row": seg.cells[-1].locator["line"],
+                          "cell_count": len(seg.cells)}
+        bundle.add_region(seg)
+    if not bundle.regions:
+        # 空正文也保留一个空 text 区域，保持 bundle 结构非空可复核。
+        bundle.add_region(seg)
+    return bundle

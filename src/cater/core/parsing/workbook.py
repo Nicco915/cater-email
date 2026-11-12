@@ -88,6 +88,16 @@ class _XlsSheet:
             value = None
         return _XlsCell(value, _a1_coordinate(row0, col0))
 
+    def merged_ranges(self) -> list:
+        """合并区域列表（"A1:B2" 形式）。未加载格式信息时返回空列表。
+
+        仅供证据层只读定位使用；业务解析路径不依赖合并区域信息。
+        """
+        out = []
+        for rlo, rhi, clo, chi in getattr(self._sheet, "merged_cells", []) or []:
+            out.append(f"{_a1_coordinate(rlo, clo)}:{_a1_coordinate(rhi - 1, chi - 1)}")
+        return out
+
 
 class _XlsWorkbook:
     """xlrd book 的统一接口视图（on_demand，逐 sheet 物化并释放。"""
@@ -102,7 +112,13 @@ class _XlsWorkbook:
                 "解析 .xls 附件需要 xlrd 依赖，但当前运行环境未安装"
             ) from exc
         try:
-            self._book = xlrd.open_workbook(path, on_demand=True)
+            # formatting_info 仅为证据层读取合并区域；个别文件不接受时
+            # 回退无格式信息加载（merged_ranges 相应为空，不猜测）。
+            try:
+                self._book = xlrd.open_workbook(
+                    path, on_demand=True, formatting_info=True)
+            except Exception:
+                self._book = xlrd.open_workbook(path, on_demand=True)
         except Exception as exc:
             raise UnsupportedSourceError(
                 f"无法解析 xls 工作簿（可能损坏或加密）：{exc}") from exc
