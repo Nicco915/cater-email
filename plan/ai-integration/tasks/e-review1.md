@@ -1,0 +1,14 @@
+# E review1 — fail-closed scorer fixes (DeepSeek, same isolated eval worktree)
+
+Read parent E task and contracts; coordinator reviewed commit0667e96 and found deterministic blockers. Work ONLY own /Users/nz/orca/workspaces/cater/cater-ai-eval branch Nicco915/cater-ai-eval; no src/shared-test/main edits, no real data/.env/network, no push. User authorized stage commits. Prior dispatch ctx_f7bc58858ac1 is complete; fix and commit new change on top0667e96. Do not merge coordinator plan changes to obtain this spec (preamble contains it).
+
+Independent reproduction using load_corpus + tests/test_corpus.py _passing_observed as baseline and score_corpus:
+1 E20 expected waiting_input, observed status unchanged but artifacts=[forbidden.xlsx] => release_gate.passed True. metrics.json explicitly defines nonempty deliverable artifacts on nonready expected as false_ready; scorer only checks status. Fix and test waiting/rejected/error cases and contradictory artifacts as appropriate.
+2 E20 must_block issue present with blocking=False => release_gate.passed True. _issue_matches ignores blocking flag. Required blocking conditions must actually block; define and validate missing/invalid boolean semantics explicitly.
+3 E01 observed ready with issues=[{code:REAL_BLOCK,blocking:True}] => diagnostics.invalid_observation=1 but release_gate.passed True and CLI exit0. Contradictory/invalid observations must invalidate whole run or fail gate/nonzero CLI, never pass even if five metric counts zero.
+
+Also observed scorer accepts malformed observed containers by silently converting to empty and trusts record_count. Validate essential observation shapes, nonboolean valid counts consistent with records, scalar/list types, duplicate row identities where inappropriate, numeric nonfinite values. Prevent accidental crash on invalid inputs; do not overbuild generic JSONschema engine. _field_equal currently accepts Infinity == Infinity if ever present; finite input expected. Add meaningful adversarial tests that mutate passing observed and assert false/pass rejection, including existing missing-case/duplicate-case paths; don't call only the expected->observed mirror selfcheck.
+
+Remove dead generated test expression for record_count. Ensure docs/metrics reflect actual gate semantics and limitations. Raw neutral trace refs are assertions supplied by future trusted adapter, NOT cryptographic proof: state that scoring alone does not verify origin; adapter in P5 must obtain real program trace, not fabricate from expected fixtures.
+
+Commit fixes, report targeted validation and newhash; existing full suite missing commercial fixtures need not repeat. If commit prompt blocks due .git/worktrees outside sandbox, report exact operation; no business confirmation needed for user-authorized owned commits. End worker_done with honest evidence.
