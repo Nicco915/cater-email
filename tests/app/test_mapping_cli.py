@@ -9,6 +9,7 @@ occurrence、重复审查拒绝）、mapping stage（draft 规则拒绝、stagin
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -57,7 +58,7 @@ def _create_enabled_rule(runtime: str, tmp_path: Path) -> None:
         "--key", "synthetic_parts_v1", "--name", "合成配件规则",
         "--template", template,
         "--applies", json.dumps({"kind": "parts"}),
-        "--pins", json.dumps({"parts_invoice_v1": 2}),
+        "--pins", "parts_invoice_v1",
         "--reason", "P2 合成测试规则",
     ) == 0
     assert _cli(
@@ -80,7 +81,11 @@ def test_rules_lifecycle_cli(service, config, tmp_path, capsys):
     assert _cli("--runtime", runtime, "--json",
                 "rules", "show", "synthetic_parts_v1") == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["rule"]["profile_pins"] == {"parts_invoice_v1": 2}
+    pins = payload["rule"]["profile_pins"]
+    assert set(pins) == {"parts_invoice_v1"}
+    assert pins["parts_invoice_v1"]["version"] >= 1
+    assert re.fullmatch(r"[0-9a-f]{64}",
+                        pins["parts_invoice_v1"]["definition_digest"])
     assert [review["action"] for review in payload["reviews"]] == \
         ["create", "enable"]
     assert all(review["actor"] == "cli" for review in payload["reviews"])
@@ -185,7 +190,7 @@ def test_mapping_stage_and_proposals_cli(service, config, tmp_path,
                 "--key", "synthetic_parts_v1", "--name", "合成配件规则",
                 "--template", template,
                 "--applies", json.dumps({"kind": "parts"}),
-                "--pins", json.dumps({"parts_invoice_v1": 2}),
+                "--pins", "parts_invoice_v1",
                 "--reason", "P2 合成测试规则") == 0
     capsys.readouterr()
     assert _cli("--runtime", runtime, "mapping", "stage", batch_id,

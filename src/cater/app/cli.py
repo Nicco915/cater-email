@@ -1056,6 +1056,19 @@ def _load_template_file(path: str) -> Any:
     return template
 
 
+def _resolve_pins(text: str | None) -> Any:
+    """--pins 只接受 profile 名称列表（逗号分隔）；版本与语义定义摘要
+    由服务端按当前代码实际实现冻结，用户无需也无法手工拼接摘要。"""
+    if not text:
+        return None
+    from .registry import current_pins
+
+    names = [part.strip() for part in text.split(",") if part.strip()]
+    if not names:
+        raise ValidationError("--pins 必须给出至少一个 profile 名称")
+    return current_pins(names)
+
+
 def _rule_brief(rule: dict[str, Any]) -> dict[str, Any]:
     return {
         "rule_key": rule["rule_key"],
@@ -1135,8 +1148,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
                 if args.applies else None,
                 rejects=_load_json_arg(args.rejects, "--rejects")
                 if args.rejects else None,
-                profile_pins=_load_json_arg(args.pins, "--pins")
-                if args.pins else None,
+                profile_pins=_resolve_pins(args.pins),
                 description=args.description or "",
                 actor="cli", role="operator", reason=args.reason or "")
         elif action == "supersede":
@@ -1148,8 +1160,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
                 if args.applies else None,
                 rejects=_load_json_arg(args.rejects, "--rejects")
                 if args.rejects else None,
-                profile_pins=_load_json_arg(args.pins, "--pins")
-                if args.pins else None,
+                profile_pins=_resolve_pins(args.pins),
                 actor="cli", role="operator", reason=args.reason)
         elif action in ("enable", "disable"):
             rule = registry.review_rule(
@@ -1557,8 +1568,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--applies", help="applies_to JSON, e.g. "
                     "'{\"kind\": \"parts\", \"profile\": \"parts_invoice_v1\"}'")
     sub.add_argument("--rejects", help="rejects JSON array")
-    sub.add_argument("--pins", help="profile pins JSON, e.g. "
-                    "'{\"parts_invoice_v1\": 2}'")
+    sub.add_argument("--pins", help="profile 名称列表（逗号分隔），服务端按"
+                    "当前代码定义冻结版本与语义摘要，如 "
+                    "'parts_invoice_v1'")
     sub.add_argument("--description", default="")
     sub.add_argument("--reason", default="")
     sub.set_defaults(handler=cmd_rules)

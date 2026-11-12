@@ -33,6 +33,7 @@ RULE_TEMPLATE_SCHEMA = 1
 
 _RULE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_TEMPLATE_MAPPINGS = 200
 MAX_STR = 500
 
@@ -200,6 +201,53 @@ def _row_dict(row) -> Optional[dict]:
     return dict(row) if row is not None else None
 
 
+def rule_applies(rule: dict, *, kind: Optional[str],
+                 profile: Optional[str],
+                 conditions: Optional[dict]) -> Optional[str]:
+    """规则对给定可信上下文是否适用；返回拒绝原因或 None（单一语义）。
+
+    严格语义（match_rules 与 stage 复核共用）：
+    - ``applies_to.kind``/``profile`` 声明时必须与实际一致；
+    - ``applies_to.conditions`` 的每个键都必须在可信条件上下文中存在且
+      相等（AND）；条件上下文缺键而规则声明了条件 → 不适用（绝不因
+      “某一 key 碰巧命中”或“调用方没传条件”而放行）；
+    - ``rejects`` 条目的全部键都匹配时才拒绝（AND）。
+    """
+    applies = rule.get("applies_to") or {}
+    if applies.get("kind") is not None and applies.get("kind") != kind:
+        return f"规则适用类别 {applies['kind']!r} 与候选类别 {kind!r} 不符"
+    if applies.get("profile") is not None \
+            and applies.get("profile") != profile:
+        return f"规则适用 profile {applies['profile']!r} 与映射 profile " \
+               f"{profile!r} 不符"
+    context = conditions or {}
+    wanted = applies.get("conditions") or {}
+    unmet = sorted(key for key, value in wanted.items()
+                   if key not in context or context[key] != value)
+    if unmet:
+        return f"适用条件未满足（缺条件或不匹配）：{unmet}"
+    for condition in rule.get("rejects") or []:
+        if not isinstance(condition, dict):
+            continue
+        if condition.get("kind") is not None and condition.get("kind") == kind:
+            return f"命中拒绝条件 kind={kind!r}"
+        if condition.get("profile") is not None \
+                and condition.get("profile") == profile:
+            return f"命中拒绝条件 profile={profile!r}"
+        nested = condition.get("conditions")
+        if isinstance(nested, dict) and nested and all(
+                key in context and context[key] == value
+                for key, value in nested.items()):
+            return f"命中拒绝条件 {nested}"
+        direct = {key: value for key, value in condition.items()
+                  if key not in ("kind", "profile", "conditions")}
+        if direct and all(
+                key in context and context[key] == value
+                for key, value in direct.items()):
+            return f"命中拒绝条件 {direct}"
+    return None
+
+
 def _json(text: Any, default: Any) -> Any:
     try:
         return json.loads(text) if text else default
@@ -290,7 +338,7 @@ class RuleRegistry:
         template = parse_rule_template(mapping_template)
         applies = self._validate_applies(applies_to or {})
         rejects = self._validate_rejects(rejects or [])
-        pins = self._validate_pins(profile_pins or {})
+        pins = self._validate_pins(profile_pins or {}, template["profile_refs"])
         now = utc_now()
         with self.db.transaction() as conn:
             self._insert_version(
@@ -323,7 +371,8 @@ class RuleRegistry:
         rejects = self._validate_rejects(
             rejects if rejects is not None else base["rejects"])
         pins = self._validate_pins(
-            profile_pins if profile_pins is not None else base["profile_pins"])
+            profile_pins if profile_pins is not None else base["profile_pins"],
+            template["profile_refs"])
         now = utc_now()
         with self.db.transaction() as conn:
             row = conn.execute(
@@ -376,6 +425,10 @@ class RuleRegistry:
                 raise ValidationError(
                     f"规则 {rule_key}@{version} 状态为 {current}，只有 enabled"
                     " 可经审核停用")
+            if action == "enable":
+                # 启用前复核 pin 仍是当前代码定义：版本/定义摘要漂移即拒绝，
+                # 必须显式以新版本替代，绝不带漂移 pin 启用。
+                self.verify_pins_current(rule)
             conn.execute(
                 "UPDATE mapping_rules SET status = ?, updated_by = ?,"
                 " updated_at = ? WHERE rule_key = ? AND version = ?",
@@ -399,49 +452,9 @@ class RuleRegistry:
         调用方约定：零命中或多命中都不得任取（错误匹配反例），必须阻断或
         要求人工显式选择并留痕。
         """
-        matched: list[dict] = []
-        for rule in self.list_rules(status="enabled"):
-            applies = rule["applies_to"] or {}
-            if kind is not None and applies.get("kind") not in (None, kind):
-                continue
-            if profile is not None \
-                    and applies.get("profile") not in (None, profile):
-                continue
-            if applies.get("kind") is None and kind is not None:
-                pass
-            rejected = False
-            for condition in rule["rejects"] or []:
-                if not isinstance(condition, dict):
-                    continue
-                if kind is not None and condition.get("kind") == kind:
-                    rejected = True
-                    break
-                if profile is not None and condition.get("profile") == profile:
-                    rejected = True
-                    break
-                nested = condition.get("conditions")
-                if isinstance(nested, dict) and nested and conditions and all(
-                        conditions.get(key) == value
-                        for key, value in nested.items()):
-                    rejected = True
-                    break
-                direct = {key: value for key, value in condition.items()
-                          if key not in ("kind", "profile", "conditions")}
-                if direct and conditions and all(
-                        conditions.get(key) == value
-                        for key, value in direct.items()):
-                    rejected = True
-                    break
-            if rejected:
-                continue
-            if conditions:
-                wanted = applies.get("conditions")
-                if isinstance(wanted, dict) and any(
-                        key in conditions and conditions[key] != value
-                        for key, value in wanted.items()):
-                    continue
-            matched.append(rule)
-        return matched
+        return [rule for rule in self.list_rules(status="enabled")
+                if rule_applies(rule, kind=kind, profile=profile,
+                                conditions=conditions) is None]
 
     # ------------------------------------------------------------------
     # internals
@@ -488,19 +501,77 @@ class RuleRegistry:
         return list(rejects)
 
     @staticmethod
-    def _validate_pins(pins: dict) -> dict:
-        """profile 版本 pin：{profile_name: version_int}。执行时版本不符
-        必须显式拒绝，绝不静默用最新版重放。"""
+    def _validate_pins(pins: dict, profile_refs: Iterable[str]) -> dict:
+        """profile 版本 pin：{profile_name: {"version": int,
+        "definition_digest": hex}}。
+
+        创建/替代时必须为全部 profile_ref 冻结**当前代码实际定义**（版本 +
+        语义定义摘要）；缺 pin、pin 的 profile 未实现、版本或定义摘要与当前
+        代码不符一律拒绝——绝不接受空 pins（后续 stage 会静默换版本），
+        也绝不接受凭旧摘要冒充当前定义。
+        """
         if not isinstance(pins, dict):
             raise ValidationError("profile_pins 必须是对象")
-        for name, version in pins.items():
+        refs = list(profile_refs)
+        missing = sorted(set(refs) - set(pins))
+        if missing:
+            raise ValidationError(
+                f"profile_pins 缺少 profile 的 pin：{missing}（创建/替代时"
+                "必须冻结当前代码定义）")
+        from cater.core.mapping import get_profile, profile_definition_digest
+        for name, pin in pins.items():
             if not isinstance(name, str) or not name.strip():
                 raise ValidationError("profile_pins 键必须是非空字符串")
+            profile = get_profile(name)
+            if not profile.get("name") or profile.get("version", 0) < 1:
+                raise ValidationError(
+                    f"profile_pins[{name!r}] 的 profile 未实现，拒绝 pin")
+            if not isinstance(pin, dict) or set(pin) != {"version",
+                                                         "definition_digest"}:
+                raise ValidationError(
+                    f"profile_pins[{name!r}] 必须是 "
+                    "{{version, definition_digest}} 对象")
+            version = pin.get("version")
             if isinstance(version, bool) or not isinstance(version, int) \
                     or version < 1:
                 raise ValidationError(
-                    f"profile_pins[{name!r}] 必须是正整数版本")
+                    f"profile_pins[{name!r}].version 必须是正整数")
+            digest = pin.get("definition_digest")
+            if not isinstance(digest, str) or not _DIGEST_RE.match(digest):
+                raise ValidationError(
+                    f"profile_pins[{name!r}].definition_digest 必须是 64 位"
+                    "十六进制摘要")
+            if int(version) != int(profile["version"]):
+                raise ValidationError(
+                    f"profile_pins[{name!r}] pin 的版本 v{version} 与当前代码"
+                    f"版本 v{profile['version']} 不符：只能 pin 当前实际实现")
+            if digest != profile_definition_digest(profile):
+                raise ValidationError(
+                    f"profile_pins[{name!r}] pin 的定义摘要与当前代码定义"
+                    "不符：只能 pin 当前实际实现")
         return dict(pins)
+
+    @staticmethod
+    def verify_pins_current(rule: dict) -> None:
+        """enable 前复核 pin 仍是当前代码定义（漂移即拒绝，必须显式替代）。
+
+        已确认快照不受此复核影响（冻结载荷自包含，重试不查注册表）。"""
+        from cater.core.mapping import get_profile, profile_definition_digest
+        for name, pin in (rule.get("profile_pins") or {}).items():
+            profile = get_profile(name)
+            if not profile.get("name") or profile.get("version", 0) < 1:
+                raise ValidationError(
+                    f"规则 pin 的 profile {name!r} 在当前代码中不可用，"
+                    "拒绝启用（需要兼容实现或显式替代规则版本）")
+            if int(pin["version"]) != int(profile["version"]):
+                raise ValidationError(
+                    f"规则 pin 的 profile {name} v{pin['version']} 与当前"
+                    f"代码版本 v{profile['version']} 漂移：拒绝启用，"
+                    "请以新版本显式替代")
+            if pin["definition_digest"] != profile_definition_digest(profile):
+                raise ValidationError(
+                    f"规则 pin 的 profile {name} 语义定义摘要与当前代码"
+                    "不符：拒绝启用，请以新版本显式替代")
 
     @staticmethod
     def _insert_version(conn, *, rule_key: str, version: int, status: str,
@@ -548,11 +619,64 @@ class RuleRegistry:
         )
 
 
+def current_pins(profile_names: Iterable[str]) -> dict:
+    """按当前代码实际定义为给定 profile 集合构造 pins（服务端入口用）。
+
+    调用方（CLI/Web）只提供 profile 名称；版本与语义定义摘要一律由
+    服务端按当前实际实现冻结，用户无需也无法手工拼接摘要。
+    """
+    from cater.core.mapping import get_profile, profile_definition_digest
+    pins: dict = {}
+    for name in profile_names:
+        profile = get_profile(str(name))
+        if not profile.get("name") or profile.get("version", 0) < 1:
+            raise ValidationError(
+                f"profile {name!r} 未实现，不能 pin 当前定义")
+        pins[str(name)] = {
+            "version": int(profile["version"]),
+            "definition_digest": profile_definition_digest(profile),
+        }
+    return pins
+
+
+def proposal_digest(parsed_proposal) -> str:
+    """提案规范摘要（服务端计算，绑定提案全部内容）。"""
+    import hashlib
+    canonical = json.dumps(parsed_proposal.to_dict(), ensure_ascii=False,
+                           sort_keys=True, separators=(",", ":"),
+                           default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validation_is_adoptable(validation: Optional[dict]) -> Optional[str]:
+    """服务端保存的 ValidationResult 是否具备采用资格；返回拒绝原因或 None。
+
+    采用依据只能是**服务端在 staging 时保存**的完整验证结果（逐条 checks）；
+    调用方当场传入的任何 checks 不构成依据。
+    """
+    if not isinstance(validation, dict):
+        return "缺少服务端保存的验证结果"
+    checks = validation.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return "服务端验证结果缺少逐条 checks"
+    for check in checks:
+        if not isinstance(check, dict):
+            return "服务端验证结果 checks 结构非法"
+        if check.get("status") == "fail" and check.get("blocking"):
+            return f"验证结果存在 blocking check（{check.get('rule_id')}）"
+    return None
+
+
 class ProposalStore:
     """模型/系统提案存储：与规则模板、本票确认三层分离。
 
     提案 payload 必须过 :func:`cater.core.mapping.parse_proposal`（自带
     审批伪造防线）；提案永远不能自我批准，采用/拒绝是独立的可信动作。
+
+    服务端绑定（P2 返工）：record 时计算并保存 proposal_digest、完整
+    ValidationResult 与冻结映射块；decide 只认服务端保存的验证证据，
+    调用方传入的 checks 一律不作数；采用/拒绝都在单事务内以 rowcount
+    复核 pending 状态，杜绝并发双采用；每次决定的理由落库审计。
     """
 
     def __init__(self, db: Database, logger=None) -> None:
@@ -562,28 +686,46 @@ class ProposalStore:
     def record_proposal(self, *, proposal: dict, created_by: str,
                         batch_id: Optional[str] = None,
                         plan_id: Optional[str] = None,
-                        candidate_key: Optional[str] = None) -> dict:
+                        candidate_key: Optional[str] = None,
+                        validation: Optional[dict] = None,
+                        frozen_block: Optional[dict] = None,
+                        source_manifest: Optional[list] = None) -> dict:
         from cater.core.mapping import parse_proposal, ProposalSchemaError
         try:
             parsed = parse_proposal(proposal)
         except ProposalSchemaError as exc:
             raise ValidationError(
                 f"提案结构非法：{'；'.join(exc.reasons)}") from exc
+        if validation is not None:
+            reason = validation_is_adoptable(validation)
+            if reason is not None:
+                raise ValidationError(
+                    f"staging 验证结果不具备登记资格：{reason}")
         now = utc_now()
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO mapping_proposals (
                     proposal_id, batch_id, plan_id, candidate_key, bundle_id,
-                    bundle_digest, payload_json, status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    bundle_digest, payload_json, status, created_by,
+                    created_at, proposal_digest, validation_json,
+                    frozen_block_json, source_manifest_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     parsed.proposal_id, batch_id, plan_id, candidate_key,
                     parsed.bundle_id, parsed.bundle_digest,
                     json.dumps(parsed.to_dict(), ensure_ascii=False,
                                sort_keys=True),
-                    created_by, now,
+                    created_by, now, proposal_digest(parsed),
+                    json.dumps(validation, ensure_ascii=False, sort_keys=True,
+                               default=str) if validation is not None else None,
+                    json.dumps(frozen_block, ensure_ascii=False, sort_keys=True,
+                               default=str) if frozen_block is not None
+                    else None,
+                    json.dumps(sorted(str(s) for s in (source_manifest or [])),
+                               ensure_ascii=False)
+                    if source_manifest is not None else None,
                 ),
             )
         return self.get_proposal(parsed.proposal_id)
@@ -593,6 +735,12 @@ class ProposalStore:
             "SELECT * FROM mapping_proposals WHERE proposal_id = ?",
             (proposal_id,)))
         return self._decode(row)
+
+    def require_proposal(self, proposal_id: str) -> dict:
+        proposal = self.get_proposal(proposal_id)
+        if proposal is None:
+            raise KeyError(proposal_id)
+        return proposal
 
     def list_proposals(self, *, batch_id: Optional[str] = None,
                        status: Optional[str] = None) -> list[dict]:
@@ -612,48 +760,58 @@ class ProposalStore:
                 for row in self.db.fetchall(sql, params)]
 
     def decide_proposal(self, *, proposal_id: str, adopt: bool,
-                        actor: str, validation: Optional[dict] = None,
-                        reason: str = "") -> dict:
-        """采用（adopted）或拒绝（rejected）提案；采用时必须附带当时
-        的 ValidationResult 快照（不可事后补写为通过）。"""
+                        actor: str, reason: str,
+                        conn=None) -> dict:
+        """采用（adopted）或拒绝（rejected）提案。
+
+        采用依据是 record 时**服务端保存**的 ValidationResult（完整逐条
+        checks、无 blocking），调用方不能现场伪造；采用/拒绝都必须给出
+        可审计理由。单事务内以 ``UPDATE ... WHERE status='pending'`` 的
+        rowcount 复核并发：已被他人决定的提案绝不二次决定。
+        ``conn`` 由确认建票事务传入时，采用与建票在同一事务内原子完成。
+        """
         if not isinstance(actor, str) or not actor.strip():
             raise ValidationError("必须提供真实 actor")
-        proposal = self.get_proposal(proposal_id)
-        if proposal is None:
-            raise KeyError(proposal_id)
-        if proposal["status"] != "pending":
-            raise ValidationError(
-                f"提案 {proposal_id} 已处于 {proposal['status']}，不能重复决定")
-        status = "adopted" if adopt else "rejected"
-        if adopt:
-            checks = (validation or {}).get("checks")
-            if not isinstance(checks, list) or not checks:
-                raise ValidationError("采用提案必须提供当时的 ValidationResult"
-                                      "（含逐条 checks）")
-            if any(c.get("blocking") and c.get("status") == "fail"
-                   for c in checks if isinstance(c, dict)):
-                raise ValidationError("采用提案时验证结果仍存在 blocking check，"
-                                      "不能采用")
-        now = utc_now()
-        with self.db.transaction() as conn:
-            conn.execute(
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError("采用/拒绝必须给出可审计的理由 reason")
+
+        def _decide(connection) -> dict:
+            proposal = self.get_proposal(proposal_id)
+            if proposal is None:
+                raise KeyError(proposal_id)
+            status = "adopted" if adopt else "rejected"
+            if adopt:
+                reject_reason = validation_is_adoptable(
+                    proposal.get("validation"))
+                if reject_reason is not None:
+                    raise ValidationError(
+                        f"提案缺少可采用的验证证据：{reject_reason}；"
+                        "客户端当场提供的 checks 不构成采用依据")
+            cursor = connection.execute(
                 """
                 UPDATE mapping_proposals
-                   SET status = ?, validation_json = ?, decided_by = ?,
-                       decided_at = ?
+                   SET status = ?, decided_by = ?, decided_at = ?,
+                       decision_reason = ?
                  WHERE proposal_id = ? AND status = 'pending'
                 """,
-                (
-                    status,
-                    json.dumps(validation, ensure_ascii=False, sort_keys=True,
-                               default=str) if validation is not None else None,
-                    actor.strip(), now, proposal_id,
-                ),
+                (status, actor.strip(), utc_now(), reason.strip(), proposal_id),
             )
+            if cursor.rowcount != 1:
+                fresh = self.get_proposal(proposal_id)
+                raise ValidationError(
+                    f"提案 {proposal_id} 已被并发决定（当前 "
+                    f"{fresh['status'] if fresh else '不存在'}），本次决定"
+                    "未写入")
+            return self.get_proposal(proposal_id)
+
+        if conn is not None:
+            return _decide(conn)
+        with self.db.transaction() as conn:
+            result = _decide(conn)
         if self.logger:
             self.logger.info("mapping_proposal_decided", proposal_id=proposal_id,
-                             status=status, actor=actor)
-        return self.get_proposal(proposal_id)
+                             status=result["status"], actor=actor)
+        return result
 
     @staticmethod
     def _decode(row: Optional[dict]) -> Optional[dict]:
@@ -662,4 +820,7 @@ class ProposalStore:
         row = dict(row)
         row["payload"] = _json(row.pop("payload_json", None), {})
         row["validation"] = _json(row.pop("validation_json", None), None)
+        row["frozen_block"] = _json(row.pop("frozen_block_json", None), None)
+        row["source_manifest"] = _json(
+            row.pop("source_manifest_json", None), None)
         return row

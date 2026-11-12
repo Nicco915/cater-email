@@ -287,6 +287,10 @@ class AppService:
 
         self.rule_registry = RuleRegistry(self.db, self.logger)
         self.proposal_store = ProposalStore(self.db, self.logger)
+        # 确认建票只接受 staged 提案 ID：BatchService 需要注册表与提案
+        # 存储在确认事务内复核规则状态/适用性/pins 并原子采用。
+        self.batches.rule_registry = self.rule_registry
+        self.batches.proposal_store = self.proposal_store
         self.source_reviews = SourceReviewService(
             self.db, self.batches, self.logger
         )

@@ -811,6 +811,9 @@ def _finish_parts(task_id, destination, parsed, country_index,
         "parts_invoice": parsed.layout.get("parts_invoice", {}),
         "packing_total": parsed.layout.get("packing_total", {}),
         "checks": parsed.layout.get("checks", []),
+        # 冻结映射执行期复核留痕（与整机路径一致；未携带冻结映射的
+        # 既有路径为 None，不影响 v1 兼容）。
+        "mapping_confirmation": parsed.layout.get("mapping_confirmation"),
         # 自动窄规范化（如 1|| → 1|）与实际值证据随版本保存，供“实际修正”
         # 节展示；不参与结构指纹（canonical_structure 只读定位键）。
         "corrections": normalizations,

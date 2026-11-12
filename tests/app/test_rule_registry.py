@@ -1,8 +1,10 @@
 """映射规则注册表与提案存储测试（P2.1/P2.2，全合成数据）。
 
 覆盖：模板严格校验（禁实例引用/审批键）、版本不可变与 parent 链、
-draft/enabled/disabled 生命周期审核留痕、程序匹配（0/多匹配语义）、
-profile 版本 pin 校验，以及提案登记/决定的伪造防线。
+draft/enabled/disabled 生命周期审核留痕、程序匹配（0/多匹配语义、
+缺条件不匹配、rejects AND 语义）、profile pin 必须冻结当前代码实际
+定义（空 pins/版本漂移/摘要漂移一律拒绝），以及提案登记/决定的伪造
+防线（采用只认服务端保存的验证证据，并发双决定 rowcount 阻断）。
 """
 from __future__ import annotations
 
@@ -12,9 +14,10 @@ import openpyxl
 import pytest
 
 from cater.app.errors import ValidationError
-from cater.app.registry import RuleTemplateError
+from cater.app.registry import RuleTemplateError, current_pins, rule_applies
 from cater.core.evidence import extract_workbook
-from cater.core.mapping import validate_mapping
+from cater.core.mapping import get_profile, profile_definition_digest, \
+    validate_mapping
 
 
 def _template(**overrides) -> dict:
@@ -45,6 +48,7 @@ def _create(service, **kwargs):
     kwargs.setdefault("mapping_template", _template())
     kwargs.setdefault("applies_to", {"kind": "parts",
                                      "profile": "parts_invoice_v1"})
+    kwargs.setdefault("profile_pins", current_pins(["parts_invoice_v1"]))
     kwargs.setdefault("actor", "operator-1")
     kwargs.setdefault("role", "operator")
     kwargs.setdefault("reason", "首版登记")
@@ -169,7 +173,12 @@ def test_match_rules_filters_and_multi_match(service):
                                                 profile="parts_invoice_v1")
     assert {r["rule_key"] for r in matched} == {"parts_std_v1", "parts_wide_v1"}
     # 多匹配必须被调用方识别（返回集合而非任取其一）
-    assert len(service.rule_registry.match_rules(kind="parts")) == 2
+    assert len(service.rule_registry.match_rules(
+        kind="parts", profile="parts_invoice_v1")) == 2
+    # 声明了 applies_to.profile 的规则在 profile 未知时不匹配（缺条件
+    # 即不匹配，绝不“碰巧命中”）
+    assert {r["rule_key"] for r in service.rule_registry.match_rules(
+        kind="parts")} == {"parts_wide_v1"}
     # kind 过滤
     assert service.rule_registry.match_rules(kind="machine") == []
     # rejects 生效
@@ -187,13 +196,108 @@ def test_match_rules_filters_and_multi_match(service):
     assert "parts_no_x" in {r["rule_key"] for r in kept}
 
 
-def test_profile_pins_must_be_positive_int(service):
+def test_profile_pins_must_freeze_current_definition(service):
+    """创建/替代时必须为全部 profile_ref 冻结当前代码实际定义：
+    空 pins、缺 pin、pin 未实现 profile、版本/摘要与当前代码不符一律
+    拒绝——绝不接受空 pins（stage 会静默换版本）或凭旧摘要冒充。"""
+    # 空 pins 拒绝
+    with pytest.raises(ValidationError, match="缺少 profile 的 pin"):
+        _create(service, profile_pins={})
+    with pytest.raises(ValidationError, match="缺少 profile 的 pin"):
+        _create(service, profile_pins=None)
+    # pin 结构非法
     with pytest.raises(ValidationError):
-        _create(service, profile_pins={"parts_invoice_v1": 0})
+        _create(service, profile_pins={"parts_invoice_v1": 2})
     with pytest.raises(ValidationError):
-        _create(service, profile_pins={"parts_invoice_v1": "2"})
-    rule = _create(service, profile_pins={"parts_invoice_v1": 2})
-    assert rule["profile_pins"] == {"parts_invoice_v1": 2}
+        _create(service, profile_pins={
+            "parts_invoice_v1": {"version": 0,
+                                 "definition_digest": "0" * 64}})
+    # 版本与当前代码不符
+    profile = get_profile("parts_invoice_v1")
+    digest = profile_definition_digest(profile)
+    with pytest.raises(ValidationError, match="版本"):
+        _create(service, profile_pins={
+            "parts_invoice_v1": {"version": profile["version"] + 1,
+                                 "definition_digest": digest}})
+    # 摘要与当前代码定义不符
+    with pytest.raises(ValidationError, match="定义摘要"):
+        _create(service, profile_pins={
+            "parts_invoice_v1": {"version": profile["version"],
+                                 "definition_digest": "0" * 64}})
+    # pin 未实现的 profile
+    with pytest.raises(ValidationError, match="未实现"):
+        _create(service, profile_pins={
+            "parts_invoice_v1": {"version": profile["version"],
+                                 "definition_digest": digest},
+            "parts_unknown_v9": {"version": 1,
+                                 "definition_digest": digest}})
+    # 合法 pin：冻结当前实际定义
+    rule = _create(service, profile_pins={
+        "parts_invoice_v1": {"version": profile["version"],
+                             "definition_digest": digest}})
+    assert rule["profile_pins"] == {
+        "parts_invoice_v1": {"version": profile["version"],
+                             "definition_digest": digest}}
+
+
+def test_enable_rejects_pin_drift(service, monkeypatch):
+    """enable 前复核 pin 仍是当前代码定义：版本漂移/定义漂移即拒绝，
+    必须显式以新版本替代，绝不带漂移 pin 启用。"""
+    import copy
+
+    from cater.core.mapping import profiles as profiles_mod
+
+    _create(service)
+    bumped = copy.deepcopy(get_profile("parts_invoice_v1"))
+    bumped["version"] += 1
+    monkeypatch.setitem(profiles_mod.PROFILES, "parts_invoice_v1", bumped)
+    with pytest.raises(ValidationError, match="漂移|替代"):
+        service.rule_registry.review_rule(
+            rule_key="parts_std_v1", version=1, action="enable",
+            actor="reviewer-1", role="reviewer", reason="漂移后启用")
+    monkeypatch.undo()
+
+    _create(service, rule_key="parts_std_v2", name="摘要漂移反例")
+    mutated = copy.deepcopy(get_profile("parts_invoice_v1"))
+    mutated["header_aliases"] = dict(mutated["header_aliases"])
+    mutated["header_aliases"]["qty"] = ["qty", "数量", "改动别名"]
+    monkeypatch.setitem(profiles_mod.PROFILES, "parts_invoice_v1", mutated)
+    with pytest.raises(ValidationError, match="摘要|替代"):
+        service.rule_registry.review_rule(
+            rule_key="parts_std_v2", version=1, action="enable",
+            actor="reviewer-1", role="reviewer", reason="摘要漂移后启用")
+
+
+def test_rule_applies_strict_condition_semantics(service):
+    """rule_applies 单一严格语义：声明的条件缺键即不匹配（AND），
+    rejects 全部键命中才拒绝（AND）。"""
+    _create(service, applies_to={
+        "kind": "parts", "profile": "parts_invoice_v1",
+        "conditions": {"dealer": "D1", "mso": "M1"}})
+    rule = service.rule_registry.require_rule("parts_std_v1", 1)
+    base = dict(kind="parts", profile="parts_invoice_v1")
+    # 条件齐全且相等 → 适用
+    assert rule_applies(rule, conditions={"dealer": "D1", "mso": "M1"},
+                        **base) is None
+    # 缺条件键 → 不匹配（绝不因“调用方没传条件”放行）
+    assert rule_applies(rule, conditions={"dealer": "D1"}, **base) is not None
+    assert rule_applies(rule, conditions=None, **base) is not None
+    # 条件值不符 → 不匹配
+    assert rule_applies(
+        rule, conditions={"dealer": "D1", "mso": "M2"},
+        **base) is not None
+    # kind/profile 声明必须一致
+    assert rule_applies(rule, kind="machine", profile="parts_invoice_v1",
+                        conditions={"dealer": "D1", "mso": "M1"}) is not None
+    # rejects：全部键命中才拒绝
+    _create(service, rule_key="parts_rej_v1", name="拒绝条件",
+            applies_to={"kind": "parts"},
+            rejects=[{"conditions": {"dealer": "X", "mso": "M9"}}])
+    rej = service.rule_registry.require_rule("parts_rej_v1", 1)
+    assert rule_applies(rej, kind="parts", profile=None,
+                        conditions={"dealer": "X"}) is None  # 部分命中不拒绝
+    assert rule_applies(rej, kind="parts", profile=None,
+                        conditions={"dealer": "X", "mso": "M9"}) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -249,22 +353,38 @@ def _bundle_and_proposal(tmp_path):
 
 def test_proposal_record_and_decide(service, tmp_path):
     bundle, proposal = _bundle_and_proposal(tmp_path)
-    recorded = service.proposal_store.record_proposal(
-        proposal=proposal, created_by="model-fake-1")
-    assert recorded["status"] == "pending"
     validation = validate_mapping(
         bundle, proposal,
         trusted_scope={"source_ids": proposal["candidate_scope"]["source_ids"],
                        "boundaries": {}}).to_dict()
+    # 验证证据在登记时由服务端保存（含完整 checks 与提案摘要）
+    recorded = service.proposal_store.record_proposal(
+        proposal=proposal, created_by="model-fake-1", validation=validation)
+    assert recorded["status"] == "pending"
+    assert recorded["validation"]["checks"]
+    assert len(recorded["proposal_digest"]) == 64
+    # 采用只认服务端保存的验证证据；调用方没有传入 checks 的入口
     adopted = service.proposal_store.decide_proposal(
         proposal_id="mp_test915", adopt=True, actor="operator-1",
-        validation=validation, reason="验证通过，人工采用")
+        reason="验证通过，人工采用")
     assert adopted["status"] == "adopted"
-    # 重复决定拒绝
-    with pytest.raises(ValidationError):
+    assert adopted["decided_by"] == "operator-1"
+    assert adopted["decision_reason"] == "验证通过，人工采用"
+    # 重复决定拒绝（rowcount 复核 pending，并发双决定绝不二次写入）
+    with pytest.raises(ValidationError, match="已被并发决定"):
         service.proposal_store.decide_proposal(
             proposal_id="mp_test915", adopt=False, actor="operator-1",
             reason="again")
+    # 决定必须给出可审计理由
+    fresh_bundle, fresh_proposal = _bundle_and_proposal(tmp_path)
+    fresh_proposal["proposal_id"] = "mp_test916"
+    service.proposal_store.record_proposal(
+        proposal=fresh_proposal, created_by="model-fake-1",
+        validation=validation)
+    with pytest.raises(ValidationError, match="理由"):
+        service.proposal_store.decide_proposal(
+            proposal_id="mp_test916", adopt=False, actor="operator-1",
+            reason="  ")
 
 
 def test_proposal_structurally_invalid_rejected(service):
@@ -276,21 +396,37 @@ def test_proposal_structurally_invalid_rejected(service):
 
 def test_proposal_adopt_requires_clean_validation(service, tmp_path):
     _, proposal = _bundle_and_proposal(tmp_path)
+    # 登记时验证证据不具备采用资格即拒绝（带 blocking 的
+    # ValidationResult 根本不能作为服务端证据留存）
+    dirty = {"checks": [{"rule_id": "X", "blocking": True, "status": "fail"}]}
+    with pytest.raises(ValidationError, match="登记资格"):
+        service.proposal_store.record_proposal(
+            proposal=proposal, created_by="model-fake-1", validation=dirty)
+    # 无 ValidationResult 登记后可以存在，但不得采用
     service.proposal_store.record_proposal(proposal=proposal,
                                            created_by="model-fake-1")
-    # 无 ValidationResult 不得采用
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="验证证据"):
         service.proposal_store.decide_proposal(
             proposal_id="mp_test915", adopt=True, actor="operator-1",
             reason="no validation")
-    # 带 blocking 的 ValidationResult 不得采用
-    dirty = {"checks": [{"rule_id": "X", "blocking": True, "status": "fail"}]}
-    with pytest.raises(ValidationError):
+    # 服务端保存的验证证据被篡改（checks 被清空）→ 不得采用
+    service.db.execute(
+        "UPDATE mapping_proposals SET validation_json = ?"
+        " WHERE proposal_id = ?",
+        ('{"checks": []}', "mp_test915"))
+    with pytest.raises(ValidationError, match="验证证据"):
         service.proposal_store.decide_proposal(
             proposal_id="mp_test915", adopt=True, actor="operator-1",
-            validation=dirty, reason="dirty")
-    # 拒绝无需 validation
+            reason="tampered validation")
+    # 客户端当场传入的任何 checks 不构成采用依据（接口无此参数）
+    with pytest.raises(TypeError):
+        service.proposal_store.decide_proposal(
+            proposal_id="mp_test915", adopt=True, actor="operator-1",
+            validation={"checks": [{"rule_id": "X", "status": "pass"}]},
+            reason="forged checks")
+    # 拒绝无需 validation，理由落库审计
     rejected = service.proposal_store.decide_proposal(
         proposal_id="mp_test915", adopt=False, actor="operator-1",
         reason="映射列位与业务不符")
     assert rejected["status"] == "rejected"
+    assert rejected["decision_reason"] == "映射列位与业务不符"

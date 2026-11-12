@@ -30,7 +30,7 @@ from cater.core.mapping import (VALIDATOR_VERSION, ADAPTER_SCHEMA_VERSION,
 from .batches import BatchService
 from .db import Database
 from .errors import ValidationError
-from .registry import RuleRegistry
+from .registry import RuleRegistry, rule_applies
 from .util import new_id, sha256_file, utc_now
 
 _MAX_HEADER_CANDIDATES = 40
@@ -38,6 +38,41 @@ _MAX_HEADER_CANDIDATES = 40
 
 class MappingConfirmationError(ValidationError):
     """映射确认 staging 失败（结构/验证/版本 pin 任一不过即整体拒绝）。"""
+
+
+def _candidate_conditions(candidate: dict) -> dict:
+    """从候选的已确认可信数据计算规则适用条件上下文。
+
+    只使用候选自身携带的已确认事实：类别、附件身份字段、已匹配正文行的
+    dealer_code 快照。上下文里不存在的条件键对规则即“缺条件”，绝不匹配。
+    """
+    identity = candidate.get("identity") or {}
+
+    def _first(name: str) -> Optional[str]:
+        values = identity.get(name) or []
+        for value in values:
+            text = str(value).strip()
+            if text:
+                return text
+        return None
+
+    context: dict = {}
+    kind = candidate.get("kind")
+    if kind:
+        context["kind"] = str(kind)
+    for name in ("invoice_no", "order_code", "mso", "serial"):
+        value = _first(name)
+        if value:
+            context[name] = value
+    dealers = sorted({
+        str((ref.get("fields") or {}).get("dealer_code") or "").strip()
+        for ref in candidate.get("mail_row_refs") or []
+        if isinstance(ref, dict)
+        and str((ref.get("fields") or {}).get("dealer_code") or "").strip()
+    })
+    if len(dealers) == 1:
+        context["dealer"] = dealers[0]
+    return context
 
 
 def _norm(value: Any) -> str:
@@ -136,10 +171,22 @@ def instantiate_rule_template(*, rule: dict, bundle, proposal_id: str,
             f"规则引用的 profile {profile_refs[0]!r} 未实现，拒绝实例化")
     pins = rule.get("profile_pins") or {}
     pinned = pins.get(profile["name"])
-    if pinned is not None and int(pinned) != int(profile["version"]):
-        raise MappingConfirmationError(
-            f"profile {profile['name']} 已 pin v{pinned}，当前代码版本为 "
-            f"v{profile['version']}：需显式替代规则版本，绝不静默用最新版重放")
+    if pinned is not None:
+        if not isinstance(pinned, dict) \
+                or set(pinned) != {"version", "definition_digest"}:
+            raise MappingConfirmationError(
+                f"规则 pin 的 profile {profile['name']!r} 结构非法：必须是 "
+                "{{version, definition_digest}}")
+        if int(pinned["version"]) != int(profile["version"]):
+            raise MappingConfirmationError(
+                f"profile {profile['name']} 已 pin v{pinned['version']}，"
+                f"当前代码版本为 v{profile['version']}：需显式替代规则版本，"
+                "绝不静默用最新版重放")
+        from cater.core.mapping import profile_definition_digest
+        if pinned["definition_digest"] != profile_definition_digest(profile):
+            raise MappingConfirmationError(
+                f"profile {profile['name']} pin 的语义定义摘要与当前代码"
+                "不符：需显式替代规则版本，绝不带漂移 pin 重放")
 
     template = rule["mapping_template"]
     candidates = _candidate_header_rows(bundle, profile, template)
@@ -280,6 +327,28 @@ class MappingConfirmationService:
                 f"规则 {rule_key}@{rule_version} 状态为 {rule['status']}，"
                 "只有 enabled 规则可用于映射确认（draft 需先经审核启用）")
 
+        # 规则适用性复核（与 match_rules 同一严格语义）：候选类别、映射
+        # profile、适用/拒绝条件全部从当前可信候选计算；缺条件/条件不符/
+        # 命中拒绝/类别不符一律拒绝，绝不“stage 成功再靠执行期兜底”。
+        candidate_kind = str(candidate.get("kind") or "unknown")
+        profile_refs = list(rule.get("profile_refs") or [])
+        profile_name = profile_refs[0] if len(profile_refs) == 1 else None
+        template_kind = (rule.get("mapping_template") or {}).get(
+            "candidate_scope_kind")
+        if template_kind and template_kind != "unknown" \
+                and template_kind != candidate_kind:
+            raise MappingConfirmationError(
+                f"规则模板的 candidate_scope_kind={template_kind!r} 与候选"
+                f"类别 {candidate_kind!r} 不符：不能拿无关类别区域的映射"
+                "给本票确认")
+        reject_reason = rule_applies(
+            rule, kind=candidate_kind, profile=profile_name,
+            conditions=_candidate_conditions(candidate))
+        if reject_reason is not None:
+            raise MappingConfirmationError(
+                f"规则 {rule_key}@{rule_version} 不适用于本候选："
+                f"{reject_reason}（0 匹配阻断，绝不强行 staging）")
+
         refs = [r for r in candidate.get("source_refs") or []
                 if str(r.get("sha256") or "").strip()]
         if not refs:
@@ -335,14 +404,6 @@ class MappingConfirmationService:
         adapter_result = winner["adapter_result"]
         proposal_id = instantiated["proposal"]["proposal_id"]
 
-        if self.proposal_store is not None:
-            # 模型/系统提案层（P2.2 三层分离）：staging 产出的实例化提案
-            # 作为 pending 提案登记，确认采用/拒绝是独立的可信动作。
-            self.proposal_store.record_proposal(
-                proposal=instantiated["proposal"],
-                created_by=actor.strip(), batch_id=batch_id,
-                plan_id=str(plan["id"]), candidate_key=candidate_key)
-
         from cater.core.evidence.bundle import EXTRACTOR_VERSION
         block = build_frozen_block(
             rule_key=rule_key, rule_version=int(rule_version),
@@ -354,6 +415,19 @@ class MappingConfirmationService:
             extractor_version=EXTRACTOR_VERSION,
             adapter_version=ADAPTER_SCHEMA_VERSION,
             created_by=actor.strip(), created_at=utc_now())
+
+        # 服务端留存（P2 返工）：提案摘要、完整验证结果、冻结块与候选资产
+        # 清单全部由服务端计算/保存；确认建票只接受 staged ID，绝不接受
+        # 客户端自制块。
+        if self.proposal_store is not None:
+            self.proposal_store.record_proposal(
+                proposal=instantiated["proposal"],
+                created_by=actor.strip(), batch_id=batch_id,
+                plan_id=str(plan["id"]), candidate_key=candidate_key,
+                validation=instantiated["validation"],
+                frozen_block=block,
+                source_manifest=[str(ref["sha256"]).strip().lower()
+                                 for ref in refs])
         if self.logger:
             self.logger.info("mapping_staged", batch_id=batch_id,
                              candidate_key=candidate_key,
@@ -369,12 +443,12 @@ class MappingConfirmationService:
         }
 
     def finalize_proposal(self, proposal_id: str, *, adopted: bool,
-                          actor: str, reason: str,
-                          validation: Optional[dict] = None) -> dict:
+                          actor: str, reason: str) -> dict:
         """确认建票后对 staged 提案做采用/拒绝决定（独立可信动作）。
 
-        采用必须附带 staging 时的 ValidationResult（含逐条 checks，无
-        blocking）；未提供 proposal_store 时本方法不可用。
+        采用依据是 staging 时服务端保存的完整 ValidationResult（逐条
+        checks、无 blocking）；客户端当场提供的 checks 不构成依据。
+        未提供 proposal_store 时本方法不可用。
         """
         if self.proposal_store is None:
             raise MappingConfirmationError(
@@ -382,4 +456,4 @@ class MappingConfirmationService:
                 "不能登记提案决定")
         return self.proposal_store.decide_proposal(
             proposal_id=proposal_id, adopt=adopted, actor=actor,
-            validation=validation, reason=reason)
+            reason=reason)

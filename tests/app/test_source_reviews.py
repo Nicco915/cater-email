@@ -198,6 +198,26 @@ def test_review_rejects_stale_plan_and_requires_actor(service,
                                             **_review_args(new_plan, key, sha))
 
 
+def test_review_rejects_tampered_asset(service, stale_bl_batch):
+    """审查登记在确认锁内重算实际资产文件哈希：内容被篡改即整体拒绝，
+    零写入（绝不只信 preview 里的来源引用）。"""
+    from pathlib import Path
+
+    batch_id, plan, key, sha = stale_bl_batch
+    row = service.db.fetchone(
+        "SELECT path FROM batch_assets WHERE batch_id = ? AND sha256 = ?",
+        (batch_id, sha))
+    path = Path(str(row["path"]))
+    path.write_bytes(path.read_bytes() + b"tampered")
+    before = len(service.source_reviews.reviews(batch_id))
+    with pytest.raises(ValidationError, match="篡改"):
+        service.source_reviews.apply_review(batch_id,
+                                            **_review_args(plan, key, sha))
+    assert len(service.source_reviews.reviews(batch_id)) == before
+    batch = service.batches.require_batch(batch_id)
+    assert str(batch["current_plan_id"]) == str(plan["id"])
+
+
 def test_template_residue_rows_code_semantics(service, monkeypatch):
     """TEMPLATE_RESIDUE_ROWS 同样走 occurrence 绑定审查（P2.5 必覆盖）。"""
     original = BatchService._run_inspect
@@ -255,8 +275,12 @@ def test_amount_conflict_cannot_be_reviewed_away(service, monkeypatch):
 
 
 def test_execution_residue_semantics_shared(service):
-    """执行期再生阻断按已确认候选的 occurrence 精确消除；金额阻断不动。"""
+    """执行期再生阻断按已确认候选的 occurrence 精确消除；金额阻断不动。
+    审查必须绑定本票候选与实际资产内容哈希，缺任一绑定即无效。"""
+    sha_a = "a" * 64
     candidate = {
+        "candidate_id": "cand_1",
+        "source_refs": [{"filename": "a.xlsx", "sha256": sha_a}],
         "issues": [
             {"code": "STALE_BL_INVOICE", "blocking": True,
              "sources": [{"filename": "a.xlsx", "sheet": "Invoice",
@@ -265,6 +289,7 @@ def test_execution_residue_semantics_shared(service):
                  "review_id": "srev_1", "code": "STALE_BL_INVOICE",
                  "approval_type": "stale_bl_invoice",
                  "filename": "a.xlsx", "sheet": "Invoice", "cell": "A1",
+                 "candidate_key": "cand_1", "source_sha256": sha_a,
                  "actor": "op", "created_at": "2026-11-12T00:00:00Z"}]},
         ]
     }
@@ -290,6 +315,70 @@ def test_execution_residue_semantics_shared(service):
                            "cell": "A2"}]}]
     assert apply_residue_reviews(other, candidate) == []
     assert other[0]["blocking"] is True
+
+
+def test_execution_residue_binding_and_multi_source_coverage(service):
+    """执行期复核的绑定防线：候选绑定/资产哈希绑定/ occurrence 绑定/
+    多来源全覆盖；旧审查绝不移植到新映射或新资产。"""
+    sha_a = "a" * 64
+    sha_a2 = "b" * 64
+
+    def _candidate(sha=sha_a, candidate_key="cand_1",
+                   reviewed_overrides=None, sources=None):
+        reviewed = {
+            "review_id": "srev_1", "code": "STALE_BL_INVOICE",
+            "approval_type": "stale_bl_invoice",
+            "filename": "a.xlsx", "sheet": "Invoice", "cell": "A1",
+            "candidate_key": candidate_key, "source_sha256": sha_a,
+            "actor": "op", "created_at": "2026-11-12T00:00:00Z",
+        }
+        reviewed.update(reviewed_overrides or {})
+        return {
+            "candidate_id": "cand_1",
+            "source_refs": [{"filename": "a.xlsx", "sha256": sha}],
+            "issues": [{
+                "code": "STALE_BL_INVOICE", "blocking": True,
+                "sources": sources or [
+                    {"filename": "a.xlsx", "sheet": "Invoice",
+                     "cell": "A1"}],
+                "reviewed": [reviewed]}],
+        }
+
+    # 缺 source_sha256 绑定的审查元数据无效
+    forged = _candidate()
+    del forged["issues"][0]["reviewed"][0]["source_sha256"]
+    assert residue_review_meta(forged["issues"][0]) is None
+    assert approved_residue_occurrences(forged) == []
+    # 审查 occurrence 与 issue 自身来源不符（凭空白名单元数据不放行）
+    mismatch = _candidate(reviewed_overrides={"cell": "Z9"})
+    assert residue_review_meta(mismatch["issues"][0]) is None
+    # 审查绑定别票 → 不移植到本票
+    cross = _candidate(reviewed_overrides={"candidate_key": "cand_other"})
+    assert approved_residue_occurrences(cross) == []
+    # 资产内容已变化（同文件名不同哈希）→ 旧审查失效
+    replaced = _candidate(sha=sha_a2)
+    assert approved_residue_occurrences(replaced) == []
+
+    # 多来源 occurrence：全部精确批准才消除阻断
+    two_sources = [
+        {"filename": "a.xlsx", "sheet": "Invoice", "cell": "A1"},
+        {"filename": "a.xlsx", "sheet": "Invoice", "cell": "A2"},
+    ]
+    partial = _candidate(sources=two_sources)
+    regenerated = [{"code": "STALE_BL_INVOICE", "blocking": True,
+                    "sources": two_sources}]
+    assert apply_residue_reviews(regenerated, partial) == []
+    assert regenerated[0]["blocking"] is True
+    both = _candidate(sources=two_sources)
+    both["issues"][0]["reviewed"].append({
+        "review_id": "srev_2", "code": "STALE_BL_INVOICE",
+        "approval_type": "stale_bl_invoice",
+        "filename": "a.xlsx", "sheet": "Invoice", "cell": "A2",
+        "candidate_key": "cand_1", "source_sha256": sha_a,
+        "actor": "op", "created_at": "2026-11-12T00:00:00Z"})
+    cleared = apply_residue_reviews(regenerated, both)
+    assert {c["cell"] for c in cleared} == {"A1", "A2"}
+    assert regenerated[0]["blocking"] is False
 
 
 def test_review_enables_confirmation(service, stale_bl_batch):

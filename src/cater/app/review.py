@@ -132,47 +132,65 @@ class SourceReviewService:
 
         version = int(base["version"]) + 1
         plan_id = new_id("plan")
-        with self.db.transaction() as conn:
-            row = conn.execute(
-                "SELECT status, current_plan_id FROM mail_batches WHERE id = ?",
-                (batch_id,),
-            ).fetchone()
-            if row is None:
-                raise KeyError(batch_id)
-            if row["status"] != "open":
-                raise ValidationError("批次已确认建票，方案已锁定，不能登记审查")
-            if str(row["current_plan_id"]) != str(base["id"]):
-                raise ValidationError(
-                    "审查所基于的方案版本已过期，请刷新后基于最新方案重新审查")
-            conn.execute(
-                """
-                INSERT INTO source_reviews (
-                    id, batch_id, plan_id, plan_version, fingerprint,
-                    candidate_key, source_sha256, region_sheet, cell, code,
-                    approval_type, actor, reason, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    review_id, batch_id, str(base["id"]),
-                    int(base["version"]), fingerprint, candidate_key, sha,
-                    sheet, cell, code, approval_type, actor.strip(),
-                    reason.strip(), now,
-                ),
-            )
-            self.batches._insert_plan_conn(
-                conn, batch_id=batch_id, plan_id=plan_id, version=version,
-                preview=annotated, assignments=assignments,
-                derived_from=str(base["id"]),
-                reason=f"窄范围审查 {code} {filename}/{sheet}!{cell}",
-                actor=actor.strip(), now=now)
-            self.batches._event_conn(
-                conn, batch_id, plan_id, "source_reviewed", actor=actor.strip(),
-                detail={"review_id": review_id, "code": code,
-                        "candidate_key": candidate_key,
-                        "source_sha256": sha, "sheet": sheet, "cell": cell,
-                        "approval_type": approval_type,
-                        "base_plan_id": str(base["id"]),
-                        "base_version": int(base["version"])}, now=now)
+        # 实际资产哈希复核 + 计划/指纹/血缘复核都在批次确认锁与同一事务
+        # 边界内完成；任一不符整体拒绝、零写入。绝不只信 preview 引用。
+        with self.batches._confirm_lock(batch_id):
+            self._verify_asset_hash(batch_id, sha)
+            with self.db.transaction() as conn:
+                row = conn.execute(
+                    "SELECT status, current_plan_id FROM mail_batches"
+                    " WHERE id = ?",
+                    (batch_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(batch_id)
+                if row["status"] != "open":
+                    raise ValidationError(
+                        "批次已确认建票，方案已锁定，不能登记审查")
+                if str(row["current_plan_id"]) != str(base["id"]):
+                    raise ValidationError(
+                        "审查所基于的方案版本已过期，请刷新后基于最新方案"
+                        "重新审查")
+                plan_row = conn.execute(
+                    "SELECT source_fingerprint FROM batch_plan_versions"
+                    " WHERE id = ?",
+                    (base_plan_id,),
+                ).fetchone()
+                if plan_row is None or str(
+                        plan_row["source_fingerprint"]) != fingerprint:
+                    raise ValidationError(
+                        "方案指纹不匹配：页面内容已过期或材料已变化，"
+                        "请刷新后重新核对")
+                conn.execute(
+                    """
+                    INSERT INTO source_reviews (
+                        id, batch_id, plan_id, plan_version, fingerprint,
+                        candidate_key, source_sha256, region_sheet, cell, code,
+                        approval_type, actor, reason, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        review_id, batch_id, str(base["id"]),
+                        int(base["version"]), fingerprint, candidate_key, sha,
+                        sheet, cell, code, approval_type, actor.strip(),
+                        reason.strip(), now,
+                    ),
+                )
+                self.batches._insert_plan_conn(
+                    conn, batch_id=batch_id, plan_id=plan_id, version=version,
+                    preview=annotated, assignments=assignments,
+                    derived_from=str(base["id"]),
+                    reason=f"窄范围审查 {code} {filename}/{sheet}!{cell}",
+                    actor=actor.strip(), now=now)
+                self.batches._event_conn(
+                    conn, batch_id, plan_id, "source_reviewed",
+                    actor=actor.strip(),
+                    detail={"review_id": review_id, "code": code,
+                            "candidate_key": candidate_key,
+                            "source_sha256": sha, "sheet": sheet, "cell": cell,
+                            "approval_type": approval_type,
+                            "base_plan_id": str(base["id"]),
+                            "base_version": int(base["version"])}, now=now)
         if self.logger:
             self.logger.info("source_review_applied", review_id=review_id,
                              batch_id=batch_id, code=code, actor=actor)
@@ -213,6 +231,34 @@ class SourceReviewService:
     # ------------------------------------------------------------------
     # internals
     # ------------------------------------------------------------------
+    def _verify_asset_hash(self, batch_id: str, sha: str) -> None:
+        """重算批次资产的实际文件哈希并与审查绑定哈希比对。
+
+        绝不只信 preview 里的来源引用：资产必须真实存在、位于批次资产
+        目录内（受控路径）、且当前内容哈希与审查绑定一致；缺失/越界/
+        被篡改一律拒绝（零写入）。
+        """
+        from pathlib import Path
+
+        from .util import sha256_file
+
+        row = self.db.fetchone(
+            "SELECT filename, path FROM batch_assets"
+            " WHERE batch_id = ? AND sha256 = ?",
+            (batch_id, sha),
+        )
+        if row is None:
+            raise ValidationError(
+                f"来源 {sha[:12]} 不在批次资产中，审查绑定无效")
+        path = Path(str(row["path"])).resolve()
+        root = self.batches._assets_dir(batch_id).resolve()
+        if root not in path.parents or not path.is_file():
+            raise ValidationError("批次资产不可用（路径越界或文件缺失）")
+        if sha256_file(path) != sha:
+            raise ValidationError(
+                f"批次材料 {row['filename']} 校验失败（内容已被篡改），"
+                "审查绑定的是已确认内容，已拒绝")
+
     @staticmethod
     def _match_source(candidate: dict, sha: str,
                       sheet: str) -> Optional[str]:
@@ -237,7 +283,8 @@ class SourceReviewService:
         """在 plan 预览副本上按 occurrence 精确匹配并附加 reviewed 元数据。
 
         返回匹配条数；review=None 时只做计数（预检）。同一 occurrence
-        不重复审查。"""
+        不重复审查；同一 issue 的不同 occurrence 可分别审查（精确批准
+        只清除它批准的那个 occurrence）。"""
         matched = 0
         for candidate in preview.get("candidates", []):
             if str(candidate.get("candidate_id")) != candidate_key:
@@ -249,9 +296,11 @@ class SourceReviewService:
                                                           sheet, cell):
                     continue
                 reviewed = issue.setdefault("reviewed", [])
-                if any(isinstance(r, dict)
-                       and r.get("review_id") for r in reviewed):
-                    continue  # 已审查 occurrence 不重复
+                if any(isinstance(r, dict) and r.get("review_id")
+                       and str(r.get("sheet") or "") == sheet
+                       and str(r.get("cell") or "").strip().upper() == cell
+                       for r in reviewed):
+                    continue  # 该 occurrence 已审查，不重复
                 matched += 1
                 if review is not None:
                     reviewed.append(dict(review))

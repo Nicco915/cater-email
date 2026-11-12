@@ -182,6 +182,10 @@ class BatchService:
         self.logger = logger
         self.tasks = tasks
         self.mail_store = mail_store
+        # 由 AppService 在构造注册表/提案存储后接线（确认建票时对 staged
+        # 提案做服务端绑定复核与原子采用）。
+        self.rule_registry = None
+        self.proposal_store = None
 
     # ------------------------------------------------------------------
     # paths
@@ -1309,7 +1313,7 @@ class BatchService:
         selected: list[str],
         exclusions: dict[str, str],
         actor: str,
-        mapping_blocks: dict[str, dict[str, Any]] | None = None,
+        staged_proposals: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """“确认并创建任务”单一操作：校验 → 同步边界内复核 → 发布独占
         快照 → 单事务建票。
@@ -1326,8 +1330,11 @@ class BatchService:
         被覆盖；确认失败的私有目录作为未引用残留由
         sweep_orphan_snapshots 在同一同步边界内复核引用后回收。
 
-        ``mapping_blocks``：候选键 -> 冻结映射块（staging 已全量验证）。
-        提供的块在发布前做结构复核并整体进入该票快照载荷（schema=2）。
+        ``staged_proposals``：候选键 -> staging 时服务端登记的提案 ID。
+        冻结载荷只从服务端 stage 记录按 ID 取得（绝不接受客户端自制
+        块/hash/scope）；同一确认事务内复核提案绑定（批次/方案/候选）、
+        服务端验证证据、候选资产清单、规则状态/适用性/pins，然后原子
+        采用并建票——任何一项不符整体零写入。
         """
         batch = self.require_batch(batch_id)
         if batch["status"] == "materialized":
@@ -1413,22 +1420,6 @@ class BatchService:
         #    可信哈希随任务关联持久化）；提交前再全量复核一次。
         # 3) 单事务：确认 + 建票 + 关联 + 物化 + 事件。
         selected_cands = [candidates[key] for key in chosen]
-        validated_blocks: dict[str, dict[str, Any]] = {}
-        if mapping_blocks:
-            from cater.core.mapping import (
-                FrozenMappingError, validate_frozen_block_structure)
-            unknown = sorted(set(mapping_blocks) - set(chosen))
-            if unknown:
-                raise ValidationError(
-                    f"冻结映射块对应未选入的候选：{unknown}")
-            for key, block in mapping_blocks.items():
-                try:
-                    validated_blocks[key] = \
-                        validate_frozen_block_structure(block)
-                except FrozenMappingError as exc:
-                    raise ValidationError(
-                        f"候选 {key} 的冻结映射块结构非法："
-                        f"{'；'.join(exc.reasons)}") from exc
         now = utc_now()
         with self._confirm_lock(batch_id):
             try:
@@ -1456,9 +1447,32 @@ class BatchService:
                         raise ValidationError(
                             "方案指纹不匹配：页面内容已过期或材料已变化，"
                             "请刷新后重新核对")
+                    # staged 提案的全部绑定复核（提案状态/批次/方案/候选、
+                    # 服务端验证证据、资产清单、规则状态/适用性/pins）都在
+                    # 同一确认事务内重做（BEGIN IMMEDIATE 写锁内其他进程
+                    # 无法再提交规则停用/提案决定），然后原子采用并建票：
+                    # 建票失败整体回滚，绝不出现“已建票但提案仍 pending”
+                    # 或“已采用但未建票”。
+                    staged: dict[str, dict[str, Any]] = {}
+                    if staged_proposals:
+                        unknown = sorted(set(staged_proposals) - set(chosen))
+                        if unknown:
+                            raise ValidationError(
+                                f"staged 提案对应未选入的候选：{unknown}")
+                        staged = self._verify_staged_proposals(
+                            batch_id, plan=plan, candidates=candidates,
+                            staged_proposals=staged_proposals)
+                    adopted_blocks: dict[str, dict[str, Any]] = {}
+                    for key, proposal in staged.items():
+                        adopted = self.proposal_store.decide_proposal(
+                            proposal_id=str(proposal["proposal_id"]),
+                            adopt=True, actor=actor,
+                            reason="随确认建票采用（staging 服务端验证证据"
+                                   "已绑定）", conn=conn)
+                        adopted_blocks[key] = adopted["frozen_block"]
                     published = self._publish_snapshot_dirs(
                         conn, batch_id, plan, selected_cands,
-                        mapping_blocks=validated_blocks or None)
+                        mapping_blocks=adopted_blocks or None)
                     # 提交前最终复核：发布目录内快照仍与本方案完全一致
                     # （含逐文件哈希与路径边界），且与可信哈希一致。
                     for cand in selected_cands:
@@ -1553,6 +1567,97 @@ class BatchService:
             "batch_materialized", batch_id=batch_id, plan_id=plan_id,
             task_count=len(task_ids), actor=actor)
         return {**self._materialized_result(batch_id), "idempotent": False}
+
+    def _verify_staged_proposals(self, batch_id: str, *, plan: dict,
+                                 candidates: dict,
+                                 staged_proposals: dict) -> dict[str, dict]:
+        """确认前对 staged 提案做全量服务端绑定复核（任一不符整体拒绝）。
+
+        - 提案必须存在且 pending（已决定/不存在即拒绝，绝不重复采用）；
+        - 绑定批次/当前方案/候选（别票、旧 plan 提案一律拒绝）；
+        - 冻结块必须来自服务端 stage 留存且结构合法（历史不完整记录
+          （缺块/缺验证/缺摘要/缺资产清单）明确要求重新 staging，绝不
+          伪造验证）；
+        - 候选资产清单必须与 stage 时一致（资产变化 → 提案过期）；
+        - 规则必须仍 enabled 且 pins 仍是当前代码定义、适用性对当前
+          候选仍成立——stage 后规则被停用/替代/漂移的，显式拒绝，
+          绝不静默套用新规则或静默过期；
+        - 采用依据必须是服务端保存的完整验证证据（无 blocking）。
+        """
+        from cater.core.mapping import (FrozenMappingError,
+                                        validate_frozen_block_structure)
+        from .mapping_confirm import _candidate_conditions
+        from .registry import rule_applies, validation_is_adoptable
+
+        if self.proposal_store is None or self.rule_registry is None:
+            raise ValidationError(
+                "服务未配置映射确认组件（proposal_store/rule_registry），"
+                "不能接受 staged 提案")
+        staged: dict[str, dict] = {}
+        for key, proposal_id in sorted(staged_proposals.items()):
+            proposal = self.proposal_store.get_proposal(str(proposal_id))
+            if proposal is None:
+                raise ValidationError(
+                    f"候选 {key} 的 staged 提案 {proposal_id} 不存在")
+            if proposal["status"] != "pending":
+                raise ValidationError(
+                    f"候选 {key} 的 staged 提案 {proposal_id} 已处于 "
+                    f"{proposal['status']}，不能随确认重复决定")
+            if str(proposal.get("batch_id")) != batch_id \
+                    or str(proposal.get("plan_id")) != str(plan["id"]) \
+                    or str(proposal.get("candidate_key")) != str(key):
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 与本批次/当前方案/候选不"
+                    "绑定（别票或旧方案提案绝不能采用）")
+            block = proposal.get("frozen_block")
+            if not isinstance(block, dict):
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 缺服务端冻结块（历史不"
+                    "完整 stage 记录）：请重新 staging")
+            try:
+                validate_frozen_block_structure(block)
+            except FrozenMappingError as exc:
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 的冻结块结构非法："
+                    f"{'；'.join(exc.reasons)}") from exc
+            candidate = candidates[str(key)]
+            cand_shas = sorted({
+                str(ref.get("sha256") or "").strip().lower()
+                for ref in candidate.get("source_refs") or []
+                if str(ref.get("sha256") or "").strip()})
+            if proposal.get("source_manifest") != cand_shas:
+                raise ValidationError(
+                    f"候选 {key} 的资产清单与 staging 时不一致，staged "
+                    f"提案 {proposal_id} 已过期：请重新 staging")
+            reject_reason = validation_is_adoptable(
+                proposal.get("validation"))
+            if reject_reason is not None:
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 的服务端验证证据不可采用："
+                    f"{reject_reason}")
+            rule = self.rule_registry.get_rule(
+                str(block["rule"]["key"]), int(block["rule"]["version"]))
+            if rule is None:
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} pin 的规则 "
+                    f"{block['rule']['key']}@{block['rule']['version']} "
+                    "不存在：请基于当前规则重新 staging")
+            if rule["status"] != "enabled":
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 的规则已变为 "
+                    f"{rule['status']}：未确认 staging 不得静默套用新规则"
+                    "或静默过期，请基于当前规则重新 staging 或显式处理")
+            self.rule_registry.verify_pins_current(rule)
+            applies_error = rule_applies(
+                rule, kind=str(candidate.get("kind") or "unknown"),
+                profile=str(block["profile"]["name"]),
+                conditions=_candidate_conditions(candidate))
+            if applies_error is not None:
+                raise ValidationError(
+                    f"staged 提案 {proposal_id} 的规则对当前候选不再适用："
+                    f"{applies_error}：请重新 staging")
+            staged[str(key)] = proposal
+        return staged
 
     def verify_batch_task_snapshot(self, task_id: str) -> dict[str, Any]:
         """按 batch_tasks 持久化的可信哈希复核任务快照（防篡改/漂移）。

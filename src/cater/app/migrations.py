@@ -744,6 +744,24 @@ CREATE INDEX IF NOT EXISTS idx_source_reviews_batch
 """
 
 
+MIGRATION_17 = """
+-- 阶段 P2 返工：提案服务端绑定与冻结块服务端留存。
+-- proposal_digest：record 时服务端计算的提案规范摘要（绑定全部内容）；
+-- validation_json 改在 record 时由 staging 服务端写入（decide 只认该
+-- 服务端证据，客户端当场 checks 不构成采用依据）；frozen_block_json
+-- 保存服务端 staging 产出的冻结映射块（确认建票只接受 staged ID，
+-- 绝不封入客户端自制块）；source_manifest_json 绑定候选资产哈希清单；
+-- decision_reason 保存每次采用/拒绝的审计理由。
+-- 历史不完整 stage 记录（缺 digest/验证/冻结块）在确认时被明确拒绝并
+-- 要求重新 staging，绝不伪造验证。
+
+ALTER TABLE mapping_proposals ADD COLUMN proposal_digest TEXT;
+ALTER TABLE mapping_proposals ADD COLUMN frozen_block_json TEXT;
+ALTER TABLE mapping_proposals ADD COLUMN source_manifest_json TEXT;
+ALTER TABLE mapping_proposals ADD COLUMN decision_reason TEXT;
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -761,4 +779,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(14, "multi_ticket_batches", MIGRATION_14),
     Migration(15, "batch_task_snapshot_hash", MIGRATION_15),
     Migration(16, "rule_registry_reviews_proposals", MIGRATION_16),
+    Migration(17, "mapping_proposal_server_binding", MIGRATION_17),
 )

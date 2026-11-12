@@ -123,6 +123,33 @@ def _verify_header_row(row_cells, consumed_ids: set) -> tuple[bool, str]:
     return True, ""
 
 
+def _classify_subheader_row(row_cells, consumed_ids: set,
+                            alias_union: set) -> bool:
+    """次表头行判定（紧跟主表头的字段标题行，如 单件净重/总净重/HS/
+    中文品名/申报要素）：结构 + 语义两层确认，全部满足才认定；不满足
+    的行仍按内容行处理，由 ROW_COVERAGE 阻断，绝不静默丢行。
+
+    - 至少 1 个非空单元格；
+    - 无可解析数值单元格（明细行必带数量/单价/重量数值）；
+    - 不含已消费的明细身份值；
+    - 至少 1 个非空单元格文本命中 profile 注册别名（语义确认；
+      同行的货币注记等不命中别名的文本属于该结构行的一部分）。
+    """
+    non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
+    if not non_empty:
+        return False
+    if any(parse_finite_decimal(c.raw_value) is not None
+           for c in non_empty):
+        return False
+    for c in non_empty:
+        if isinstance(c.raw_value, str) and \
+                normalize_identifier(c.raw_value) in consumed_ids:
+            return False
+    return any(isinstance(c.raw_value, str)
+               and _norm_header_alias(c.raw_value) in alias_union
+               for c in non_empty)
+
+
 # ----------------------------------------------------------------------
 # ValidationResult
 # ----------------------------------------------------------------------
@@ -655,6 +682,13 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
             return None  # 未知语义：无独立确认不得作为可信边界
         return {_norm_header_alias(a) for a in aliases}
 
+    # 全部注册别名的并集：次表头行判定的语义确认依据（只读）。
+    _alias_union: set = set()
+    for _field in _alias_table:
+        _aliases = _aliases_for(_field)
+        if _aliases:
+            _alias_union |= _aliases
+
     unexplained: dict[str, list] = {}
     boundary_problems: list = []
     total_mismatches: list = []
@@ -743,6 +777,12 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                     continue
                 row_cells = rows_map[r]
                 if not any(c.raw_value not in (None, "") for c in row_cells):
+                    continue
+                if not terminated and r - 1 in verified_headers and \
+                        _classify_subheader_row(row_cells, consumed_ids,
+                                                _alias_union):
+                    # 紧跟可信表头行的次表头行（结构+语义两层确认）：
+                    # 属明细边界结构，不是内容行。
                     continue
                 if not terminated and \
                         _classify_total_row(row_cells, consumed_ids):
