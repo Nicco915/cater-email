@@ -15,12 +15,14 @@ PARTS_INVOICE_V1 = {
     "version": 1,
     # 身份字段：明细行按此字段定位；重复值需 row_keyed 策略
     "identity_field": "part_code",
-    # 必填字段（缺失即 FIELD_TYPES 阻断）
+    # 必填字段（缺失即 FIELD_TYPES 阻断；适配器逐行复核）
     "required": ["part_code", "qty", "unit_price"],
-    # 数值字段（to_decimal 复核；标识符绝不经数值解析）
+    # 数值字段（有限且合理：finite 且 |x| ≤ 1e15；标识符绝不经数值解析）
     "numeric": ["qty", "unit_price", "amount", "net_weight", "unit_weight"],
     # 文本字段（可选）
     "text": ["hs_code", "product_name", "coo", "spec"],
+    # 受控参数：profile 可声明的允许参数白名单（当前无参数）
+    "params_allowed": [],
 }
 
 PROFILES = {

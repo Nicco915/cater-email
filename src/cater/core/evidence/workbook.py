@@ -18,8 +18,8 @@ from typing import Any, Optional
 from ..parsing.workbook import has_formula_info, load_workbook_pair
 from .bundle import (EXTRACTOR_VERSION, EvidenceBundle, EvidenceCell, Region,
                      SourceManifest, TRUNCATED_CELLS, TRUNCATED_ROWS,
-                     TRUNCATED_SHEETS, new_cell_id, new_region_id,
-                     new_source_id, sha256_bytes)
+                     TRUNCATED_SHEETS, TRUNCATED_VALUE, new_cell_id,
+                     new_region_id, new_source_id, sha256_bytes)
 
 MEDIA_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MEDIA_XLS = "application/vnd.ms-excel"
@@ -53,15 +53,21 @@ def _classify(value: Any) -> str:
     return "string"
 
 
-def _json_value(value: Any, max_text: int) -> Any:
-    """原值的 JSON 安全表示；不做数值猜测转换，标识符按原字符串保留。"""
+def _json_value(value: Any, max_text: int) -> tuple[Any, bool]:
+    """原值的 JSON 安全表示；不做数值猜测转换，标识符按原字符串保留。
+
+    返回 (值, 是否被长度上限截断)。截断值不是完整证据：
+    调用方必须标记 incomplete，验证层据此阻断依赖。
+    """
     if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
-        return value.isoformat()
-    if isinstance(value, str) and len(value) > max_text:
-        return value[:max_text]
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    return str(value)
+        return value.isoformat(), False
+    if isinstance(value, str):
+        if len(value) > max_text:
+            return value[:max_text], True
+        return value, False
+    if value is None or isinstance(value, (bool, int, float)):
+        return value, False
+    return str(value), False
 
 
 def _sheet_merges(ws) -> list:
@@ -169,18 +175,29 @@ def extract_workbook(path: str, *, filename: Optional[str] = None,
                         truncated = True
                         break
                     locator = {"sheet": title, "cell": coordinate}
+                    raw_value, was_truncated = _json_value(
+                        value, limits.max_cell_text)
+                    if was_truncated:
+                        # 截断字符串不是完整值：标记 incomplete，
+                        # 验证层拒绝依赖该证据的交付。
+                        region.truncated = True
+                        bundle.mark_incomplete(
+                            TRUNCATED_VALUE,
+                            f"{title}!{coordinate}")
                     cell = EvidenceCell(
                         evidence_id=new_cell_id(sha, locator),
                         region_id=region.region_id,
                         locator=locator,
                         raw_type=_classify(value),
-                        raw_value=_json_value(value, limits.max_cell_text),
+                        raw_value=raw_value,
                         formula=formula,
-                        cached_value=_json_value(value, limits.max_cell_text)
+                        cached_value=_json_value(
+                            value, limits.max_cell_text)[0]
                         if formula is not None else None,
                         # 仅公式单元格有缓存状态；xls/正文无公式信息保持 None
                         cache_present=(value is not None)
-                        if formula is not None else None)
+                        if formula is not None else None,
+                        truncated=was_truncated)
                     cells_by_row.setdefault(cell_row, []).append(cell)
                     region.cells.append(cell)
                     count += 1

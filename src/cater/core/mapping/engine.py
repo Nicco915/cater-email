@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Optional
 
 from ..evidence.bundle import EvidenceBundle, load_bundle
@@ -28,13 +29,38 @@ from .profiles import PROFILE_UNKNOWN, get_profile
 from .proposal import (OP_CELL, OP_COLUMN, MappingProposal,
                        ProposalSchemaError, parse_proposal)
 
-VALIDATOR_VERSION = 1
+VALIDATOR_VERSION = 2
 RESULT_SCHEMA_VERSION = 1
 
 _TOTAL_RE = re.compile(r"^\s*total\b", re.IGNORECASE)
 _CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 
+# 数量/金额/重量“有限且合理”的统一边界（contracts/README 约束）：
+# 拒绝 NaN/Infinity/-Infinity/极端指数与无意义字符串，统一结构化拒绝，
+# 不让 InvalidOperation/Overflow 向上泄漏。
+NUMERIC_MAX_ABS = Decimal("1e15")
+
 MAX_OBSERVED = 50  # observed 列表上限，防止验证结果无界膨胀
+
+
+def parse_finite_decimal(raw: Any) -> Optional[Decimal]:
+    """可交付数值的唯一入口：finite 且在合理量级内，否则 None。
+
+    拒绝 bool、None、NaN/Infinity/-Infinity、不可解析字符串与
+    超出 NUMERIC_MAX_ABS 的数量级；不抛异常（InvalidOperation 已在
+    to_decimal 内捕获，这里再补有限性/量级防线）。
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        d = to_decimal(raw)
+    except Exception:
+        return None
+    if d is None or not d.is_finite():
+        return None
+    if d.copy_abs() > NUMERIC_MAX_ABS:
+        return None
+    return d
 
 
 # ----------------------------------------------------------------------
@@ -107,17 +133,30 @@ def _fail_only(bundle_id: str, proposal_id: str, check: Check) -> ValidationResu
 
 @dataclass
 class ResolvedValue:
+    """一个解析出的取值，携带完整物理行身份（region+row）。
+
+    跨 sheet/region 的同号行必须靠 region_id 区分，绝不允许只按行号
+    拼接记录。
+    """
+
     row: int
     locator: dict
     evidence_id: str
     raw: Any
     raw_type: str
+    region_id: str = ""
     formula: Optional[str] = None
     cache_present: Optional[bool] = None
+
+    @property
+    def key(self) -> tuple:
+        """完整物理行身份。"""
+        return (self.region_id, self.row)
 
     def source_dict(self) -> dict:
         d = dict(self.locator)
         d["evidence_id"] = self.evidence_id
+        d["region_id"] = self.region_id
         return d
 
 
@@ -159,10 +198,11 @@ class Resolver:
         return (int(loc.get("line", 0)), 1)
 
     @staticmethod
-    def _to_resolved(cell, row: int) -> ResolvedValue:
+    def _to_resolved(cell, row: int, region_id: str) -> ResolvedValue:
         return ResolvedValue(row=row, locator=cell.locator,
                              evidence_id=cell.evidence_id,
                              raw=cell.raw_value, raw_type=cell.raw_type,
+                             region_id=region_id,
                              formula=cell.formula,
                              cache_present=cell.cache_present)
 
@@ -189,7 +229,7 @@ class Resolver:
         if cell is None:
             return None, [f"区域 {region.locator} 内 {pos} 无证据单元格"
                           "（空单元格不能被引用为取值依据）"]
-        return self._to_resolved(cell, pos[0]), errors
+        return self._to_resolved(cell, pos[0], region_id), errors
 
     def resolve_column(self, region_id: str, op: dict
                        ) -> tuple[list, list[str], Optional[int]]:
@@ -251,10 +291,11 @@ class Resolver:
             cell = grid.get((r, col))
             if cell is None:
                 values.append(ResolvedValue(
-                    row=r, locator={"region": region_id, "row": r, "col": col},
+                    row=r, region_id=region_id,
+                    locator={"region": region_id, "row": r, "col": col},
                     evidence_id="", raw=None, raw_type="blank"))
             else:
-                values.append(self._to_resolved(cell, r))
+                values.append(self._to_resolved(cell, r, region_id))
         return values, errors, first
 
     def rows_with_content(self, region_id: str, first: int, last: int) -> list:
@@ -273,8 +314,14 @@ def _norm(v: ValidationResult, check: Check) -> None:
     v.checks.append(check)
 
 
-def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
-    """验证提案；返回逐条 check 的 ValidationResult（不抛业务异常）。"""
+def validate_mapping(bundle: Any, proposal_data: Any, *,
+                     trusted_scope: Optional[dict] = None) -> ValidationResult:
+    """验证提案；返回逐条 check 的 ValidationResult（不抛业务异常）。
+
+    ``trusted_scope`` 是可信调用方（应用层）给出的允许来源集合
+    （``{"source_ids": [...]}``）：candidate_scope 由模型声明，模型
+    自行扩大 source_ids 不构成授权；提供时越出 trusted_scope 即阻断。
+    """
     if isinstance(bundle, dict):
         bundle = load_bundle(bundle)  # 伪造 digest/ID 在此即被拒绝
     bundle_id = bundle.bundle_id
@@ -349,6 +396,34 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
                    "操作触碰候选票域之外的来源（跨票/跨来源禁止）",
                    action="" if not out_of_scope else "限定在 candidate_scope 来源内"))
 
+    # 3b) 全局完整性（fail closed）：任何全局 incomplete（如 max_sheets
+    # 截断、跨区域的值截断）都阻断，即便被触碰区域自身未标记 truncated。
+    globally_complete = bundle.coverage.get("complete") is True
+    _norm(v, Check(rule_id="GLOBAL_COVERAGE",
+                   status="pass" if globally_complete else "fail",
+                   blocking=True,
+                   observed=None if globally_complete else
+                   bundle.coverage.get("incomplete_reasons"),
+                   reason="" if globally_complete else
+                   "证据束存在全局截断/不完整状态，fail closed：完整性"
+                   "不能由模型或截断上下文宣称",
+                   action="" if globally_complete else
+                   "按 incomplete_reasons 补齐材料或拆分后重提"))
+
+    # 3c) 可信票域边界（应用接线前为可选；提供即强制）
+    if trusted_scope is not None:
+        allowed = set(trusted_scope.get("source_ids") or [])
+        over = sorted(s for s in scope_sources if s not in allowed)
+        _norm(v, Check(rule_id="TRUSTED_SCOPE",
+                       status="pass" if not over else "fail",
+                       blocking=True,
+                       observed=None if not over else over,
+                       reason="" if not over else
+                       "candidate_scope 越出可信调用方允许的票域"
+                       "（模型自行扩大来源不构成授权）",
+                       action="" if not over else
+                       "由可信调用方在 trusted_scope 中显式授权"))
+
     # 4) 完整性：截断区域不得作为映射依据
     truncated = sorted(r for r in touched_regions
                        if r in resolver.regions
@@ -362,17 +437,30 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
                    action="" if not truncated else
                    "补齐材料或拆分后重提，不得以截断证据交付"))
 
-    # 5) profile 已知性
+    # 5) profile：必须恰好一个已实现 profile，参数在受控白名单内
     unknown_profiles = [p["name"] for p in proposal.profile_refs
                         if get_profile(p["name"]) is PROFILE_UNKNOWN]
+    profile_problems: list = list(unknown_profiles)
+    if len(proposal.profile_refs) != 1:
+        profile_problems.append(
+            f"profile_refs 数量必须是 1，收到 {len(proposal.profile_refs)}")
+    for p in proposal.profile_refs:
+        prof = get_profile(p["name"])
+        if prof is not PROFILE_UNKNOWN:
+            allowed_params = set(prof.get("params_allowed", []))
+            extra = sorted(set(p.get("params") or {}) - allowed_params)
+            if extra:
+                profile_problems.append(
+                    f"profile {p['name']!r} 含未声明参数 {extra}")
     _norm(v, Check(rule_id="PROFILE_KNOWN",
-                   status="pass" if not unknown_profiles else "fail",
+                   status="pass" if not profile_problems else "fail",
                    blocking=True,
-                   observed=None if not unknown_profiles else unknown_profiles,
-                   reason="" if not unknown_profiles else
-                   "引用了未实现的 profile（模型不能自带计算逻辑）",
-                   action="" if not unknown_profiles else
-                   "仅使用已注册并版本化的代码 profile"))
+                   observed=None if not profile_problems else profile_problems,
+                   reason="" if not profile_problems else
+                   "profile 未实现/数量不唯一/参数不受控（模型不能自带"
+                   "计算逻辑，也不能任取第一个 profile）",
+                   action="" if not profile_problems else
+                   "恰好引用一个已注册 profile，参数在受控白名单内"))
 
     # 6) 逐字段解析（引用存在性/表头冲突/缓存缺失）
     resolved: dict[str, list] = {}
@@ -415,33 +503,49 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
                    action="" if not cache_missing else
                    "请在 Excel 中重算保存后重发附件"))
 
-    # 7) 行覆盖：明细区有内容的行必须全部归属或显式（待审）排除
+    # 7) 行覆盖：明细边界必须独立可信，不能用模型自选的 rows 范围
+    # 证明完整。可信下界 = 身份区域上声明的表头行（header_row）之后；
+    # 未声明任何表头行时唯一可信解释是全区域逐行覆盖（首行到已用
+    # 末行）。可信上界 = 区域已用行，遇到 TOTAL 行结束明细块。范围
+    # 内有内容但未归属、未排除的行一律阻断（不猜测删行）。
     identity_field = _identity_field(proposal)
     unexplained: dict[str, list] = {}
     if identity_field and identity_field in resolved and \
             not resolve_errors.get(identity_field):
         identity_values = resolved[identity_field]
-        id_mapping = next(m for m in proposal.field_mappings
-                          if m["field"] == identity_field)
-        region_id = id_mapping["op"]["region"]
-        if identity_values:
-            consumed = {item.row for item in identity_values
+        by_region: dict[str, list] = {}
+        for item in identity_values:
+            by_region.setdefault(item.region_id, []).append(item)
+        for region_id, items in by_region.items():
+            region = resolver.regions.get(region_id)
+            if region is None:
+                continue
+            declared_headers = {
+                m["op"]["column"]["header_row"]
+                for m in proposal.field_mappings
+                if m["op"].get("op") == OP_COLUMN
+                and m["op"].get("region") == region_id
+                and m["op"].get("column", {}).get("kind") == "header"
+                and isinstance(m["op"]["column"].get("header_row"), int)}
+            consumed = {item.row for item in items
                         if item.raw not in (None, "")}
-            rows_declared = {item.row for item in identity_values}
             excluded = set()
             for ex in proposal.exclusions:
                 if ex["region"] == region_id:
                     excluded.update(ex["rows"])
-            first, last = min(rows_declared), max(rows_declared)
-            # 声明范围之外、到区域已用范围末尾的有内容行同样必须可解释：
-            # 明细区溢出（声明 8-9 而 10 行有料号）属于未解释区域；
-            # 扫描在 TOTAL 行处停止（合计行结束明细块，不算业务行）。
-            used_last = (resolver.regions[region_id].used_range or {}
-                         ).get("last_row", last)
+            if declared_headers:
+                floor = max(declared_headers) + 1
+            else:
+                # 无声明表头：模型裁剪的范围不可信，只能按全区域覆盖
+                # 复核（floor 取区域首行，任何未归属的有内容行都会
+                # 在下面被检出并阻断）。
+                floor = (region.used_range or {}).get("first_row", 1)
+            used_last = (region.used_range or {}).get(
+                "last_row", max(consumed) if consumed else floor)
             rows_map = resolver._rows.get(region_id, {})
             content_rows = set()
             for r in sorted(rows_map):
-                if r < first or r > used_last:
+                if r < floor or r > used_last:
                     continue
                 row_cells = rows_map[r]
                 if any(c.raw_value not in (None, "") for c in row_cells):
@@ -459,9 +563,10 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
                    observed=None if not unexplained else
                    {k: rows[:MAX_OBSERVED] for k, rows in unexplained.items()},
                    reason="" if not unexplained else
-                   "明细区存在未归属的有内容行（静默丢行禁止）",
+                   "明细区存在未归属的有内容行（静默丢行禁止）；覆盖边界"
+                   "独立可信，不接受模型裁剪范围自证完整",
                    action="" if not unexplained else
-                   "扩展映射覆盖该行，或由审核人按范围声明排除（P2 review）"))
+                   "扩展映射覆盖该行，或由审核人按可信边界声明排除（P2 review）"))
 
     # 8) 排除声明：必须经独立 review，提案自身不能放行
     has_exclusions = bool(proposal.exclusions)
@@ -505,10 +610,18 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
                        "确认重复为真实多行后声明 identity_strategy=row_keyed，"
                        "或修正来源"))
 
-    # 10) 身份关联：两端规范化身份集合必须精确一致
+    # 10) 身份关联：真实 join（按规范化身份的保序多重集配对）。
+    # set 相等不足以执行 join：两端相同 ID 顺序相反、重复数量不同
+    # 都必须检出；每侧值须限定在声明的区域内，配对按行序稳定进行。
     link_failures = []
     mapping_regions = {m["field"]: m["op"].get("region")
                        for m in proposal.field_mappings}
+
+    def _side_values(side):
+        return [i for i in (resolved.get(side["field"]) or [])
+                if i.region_id == side["region"]
+                and i.raw not in (None, "")]
+
     for link in proposal.identity_links:
         left, right = link["left"], link["right"]
         region_mismatch = any(
@@ -518,49 +631,70 @@ def validate_mapping(bundle: Any, proposal_data: Any) -> ValidationResult:
             link_failures.append({"left": left, "right": right,
                                   "problem": "region_mismatch"})
             continue
-        lvals = resolved.get(left["field"]) or []
-        rvals = resolved.get(right["field"]) or []
-        lset = {normalize_identifier(i.raw) for i in lvals
-                if i.raw not in (None, "")}
-        rset = {normalize_identifier(i.raw) for i in rvals
-                if i.raw not in (None, "")}
-        if not lset or not rset:
+        lvals = _side_values(left)
+        rvals = _side_values(right)
+        lmap: dict[str, list] = {}
+        for i in lvals:
+            lmap.setdefault(normalize_identifier(i.raw), []).append(i)
+        rmap: dict[str, list] = {}
+        for i in rvals:
+            rmap.setdefault(normalize_identifier(i.raw), []).append(i)
+        if not lmap or not rmap:
             link_failures.append({"left": left, "right": right,
                                   "problem": "empty_side"})
-        elif lset != rset:
+            continue
+        only_left = sorted(set(lmap) - set(rmap))
+        only_right = sorted(set(rmap) - set(lmap))
+        count_mismatch = sorted(
+            k for k in set(lmap) & set(rmap)
+            if len(lmap[k]) != len(rmap[k]))
+        if only_left or only_right or count_mismatch:
             link_failures.append({
                 "left": left, "right": right,
-                "only_left": sorted(lset - rset)[:MAX_OBSERVED],
-                "only_right": sorted(rset - lset)[:MAX_OBSERVED]})
+                "only_left": only_left[:MAX_OBSERVED],
+                "only_right": only_right[:MAX_OBSERVED],
+                "count_mismatch": count_mismatch[:MAX_OBSERVED]})
     _norm(v, Check(rule_id="IDENTITY_LINK",
                    status="pass" if not link_failures else "fail",
                    blocking=True,
                    observed=None if not link_failures else link_failures,
                    reason="" if not link_failures else
-                   "按身份关联两端集合不一致（跨来源串值/漏行风险）",
+                   "按身份关联无法形成确定的一对一 join（跨来源串值/漏行/"
+                   "重复数量不一致）",
                    action="" if not link_failures else
-                   "核对两端身份来源，不得取交集/并集放行"))
+                   "核对两端身份来源；join 必须按身份保序配对，"
+                   "不得取交集/并集放行"))
 
-    # 11) 类型与必填（按 profile；数值经 to_decimal 复核，不盲信原值形态）
+    # 11) 类型与必填：逐行复核（每个身份行的必填字段必须存在且
+    # 数值 finite 合理），不只看整列是否至少有一个值。NaN/Infinity/
+    # 极端指数/bool/无意义字符串统一结构化拒绝。
     profile = _primary_profile(proposal)
     type_failures = []
     if profile is not PROFILE_UNKNOWN:
-        for name in profile["required"]:
-            if name not in resolved or not any(
-                    i.raw not in (None, "") for i in resolved.get(name, [])):
-                type_failures.append({"field": name, "problem": "missing"})
-        id_rows = {i.row for i in resolved.get(identity_field, [])
+        id_keys = {i.key for i in resolved.get(identity_field, [])
                    if i.raw not in (None, "")} if identity_field else set()
+        for name in profile["required"]:
+            if name not in resolved:
+                type_failures.append({"field": name, "problem": "missing"})
+                continue
+            by_key = {i.key: i for i in resolved[name] if i}
+            for region_id, row in sorted(id_keys):
+                cell = by_key.get((region_id, row))
+                if cell is None or cell.raw in (None, ""):
+                    type_failures.append({"field": name, "row": row,
+                                          "region": region_id,
+                                          "problem": "missing"})
         for name in profile["numeric"]:
             if name not in resolved:
                 continue
             for item in resolved[name]:
-                if item.row not in id_rows or item.raw in (None, ""):
+                if item.key not in id_keys or item.raw in (None, ""):
                     continue
-                if to_decimal(item.raw) is None:
+                if parse_finite_decimal(item.raw) is None:
                     type_failures.append({
                         "field": name, "row": item.row,
-                        "problem": "not_numeric",
+                        "region": item.region_id,
+                        "problem": "not_numeric_or_not_finite",
                         "observed": str(item.raw)[:80]})
     _norm(v, Check(rule_id="FIELD_TYPES",
                    status="pass" if not type_failures else "fail",

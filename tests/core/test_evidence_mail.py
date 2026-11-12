@@ -58,8 +58,12 @@ def test_text_lines_located_by_original_line_number():
     b = extract_mail_text(text, message_id="<m2>")
     region = b.regions[0]
     assert region.kind == "text"
-    got = [(c.locator["line"], c.raw_value) for c in region.cells]
-    assert got == [(1, "Subject line"), (3, "Total: 3 units"), (5, "Thanks")]
+    got = [(c.locator["line"], c.raw_value, c.normalized_value)
+           for c in region.cells]
+    # raw_value 保留原始行，normalized_value 为空白规范化展示值
+    assert got == [(1, "Subject line", "Subject line"),
+                   (3, "  Total:   3 units  ", "Total: 3 units"),
+                   (5, "Thanks", "Thanks")]
 
 
 def test_mail_replay_stable_ids():

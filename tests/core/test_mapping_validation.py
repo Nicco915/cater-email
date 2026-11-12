@@ -304,7 +304,8 @@ def test_numeric_type_check_via_profile(tmp_path):
     assert v.blocking
     c = v.check("FIELD_TYPES")
     assert c.status == "fail"
-    assert any(f["problem"] == "not_numeric" for f in c.observed)
+    assert any(f["problem"] == "not_numeric_or_not_finite"
+                   for f in c.observed)
 
 
 def test_unknown_profile_blocks(tmp_path):

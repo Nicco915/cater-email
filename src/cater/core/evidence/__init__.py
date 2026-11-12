@@ -12,14 +12,14 @@ JSON 契约见 docs/evidence-and-mapping.md §1。
 """
 from .bundle import (EXTRACTOR_VERSION, SCHEMA_VERSION, BundleSchemaError,
                      EvidenceBundle, EvidenceCell, Region, SourceManifest,
-                     load_bundle, stable_id)
+                     load_bundle, stable_id, validate_bundle_structure)
 from .mail import MailLimits, extract_mail_html, extract_mail_text
 from .workbook import WorkbookLimits, extract_workbook
 
 __all__ = [
     "SCHEMA_VERSION", "EXTRACTOR_VERSION",
     "BundleSchemaError", "EvidenceBundle", "EvidenceCell", "Region",
-    "SourceManifest", "load_bundle", "stable_id",
+    "SourceManifest", "load_bundle", "stable_id", "validate_bundle_structure",
     "WorkbookLimits", "extract_workbook",
     "MailLimits", "extract_mail_html", "extract_mail_text",
 ]
