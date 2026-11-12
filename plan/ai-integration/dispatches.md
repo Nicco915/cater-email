@@ -18,3 +18,13 @@ P1：`/Users/nz/orca/workspaces/cater/cater-ai-p1`；branch `Nicco915/cater-ai-p
 E：`/Users/nz/orca/workspaces/cater/cater-ai-eval`；branch `Nicco915/cater-ai-eval`；dispatch `ctx_f7bc58858ac1`；terminal `term_92f4e944-a51f-4703-af89-e6efe1f7b01c`。Orca创建Git worktree，专属terminal启动dsh；鉴于原生附加不支持该Harness，使用返回preamble的手动dispatch，初始prompt只投递一次，后续只用mailbox协调。验收归档后关闭精确窗口。
 
 P2-P5仅登记依赖，尚未启动；协调者审核并集成前阶段后，从已审核main建立后续worktree。工作树间不共享编辑和数据库。每个worker必须commit并报告hash，协调者审核后cherry-pick，不push。详细CLI回执保存在忽略的runtime/ai-orchestration，不含邮箱秘密。
+
+## 审核与恢复追加记录
+
+P1初审未通过：05678a4，返工task_703a685ab4af / dispatch ctx_67ffcbc3028a，仍在原Claude独立树；任务书tasks/p1-review1.md，当前不得开始P2。
+
+E资产0667e96及后续05015bf、8d770a2、8ed6824、a11cc96均保留在评测分支，尚未集成。原3个评分器缺陷已复测修复；二审额外NaN字符串字段与额外记录尚未通过，见tasks/e-review2.md。
+
+E二审保持同一task_badc8f337e53。因原DSH会话反复读取旧任务片段，默认check未消费当前dispatch邮箱，已停止ctx_d6d37cfd0f81、归档并精确关闭term_92f4e944-a51f-4703-af89-e6efe1f7b01c（ptyKilled=true），未删除worktree/提交/文件。
+
+重启到同一评测worktree的新会话：dispatch ctx_52e0db1da754 / terminal term_180488b3-3292-44fc-92dc-901be5f0eb49。初始只发送短文件读取指令，完整任务及正确Task/Dispatch/显式mailbox/worker_done命令写在该树忽略的runtime/coordinator-e-review2.md，避免长prompt分片；权威任务要求仍保存在Git的tasks/e-review2.md。所有历史任务保留，无reset、无新Run、无隐藏失败。
