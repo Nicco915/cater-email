@@ -28,3 +28,5 @@ E资产0667e96及后续05015bf、8d770a2、8ed6824、a11cc96均保留在评测�
 E二审保持同一task_badc8f337e53。因原DSH会话反复读取旧任务片段，默认check未消费当前dispatch邮箱，已停止ctx_d6d37cfd0f81、归档并精确关闭term_92f4e944-a51f-4703-af89-e6efe1f7b01c（ptyKilled=true），未删除worktree/提交/文件。
 
 重启到同一评测worktree的新会话：dispatch ctx_52e0db1da754 / terminal term_180488b3-3292-44fc-92dc-901be5f0eb49。初始只发送短文件读取指令，完整任务及正确Task/Dispatch/显式mailbox/worker_done命令写在该树忽略的runtime/coordinator-e-review2.md，避免长prompt分片；权威任务要求仍保存在Git的tasks/e-review2.md。所有历史任务保留，无reset、无新Run、无隐藏失败。
+
+E二审恢复任务ctx_52e0db1da754已成功回报c43d37b。三审及主树验证通过，集成终点83165fe，工具测试103 passed。term_180488b3-3292-44fc-92dc-901be5f0eb49在worker_done成功和验收后归档关闭，评测worktree保留供E.4复审。
