@@ -1,0 +1,13 @@
+# P2设计审核：同意方向，需落实边界
+
+原设计回报msg_61b26e1f0c77；反馈已发送worker。以下是实施约束，不新增生产外联权限。
+
+总体方向同意，但请在实施前落实以下契约修正，并在下一次设计摘要明确回答，不要把这些边界推迟到P3：
+1 规则可复用：完整MappingProposal包含bundle_id/digest/source_id/region/evidence_id，只适用于一票，不能原样作为跨邮件通用mapping_rules.mapping_json。请分开“不可变规则模板/选择器”和“当前来源实例化提案”；模板按受限语义/结构条件选择，实例化重建当前source IDs和引用，再parse_proposal+验证。禁止替换hash就宣称新来源适用。0/多匹配保留阻断。
+2 profile名称和代码版本必须显式pin：P1里parts_invoice_v1的version已升2，规则/快照需要冻结实际profile/validator/extractor版本及语义定义摘要。旧代码版本不可用时明确拒绝/要求兼容实现，不能悄悄用最新版重放。mapping内容、适用条件、测试依据不可原地改，status生命周期单独审计。
+3 source review要生成新的不可变plan版本并在该版保留原问题及reviewed元数据；不要只在查询时clearable_issues删除问题/掩盖事实或给旧确认动态补授权。审批须绑定确切candidate/source hash/region/issue occurrence（可到sheet/cell），不是整个BL页内所有同码问题。后续字段/资产变动复核失效。
+4 用户明确批准的是旧BL与模板身份尾行残留；首版只支持stale_bl可以分小里程碑，但P2最终要覆盖TEMPLATE_RESIDUE_ROWS的精确事实确认并留痕，不能遗漏，也不能顺带清金额/身份冲突。审批同票与通用规则启用是两个动作，不能本票确认自动启用规则。actor/role/time由可信服务端注入，不接受模型/请求伪造。
+5 快照只保留一个可信根：若新增confirmed_mapping.json，所有影响业务的侧车字节/规范载荷和review载荷都必须进入既有DB锚定的canonical_snapshot/trusted_hash；不能把请求自报trusted_hash或另一个未绑定文件当授权。verify→read→consume的实际payload绑定及源文件校验保留；最好confirmed_input携带已核验内存映射，避免core重新读一个可被调包的sidecar。v1兼容，v2字段缺失/伪装v1都必须拒绝。
+6 O/P示例公式中的数量必须用真实语义TOTAL Qty（本次H而非每套F），M按行总净重/总净重分摊费用，fee总额和每行J/qty/unitprice关系独立核对。不可把F/H固定列或公式字符串模板当唯一证明；重排/绝对引用/跨sheet/重复行/缓存和舍入均有反例。多Invoice的具体差异证据不足继续阻断，并把新业务问题报告我。
+7 Source scope/审核边界从当前可信批次资产和已确认plan派生；模型可声明scope但不能通过自己扩大source_ids/header_rows获得权限。生产mapping执行必须提供trusted_scope，输出flag=false不得进入ready。
+迁移/备份/CLI/Web以及不联网不放hold的边界按原计划。公共接口可采用你提出的命名；请先更新上述数据契约文档并给我简短确认，再继续具体实现。普通实现不需要用户另批；新业务歧义用ask。
