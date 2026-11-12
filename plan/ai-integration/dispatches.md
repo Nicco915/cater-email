@@ -32,3 +32,5 @@ E二审保持同一task_badc8f337e53。因原DSH会话反复读取旧任务片�
 E二审恢复任务ctx_52e0db1da754已成功回报c43d37b。三审及主树验证通过，集成终点83165fe，工具测试103 passed。term_180488b3-3292-44fc-92dc-901be5f0eb49在worker_done成功和验收后归档关闭，评测worktree保留供E.4复审。
 
 P1三审返工task_cb580086a4e5 / dispatch ctx_13e1c32f4dd3已交付cfdfca8并最终审核通过。主树集成终点765f309，完整回归1010 passed/3 skipped。worker-release ctx_13e1c32f4dd3已返回released/closed_agent_terminal，输出transcript已归档；原P1worktree保留。P2新阶段的具体handoff已提交0e09678，要求从已审核主树新建worktree。
+
+P2已启动：task_23168d9d4bd8 / dispatch ctx_79b0c74f6128 / terminal term_e245ffec-f0c6-4b91-9310-d1eb04660499。新worktree `/Users/nz/orca/workspaces/cater/cater-ai-p2`，branch `Nicco915/cater-ai-p2`，base6e3bef4；原生worker-start new-child/setup skip，不复制凭据或商业夹具。已通过mailbox告知读取已更新完整任务书，先回报规则/审批/快照API契约。模型外联Gate A仍待用户选择，不影响P2离线实现。
