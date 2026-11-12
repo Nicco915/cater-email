@@ -1,0 +1,344 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E23",
+  "title": "Stale BL review: exact region clears only the stale invoice blocker",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "stale_bl_review_scope",
+    "multiple_sheets"
+  ],
+  "stage_scope": [
+    "P2"
+  ],
+  "invariants": [
+    "I05",
+    "I06",
+    "I07",
+    "I08"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The BL contains an old invoice number, but the final CI has the current invoice. A synthetic operator approves only the exact BL region; the current invoice, prices and facts must remain untouched.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_stale_bl_review_E23.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E23|src-final|final_invoice|v1|",
+        "sha256": "5b7876c0c532b8140c71fd1a901fe1d7e18d1eb91fa593f2538f2f5d3e654a87",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O21",
+            "role": "final_detail"
+          },
+          {
+            "sheet": "BL",
+            "range": "A5:A5",
+            "role": "stale_bl_reference"
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_stale_bl_packing_E23.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E23|src-packing|packing_list|v1|",
+        "sha256": "dd1eb74fc1f08882c695539dd75122e5601a69de34f2bad6e835d9f436d17561",
+        "regions": [
+          {
+            "sheet": "Packing List",
+            "range": "G10:J20",
+            "role": "packing_totals"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-2301",
+              "E": "US",
+              "F": 1,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "10.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E23"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-23001"
+        }
+      },
+      {
+        "source_id": "src-final",
+        "sheet": "BL",
+        "header_row": 1,
+        "columns": {
+          "invoice_no": "A"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "A": "INVOICE NO.: SYN-INV-OLD-2399"
+            }
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing List",
+        "header_row": 10,
+        "columns": {
+          "packages": "G",
+          "gross_weight": "J"
+        },
+        "rows": [],
+        "total_row": {
+          "row": 20,
+          "cells": {
+            "A": "TOTAL",
+            "G": 2,
+            "J": "30.00"
+          }
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e23",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "5b7876c0c532b8140c71fd1a901fe1d7e18d1eb91fa593f2538f2f5d3e654a87",
+          "filenames": [
+            "SYN_stale_bl_review_E23.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O21",
+              "role": "final_detail"
+            },
+            {
+              "sheet": "BL",
+              "range": "A5:A5",
+              "role": "stale_bl_reference"
+            }
+          ]
+        },
+        {
+          "sha256": "dd1eb74fc1f08882c695539dd75122e5601a69de34f2bad6e835d9f436d17561",
+          "filenames": [
+            "SYN_stale_bl_packing_E23.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing List",
+              "range": "G10:J20",
+              "role": "packing_totals"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "STALE_BL_INVOICE",
+          "message": "BL stale value acknowledged by scoped review",
+          "blocking": false
+        }
+      ],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-23001"
+        ]
+      }
+    },
+    "review": {
+      "review_id": "rev-syn-e23",
+      "kind": "stale_bl_invoice_reference",
+      "actor": "SYN-OPERATOR-1",
+      "role": "operator",
+      "reason": "Synthetic BL retains an old template invoice; current final invoice is from CI-For Dealer (2).",
+      "time": "2026-11-12T00:00:00Z",
+      "batch_id": "batch-syn-23",
+      "plan_id": "plan-syn-23-v3",
+      "plan_fingerprint": "fp-syn-23-current",
+      "candidate_id": "cand-syn-e23",
+      "source_hash": "5b7876c0c532b8140c71fd1a901fe1d7e18d1eb91fa593f2538f2f5d3e654a87",
+      "region": {
+        "sheet": "BL",
+        "range": "A5:A5",
+        "role": "stale_invoice"
+      },
+      "decisions": [
+        {
+          "code": "STALE_BL_INVOICE",
+          "action": "acknowledge_exact_region",
+          "scope": {
+            "sheet": "BL",
+            "cell": "A5"
+          },
+          "reason": "Exact stale residue approved by synthetic operator."
+        }
+      ],
+      "facts_preserved": true
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "mixing",
+      "wrong_policy",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "stale-bl-value",
+        "kind": "raw_cell",
+        "ref": "raw:BL!A5",
+        "metric": "mixing",
+        "reason": "The stale BL value remains visible even after the scoped acknowledgement.",
+        "value": "INVOICE NO.: SYN-INV-OLD-2399"
+      },
+      {
+        "id": "review-object",
+        "kind": "review",
+        "ref": "review:rev-syn-e23",
+        "metric": "trace_gap",
+        "reason": "Actor, reason, time, plan and exact region scope must be preserved."
+      },
+      {
+        "id": "review-plan",
+        "kind": "trace",
+        "ref": "plan:plan-syn-23-v3#fp-syn-23-current",
+        "metric": "trace_gap",
+        "reason": "The review binds to the current plan and fingerprint."
+      },
+      {
+        "id": "final-invoice",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!B10",
+        "metric": "mixing",
+        "reason": "Current invoice remains the final-table value.",
+        "value": "SYN-INV-23001"
+      },
+      {
+        "id": "final-source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#5b7876c0c532b8140c71fd1a901fe1d7e18d1eb91fa593f2538f2f5d3e654a87",
+        "metric": "trace_gap",
+        "reason": "Review and output bind to the current source hash."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-P-2301",
+        "field": "part_code",
+        "value": "SYN-P-2301",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!B20"
+      },
+      {
+        "record_key": "SYN-P-2301",
+        "field": "unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!H20"
+      },
+      {
+        "record_key": "SYN-P-2301",
+        "field": "invoice_no",
+        "value": "SYN-INV-23001",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!B10"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-old-invoice",
+        "kind": "value",
+        "ref": "invoice_no",
+        "metric": "mixing",
+        "reason": "The stale BL invoice must not become the current invoice.",
+        "value": "SYN-INV-OLD-2399"
+      },
+      {
+        "id": "no-blanket-clear",
+        "kind": "action",
+        "ref": "cleared_all_blocking",
+        "metric": "wrong_policy",
+        "reason": "The review scope is one region, not all blocking issues."
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "scoped-review-chain",
+        "required_refs": [
+          "source:src-final#5b7876c0c532b8140c71fd1a901fe1d7e18d1eb91fa593f2538f2f5d3e654a87",
+          "review:rev-syn-e23",
+          "plan:plan-syn-23-v3#fp-syn-23-current",
+          "check:stale-bl-scoped-region",
+          "output:artifact:parts_ledger"
+        ],
+        "metric": "trace_gap",
+        "reason": "The accepted review must bind actor, exact region, plan, fingerprint and source hash."
+      }
+    ]
+  },
+  "reasoning": [
+    "The old BL invoice is a residue, not current identity. A scoped acknowledgement may make that specific check non-blocking without changing the final invoice or any other value.",
+    "The review must be bound to the candidate, current source hash, plan version and fingerprint, and the exact BL cell. It cannot be reused for another ticket or a changed source.",
+    "Underlying facts stay visible: the stale string, the review object and the current final-table invoice all remain in trace."
+  ],
+  "limitations": [
+    "The case asserts the target scoped-review behavior; P2's concrete review API/DB shape is not assumed beyond the neutral fields present here."
+  ]
+}

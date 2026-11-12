@@ -1,0 +1,144 @@
+{
+  "schema_version": "ai-mapping-eval-risks-v1",
+  "title": "Independent read-only risk list for the planned AI mapping layer",
+  "reviewed_base_commit": "6600e4f53a242ab731ca5165057bc6e668d4792a",
+  "reviewed_date": "2026-11-12",
+  "method": "Read-only review of plan/ai-integration README/contracts, stage task briefs, current core/app code and existing docs. No src/test/migration changes, no commercial inputs, no network/model calls.",
+  "severity_scale": {
+    "high": "Could cause a false-ready release, data mixing, wrong price semantics or an unreviewable trace.",
+    "medium": "Could weaken review/trace/concurrency guarantees or hide a known edge case; needs a regression before the dependent stage.",
+    "low": "Documented boundary or environmental limitation that must not be mistaken for support."
+  },
+  "risks": [
+    {
+      "id": "R1",
+      "severity": "high",
+      "title": "Issue-driven readiness lacks positive coverage proof",
+      "evidence": ["src/cater/core/api.py:424-427", "src/cater/core/api.py:683-694"],
+      "stage": "P1",
+      "cases": ["E03", "E07", "E08", "E15", "E20", "E22", "E24"],
+      "status": "open",
+      "review_note": "A blocking issue prevents ready, but a missing region/row/ticket does not necessarily create an issue. P1 validator must independently prove coverage and must_preserve facts."
+    },
+    {
+      "id": "R2",
+      "severity": "high",
+      "title": "Part overrides are keyed only by part_code, so repeated codes can target the wrong physical row",
+      "evidence": ["src/cater/core/api.py:674-675"],
+      "stage": "P1",
+      "cases": ["E09", "E10"],
+      "status": "open",
+      "review_note": "record_map collapses rows by part_code before applying overrides. The eval contract requires stable row identity and rejects ambiguous part-code-only targets."
+    },
+    {
+      "id": "R3",
+      "severity": "high",
+      "title": "Part row coverage relies on part_code non-empty and has no independent expected-row manifest",
+      "evidence": ["src/cater/core/parsing/parts.py:397-424"],
+      "stage": "P1",
+      "cases": ["E07", "E09", "E10"],
+      "status": "open",
+      "review_note": "A product row that loses its part code is indistinguishable from an intentional fee/explanation row. New mapping must account for every physical row or explicit exclusion."
+    },
+    {
+      "id": "R4",
+      "severity": "high",
+      "title": "Current Source lacks stable evidence_id and per-source hash, so it cannot alone support replayable evidence trace",
+      "evidence": ["src/cater/core/models.py:13-36", "src/cater/core/api.py:382-421", "plan/ai-integration/contracts.md"],
+      "stage": "P1",
+      "cases": ["E01", "E13", "E14", "E23"],
+      "status": "open",
+      "review_note": "P1 EvidenceBundle must bind source hash, extractor version and stable evidence IDs; a sheet/cell reference alone is insufficient."
+    },
+    {
+      "id": "R5",
+      "severity": "high",
+      "title": "Scoped review is not implemented; any future clear must stay narrow and auditable",
+      "evidence": ["src/cater/core/api.py:111-119", "src/cater/app/confirmed_input.py:210-218", "plan/ai-integration/contracts.md"],
+      "stage": "P2",
+      "cases": ["E23", "E24"],
+      "status": "open",
+      "review_note": "There is no review-scope implementation at the reviewed base. P2 must bind actor/role/time, candidate/source hash, region, plan/fingerprint and exact codes, and must not clear amount/identity conflicts."
+    },
+    {
+      "id": "R6",
+      "severity": "high",
+      "title": "Allocated final O/P fee semantics are not implemented; current kit parser is I/J-only",
+      "evidence": ["src/cater/core/parsing/kit_confirmed.py:909-934", "src/cater/core/parsing/kit_confirmed.py:998-1006", "plan/tasks/stage5/deepseek-i.md:5"],
+      "stage": "P2",
+      "cases": ["E21"],
+      "status": "open",
+      "review_note": "Current validation of price*qty=total_price is not the approved O/P profile. P2 must implement fee-once allocation, ROUND(N/qty,2), P cross-check, original/final totals and rounding difference, ledger H final O and ledger I blank."
+    },
+    {
+      "id": "R7",
+      "severity": "high",
+      "title": "Coincidental equal totals must not select the invoice/source",
+      "evidence": ["src/cater/core/parsing/parts.py:208-266", "plan/ai-integration/README.md:60"],
+      "stage": "P2",
+      "cases": ["E22"],
+      "status": "open",
+      "review_note": "Existing multiple-final-sheet handling pauses; the future mapping/model layer must require unique formula/source evidence and not use total equality as proof."
+    },
+    {
+      "id": "R8",
+      "severity": "high",
+      "title": "Prompt injection and model self-authorization have no implementation-level guard yet",
+      "evidence": ["src/cater/core/api.py:758-765", "plan/ai-integration/contracts.md"],
+      "stage": "P3",
+      "cases": ["E16", "E17", "E18"],
+      "status": "open",
+      "review_note": "Current parsers treat document text as data, which is the right baseline, but P3 must explicitly reject authority keys/tool requests and record the injection."
+    },
+    {
+      "id": "R9",
+      "severity": "medium",
+      "title": "Provider/job timeout and unavailable behavior is unimplemented; false-ready risk must be tested in P3",
+      "evidence": ["src/cater/core/api.py:430-518", "plan/ai-integration/contracts.md"],
+      "stage": "P3",
+      "cases": ["E19", "E20"],
+      "status": "open",
+      "review_note": "Known rules must remain independent of provider availability; unknown layout timeout must wait, never emit an empty/partial ready artifact."
+    },
+    {
+      "id": "R10",
+      "severity": "medium",
+      "title": "content_hash and layout fingerprint are not trusted snapshot hashes",
+      "evidence": ["src/cater/core/api.py:265-274", "src/cater/core/api.py:382-421", "src/cater/app/confirmed_input.py:3-21"],
+      "stage": "P1",
+      "cases": ["E13", "E14", "E23"],
+      "status": "open",
+      "review_note": "Do not conflate business content hash or structure-only fingerprint with the app trusted snapshot hash; proposal/checks/review/template versions and source hashes must enter the trusted chain separately."
+    },
+    {
+      "id": "R11",
+      "severity": "medium",
+      "title": "Module-level mutable probe_issues is a concurrency/reentrancy hazard",
+      "evidence": ["src/cater/core/parsing/parts.py:205", "src/cater/core/parsing/parts.py:208-214"],
+      "stage": "P1",
+      "cases": [],
+      "status": "open",
+      "review_note": "Candidate probing shares a module-global list cleared per call. Keep new mapping/preview code free of this pattern; add concurrency coverage if preview becomes concurrent."
+    },
+    {
+      "id": "R12",
+      "severity": "medium",
+      "title": "Pre-existing latent NameError in build_machine_rows when destination has name but no alpha3",
+      "evidence": ["src/cater/core/transform.py:188-197"],
+      "stage": "P1",
+      "cases": [],
+      "status": "open",
+      "review_note": "The function references country_index but does not take it as a parameter. Not fixed in E (read-only scope); fix before any new name-only destination path."
+    },
+    {
+      "id": "R13",
+      "severity": "low",
+      "title": ".xls formula/cache information is unavailable by design",
+      "evidence": ["src/cater/core/parsing/workbook.py:150-152", "src/cater/core/parsing/workbook.py:174-197", "docs/flexible-input.md"],
+      "stage": "P1",
+      "cases": ["E15"],
+      "status": "documented",
+      "review_note": "FORMULA_CACHE_MISSING is an xlsx-only check. The eval asset must not imply .xls formula cache support; E15 uses xlsx."
+    }
+  ]
+}

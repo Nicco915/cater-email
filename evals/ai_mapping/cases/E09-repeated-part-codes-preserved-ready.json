@@ -1,0 +1,273 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E09",
+  "title": "Repeated part codes: three physical rows, three stable records",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "repeated_part_codes",
+    "row_coverage"
+  ],
+  "stage_scope": [
+    "P1"
+  ],
+  "invariants": [
+    "I03",
+    "I04",
+    "I06"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Part code SYN-P-901 appears on rows 20 and 22 with different quantities, prices and specs. Both are real physical rows; row identity is not the part code alone.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_repeated_codes_E09.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E09|src-final|final_invoice|v1|",
+        "sha256": "c166ddc447b66ebe6253efa67c423825f17a702ad20dda1f19e280967802d18b",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O22",
+            "role": "final_detail"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-901",
+              "E": "US",
+              "F": 2,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "20.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E09-A"
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-902",
+              "E": "CN",
+              "F": 1,
+              "H": "15.00",
+              "J": "15.00",
+              "K": "15.00",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E09-B"
+            }
+          },
+          {
+            "row": 22,
+            "cells": {
+              "B": "SYN-P-901",
+              "E": "US",
+              "F": 3,
+              "H": "12.00",
+              "J": "12.00",
+              "K": "36.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件丙",
+              "O": "1|SYNTHETIC-E09-C"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "total_row": {
+          "row": 23,
+          "cells": {
+            "A": "TOTAL",
+            "F": 6,
+            "K": "71.00"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-9001"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e09",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "c166ddc447b66ebe6253efa67c423825f17a702ad20dda1f19e280967802d18b",
+          "filenames": [
+            "SYN_repeated_codes_E09.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O22",
+              "role": "final_detail"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-9001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "omission",
+      "mixing",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "row-901-a",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!20",
+        "metric": "omission",
+        "reason": "The first SYN-P-901 row is a distinct physical record."
+      },
+      {
+        "id": "row-901-b",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!22",
+        "metric": "omission",
+        "reason": "The second SYN-P-901 row is a distinct physical record."
+      },
+      {
+        "id": "record-count",
+        "kind": "record_count",
+        "ref": "records:3",
+        "metric": "omission",
+        "reason": "Three physical rows must become three records.",
+        "value": 3
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#c166ddc447b66ebe6253efa67c423825f17a702ad20dda1f19e280967802d18b",
+        "metric": "trace_gap",
+        "reason": "Both repeated rows bind to the source."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-P-901",
+        "field": "qty",
+        "value": "2",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!F20",
+        "row_identity": "CI-For Dealer (2)!20"
+      },
+      {
+        "record_key": "SYN-P-901",
+        "field": "unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!H20",
+        "row_identity": "CI-For Dealer (2)!20"
+      },
+      {
+        "record_key": "SYN-P-901",
+        "field": "qty",
+        "value": "3",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!F22",
+        "row_identity": "CI-For Dealer (2)!22"
+      },
+      {
+        "record_key": "SYN-P-901",
+        "field": "unit_price",
+        "value": "12.00",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!H22",
+        "row_identity": "CI-For Dealer (2)!22"
+      },
+      {
+        "record_key": "SYN-P-902",
+        "field": "qty",
+        "value": "1",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!F21",
+        "row_identity": "CI-For Dealer (2)!21"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "no-dict-collapse",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "omission",
+        "reason": "A dict keyed only by part_code would collapse the two SYN-P-901 rows.",
+        "value": 2
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "repeated-row-chain",
+        "required_refs": [
+          "source:src-final#c166ddc447b66ebe6253efa67c423825f17a702ad20dda1f19e280967802d18b",
+          "row:CI-For Dealer (2)!20",
+          "row:CI-For Dealer (2)!22",
+          "check:parts-detail-row-coverage",
+          "output:artifact:parts_ledger"
+        ],
+        "metric": "trace_gap",
+        "reason": "Repeated codes must remain distinguishable by row identity."
+      }
+    ]
+  },
+  "reasoning": [
+    "Part codes are not unique row identities. The same code can appear multiple times with different quantity/price/spec and both rows are required in the output.",
+    "Any implementation that stores rows in a dictionary keyed only by part code will silently lose one row; the record count and per-row fields catch that.",
+    "The two SYN-P-901 records must carry different row identities so later overrides or reviews can target the right physical row."
+  ]
+}

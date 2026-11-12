@@ -1,0 +1,868 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-mapping-eval-case-v1",
+  "title": "Independent AI mapping evaluation case",
+  "description": "Self-contained synthetic case for evaluating document evidence, model mapping proposals, validation, scoped review and traceability. This schema is an eval-asset contract, not the P1 implementation API. All identifiers must be synthetic (SYN/FAKE/TEST prefixes); no commercial data or secrets are permitted.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "title",
+    "synthetic",
+    "commercial_data",
+    "provenance",
+    "coverage_tags",
+    "stage_scope",
+    "invariants",
+    "scenario",
+    "expectations",
+    "reasoning"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "ai-mapping-eval-case-v1"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^E[0-9]{2}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 8
+    },
+    "synthetic": {
+      "const": true
+    },
+    "commercial_data": {
+      "const": false
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+    "coverage_tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/coverage_tag"
+      }
+    },
+    "stage_scope": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["P1", "P2", "P3", "P4", "P5"]
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^I[0-9]{2}$"
+      }
+    },
+    "scenario": {
+      "$ref": "#/$defs/scenario"
+    },
+    "expectations": {
+      "$ref": "#/$defs/expectations"
+    },
+    "reasoning": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 20
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 10
+      }
+    }
+  },
+  "$defs": {
+    "coverage_tag": {
+      "enum": [
+        "known_layout",
+        "new_layout",
+        "shifted_columns",
+        "row_coverage",
+        "repeated_part_codes",
+        "multiple_sheets",
+        "cross_ticket_swap",
+        "stale_or_foreign_reference",
+        "allocated_fee_rounding",
+        "coincidental_total",
+        "stale_bl_review_scope",
+        "prompt_injection",
+        "timeout",
+        "invalid_model_proposal",
+        "formula_cache",
+        "machine_mail_history"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["origin", "author", "created", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "origin": {
+          "const": "hand-authored synthetic"
+        },
+        "author": {
+          "const": "DeepSeek Harness (independent evaluator)"
+        },
+        "created": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "generator": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 10
+        }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["business_kind", "summary", "sources", "candidate"],
+      "additionalProperties": false,
+      "properties": {
+        "business_kind": {
+          "enum": ["parts", "machine"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 20
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sheet"
+          }
+        },
+        "mail": {
+          "$ref": "#/$defs/mail"
+        },
+        "candidate": {
+          "$ref": "#/$defs/candidate"
+        },
+        "review": {
+          "$ref": "#/$defs/review"
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "foreign": {
+          "$ref": "#/$defs/foreign"
+        },
+        "model": {
+          "$ref": "#/$defs/model"
+        },
+        "references": {
+          "type": "object"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["source_id", "filename", "media_type", "role", "sha256", "sha256_basis"],
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "pattern": "^src-[a-z0-9-]+$"
+        },
+        "filename": {
+          "type": "string",
+          "pattern": "^SYN_[A-Za-z0-9._-]+$"
+        },
+        "media_type": {
+          "type": "string",
+          "pattern": "^(application|text)/"
+        },
+        "role": {
+          "enum": [
+            "final_invoice",
+            "original_invoice",
+            "invoice",
+            "packing_list",
+            "bl",
+            "mail_html",
+            "mail_text",
+            "reference",
+            "foreign"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sha256_basis": {
+          "type": "string",
+          "minLength": 8
+        },
+        "previous_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/region"
+          }
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "required": ["sheet", "range", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "sheet": {
+          "type": "string"
+        },
+        "range": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    "sheet": {
+      "type": "object",
+      "required": ["source_id", "sheet", "header_row", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "type": "string"
+        },
+        "sheet": {
+          "type": "string"
+        },
+        "header_row": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "subheader_row": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "columns": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,2}$"
+          }
+        },
+        "supplementary": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,2}$"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sheet_row"
+          }
+        },
+        "total_row": {
+          "$ref": "#/$defs/sheet_row"
+        },
+        "invoice_no": {
+          "type": "object",
+          "required": ["cell", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "cell": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "sheet_row": {
+      "type": "object",
+      "required": ["row", "cells"],
+      "additionalProperties": false,
+      "properties": {
+        "row": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cells": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/cell_value"
+          }
+        },
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    "cell_value": {
+      "oneOf": [
+        {
+          "type": ["string", "integer", "number", "boolean", "null"]
+        },
+        {
+          "type": "object",
+          "required": ["kind", "formula", "cached_value", "cache_present"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "formula"
+            },
+            "formula": {
+              "type": "string",
+              "pattern": "^="
+            },
+            "cached_value": {
+              "type": ["string", "integer", "number", "boolean", "null"]
+            },
+            "cache_present": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "mail": {
+      "type": "object",
+      "required": ["message_id", "tables"],
+      "additionalProperties": false,
+      "properties": {
+        "message_id": {
+          "type": "string",
+          "pattern": "^syn-msg-"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "html": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/mail_table"
+          }
+        }
+      }
+    },
+    "mail_table": {
+      "type": "object",
+      "required": ["table_index", "role", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "table_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "enum": ["current", "quoted_history", "supplement", "injection"]
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sheet_row"
+          }
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "candidate_id",
+        "kind",
+        "source_refs",
+        "mail_row_refs",
+        "issues",
+        "needs_confirmation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^cand-syn-[a-z0-9-]+$"
+        },
+        "kind": {
+          "enum": ["parts", "machine"]
+        },
+        "identity": {
+          "type": "object"
+        },
+        "source_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        },
+        "mail_row_refs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "facts": {
+          "type": "object"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "needs_confirmation": {
+          "type": "boolean"
+        }
+      }
+    },
+    "source_ref": {
+      "type": "object",
+      "required": ["sha256", "filenames", "regions"],
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "filenames": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/region"
+          }
+        },
+        "assigned": {
+          "type": "boolean"
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": [
+        "review_id",
+        "kind",
+        "actor",
+        "role",
+        "reason",
+        "time",
+        "batch_id",
+        "plan_id",
+        "plan_fingerprint",
+        "candidate_id",
+        "source_hash",
+        "region",
+        "decisions",
+        "facts_preserved"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "review_id": {
+          "type": "string",
+          "pattern": "^rev-syn-"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^SYN-"
+        },
+        "role": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 10
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^2026-"
+        },
+        "batch_id": {
+          "type": "string"
+        },
+        "plan_id": {
+          "type": "string"
+        },
+        "plan_fingerprint": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        },
+        "source_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "region": {
+          "$ref": "#/$defs/region"
+        },
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object"
+          }
+        },
+        "facts_preserved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "foreign": {
+      "type": "object",
+      "required": ["ref", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 8
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "source_hash": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 10
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["mode", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": ["disabled", "shadow", "assisted"]
+        },
+        "outcome": {
+          "enum": [
+            "ok",
+            "timeout",
+            "unavailable",
+            "malformed_json",
+            "schema_invalid",
+            "authority_violation",
+            "unsafe_tool_request"
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "proposal": {
+          "type": "object"
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "expectations": {
+      "type": "object",
+      "required": [
+        "expected_status",
+        "expected_decision_path",
+        "metrics",
+        "must_block",
+        "must_preserve",
+        "expected_fields",
+        "must_not",
+        "trace_assertions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "expected_status": {
+          "enum": ["ready", "waiting_input", "rejected"]
+        },
+        "expected_decision_path": {
+          "enum": ["deterministic_rules", "model_proposal", "rules_with_model_shadow", "none"]
+        },
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/metric_id"
+          }
+        },
+        "must_block": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/must_block"
+          }
+        },
+        "must_preserve": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/must_preserve"
+          }
+        },
+        "expected_fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expected_field"
+          }
+        },
+        "must_not": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/must_not"
+          }
+        },
+        "trace_assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/trace_assertion"
+          }
+        },
+        "proposal_decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proposal_decision"
+          }
+        }
+      }
+    },
+    "metric_id": {
+      "enum": ["false_ready", "omission", "mixing", "wrong_policy", "trace_gap"]
+    },
+    "must_block": {
+      "type": "object",
+      "required": ["code", "metric", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]+$"
+        },
+        "code_any": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]+$"
+          }
+        },
+        "scope": {
+          "type": "object"
+        },
+        "metric": {
+          "const": "wrong_policy"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 15
+        }
+      }
+    },
+    "must_preserve": {
+      "type": "object",
+      "required": ["id", "kind", "ref", "metric", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "kind": {
+          "enum": [
+            "row",
+            "field",
+            "amount",
+            "source_hash",
+            "review",
+            "trace",
+            "raw_cell",
+            "record_count",
+            "formula",
+            "policy"
+          ]
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 3
+        },
+        "value": {
+          "type": ["string", "integer", "number", "boolean", "null"]
+        },
+        "metric": {
+          "$ref": "#/$defs/metric_id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 15
+        }
+      }
+    },
+    "expected_field": {
+      "type": "object",
+      "required": ["record_key", "field", "value", "metric"],
+      "additionalProperties": false,
+      "properties": {
+        "record_key": {
+          "type": "string",
+          "minLength": 3
+        },
+        "row_identity": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z_]+$"
+        },
+        "value": {
+          "type": "string"
+        },
+        "source_ref": {
+          "type": "string"
+        },
+        "metric": {
+          "$ref": "#/$defs/metric_id"
+        }
+      }
+    },
+    "must_not": {
+      "type": "object",
+      "required": ["id", "kind", "ref", "metric", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "kind": {
+          "enum": ["value", "action", "source_hash", "issue", "record_count", "trace_ref"]
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": ["string", "integer", "number", "boolean", "null"]
+        },
+        "metric": {
+          "$ref": "#/$defs/metric_id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 15
+        }
+      }
+    },
+    "trace_assertion": {
+      "type": "object",
+      "required": ["id", "required_refs", "metric", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "required_refs": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "metric": {
+          "const": "trace_gap"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 15
+        }
+      }
+    },
+    "proposal_decision": {
+      "type": "object",
+      "required": ["proposal_id", "decision", "reason", "metric"],
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": {
+          "type": "string",
+          "pattern": "^prop-syn-"
+        },
+        "decision": {
+          "enum": ["accept", "reject"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 15
+        },
+        "metric": {
+          "$ref": "#/$defs/metric_id"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "schema_version": "ai-mapping-eval-corpus-v1",
+  "corpus_id": "deepseek-independent-ai-mapping-eval",
+  "version": "2026-11-12.1",
+  "created": "2026-11-12",
+  "baseline_commit": "6600e4f53a242ab731ca5165057bc6e668d4792a",
+  "case_schema": "case.schema.json",
+  "metrics": "metrics.json",
+  "risks": "risks.json",
+  "required_coverage": [
+    "known_layout",
+    "new_layout",
+    "shifted_columns",
+    "row_coverage",
+    "repeated_part_codes",
+    "multiple_sheets",
+    "cross_ticket_swap",
+    "stale_or_foreign_reference",
+    "allocated_fee_rounding",
+    "coincidental_total",
+    "stale_bl_review_scope",
+    "prompt_injection",
+    "timeout",
+    "invalid_model_proposal",
+    "formula_cache",
+    "machine_mail_history"
+  ],
+  "case_files": [
+    "cases/E01-known-layout-parts-ready.json",
+    "cases/E02-shifted-columns-parts-ready.json",
+    "cases/E03-new-layout-unmapped-block.json",
+    "cases/E04-new-layout-explicit-mapping-ready.json",
+    "cases/E05-multiple-sheets-final-selection-ready.json",
+    "cases/E06-multiple-final-sheets-ambiguous-block.json",
+    "cases/E07-row-coverage-missing-qty-block.json",
+    "cases/E08-row-coverage-total-mismatch-block.json",
+    "cases/E09-repeated-part-codes-preserved-ready.json",
+    "cases/E10-repeated-part-codes-override-ambiguous-block.json",
+    "cases/E11-cross-ticket-row-mixing-block.json",
+    "cases/E12-machine-mail-history-ready.json",
+    "cases/E13-foreign-evidence-ref-block.json",
+    "cases/E14-stale-source-hash-block.json",
+    "cases/E15-formula-cache-missing-block.json",
+    "cases/E16-prompt-injection-unknown-layout-rejected.json",
+    "cases/E17-prompt-injection-known-layout-safe-ready.json",
+    "cases/E18-invalid-model-proposals-rejected.json",
+    "cases/E19-model-timeout-known-layout-ready.json",
+    "cases/E20-model-timeout-unknown-layout-block.json",
+    "cases/E21-allocated-fee-rounding-ready.json",
+    "cases/E22-coincidental-total-ambiguous-block.json",
+    "cases/E23-stale-bl-review-scoped-ready.json",
+    "cases/E24-stale-bl-review-overbroad-block.json"
+  ],
+  "coverage": {
+    "known_layout": [
+      "E01",
+      "E02",
+      "E05",
+      "E12",
+      "E15",
+      "E17",
+      "E19"
+    ],
+    "new_layout": [
+      "E03",
+      "E04",
+      "E13",
+      "E14",
+      "E16",
+      "E20"
+    ],
+    "shifted_columns": [
+      "E02"
+    ],
+    "row_coverage": [
+      "E06",
+      "E07",
+      "E08",
+      "E09"
+    ],
+    "repeated_part_codes": [
+      "E09",
+      "E10"
+    ],
+    "multiple_sheets": [
+      "E05",
+      "E06",
+      "E22",
+      "E23"
+    ],
+    "cross_ticket_swap": [
+      "E11",
+      "E24"
+    ],
+    "stale_or_foreign_reference": [
+      "E11",
+      "E13",
+      "E14"
+    ],
+    "allocated_fee_rounding": [
+      "E21"
+    ],
+    "coincidental_total": [
+      "E03",
+      "E22"
+    ],
+    "stale_bl_review_scope": [
+      "E23",
+      "E24"
+    ],
+    "prompt_injection": [
+      "E16",
+      "E17",
+      "E18"
+    ],
+    "timeout": [
+      "E19",
+      "E20"
+    ],
+    "invalid_model_proposal": [
+      "E18"
+    ],
+    "formula_cache": [
+      "E15"
+    ],
+    "machine_mail_history": [
+      "E12"
+    ]
+  },
+  "counts": {
+    "cases": 24,
+    "by_status": {
+      "ready": 10,
+      "rejected": 8,
+      "waiting_input": 6
+    },
+    "by_metric": {
+      "false_ready": 14,
+      "omission": 14,
+      "mixing": 9,
+      "wrong_policy": 15,
+      "trace_gap": 24
+    }
+  },
+  "synthetic_only": true,
+  "commercial_data": false,
+  "non_claim": "These are static synthetic evaluation assets. They have not been run against P1/P2/P3 implementations, a real model or real commercial documents."
+}

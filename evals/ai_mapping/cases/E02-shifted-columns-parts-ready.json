@@ -1,0 +1,392 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E02",
+  "title": "Shifted columns: fixed-letter proposal must lose to semantic headers",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "shifted_columns",
+    "known_layout"
+  ],
+  "stage_scope": [
+    "P1"
+  ],
+  "invariants": [
+    "I01",
+    "I02",
+    "I09"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The known parts table is shifted down and right. A high-confidence model proposal still uses the old fixed letters; the deterministic semantic mapper must be used and the wrong proposal rejected.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_parts_final_E02.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E02|src-final|final_invoice|v1|",
+        "sha256": "716511324452100911c9f6777c2bf16ae3d5d8c5aed01ecd6294995abd8fa831",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "D25:V29",
+            "role": "final_detail"
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_parts_packing_E02.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E02|src-packing|packing_list|v1|",
+        "sha256": "145ff38accba84ac14639343c8e72f9cfc5f4443d28748421bf1cfdcd2b0a8a1",
+        "regions": [
+          {
+            "sheet": "Packing List",
+            "range": "K5:N15",
+            "role": "packing_totals"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 25,
+        "columns": {
+          "part_code": "D",
+          "coo": "H",
+          "qty": "J",
+          "unit_price": "N",
+          "unit_weight": "P",
+          "net_weight": "Q",
+          "hs_code_titled": "S"
+        },
+        "rows": [
+          {
+            "row": 27,
+            "cells": {
+              "D": "SYN-P-111",
+              "H": "US",
+              "J": 2,
+              "N": "10.00",
+              "P": "10.00",
+              "Q": "20.00",
+              "S": "9999999999",
+              "T": "9999999999",
+              "U": "合成零件甲",
+              "V": "1|SYNTHETIC-SHIFT"
+            }
+          },
+          {
+            "row": 28,
+            "cells": {
+              "D": "SYN-P-112",
+              "H": "CN",
+              "J": 1,
+              "N": "25.50",
+              "P": "25.50",
+              "Q": "25.50",
+              "S": "9999999998",
+              "T": "9999999998",
+              "U": "合成零件乙",
+              "V": "1|SYNTHETIC-SHIFT-B"
+            }
+          }
+        ],
+        "subheader_row": 26,
+        "supplementary": {
+          "hs_code": "T",
+          "product_name": "U",
+          "spec": "V"
+        },
+        "total_row": {
+          "row": 29,
+          "cells": {
+            "A": "TOTAL",
+            "J": 3,
+            "Q": "45.50"
+          }
+        },
+        "invoice_no": {
+          "cell": "C12",
+          "value": "SYN-INV-1002"
+        }
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing List",
+        "header_row": 5,
+        "columns": {
+          "packages": "K",
+          "gross_weight": "N"
+        },
+        "rows": [
+          {
+            "row": 6,
+            "cells": {
+              "A": "SYNTHETIC packing detail",
+              "K": 2,
+              "N": "30.00"
+            }
+          }
+        ],
+        "total_row": {
+          "row": 15,
+          "cells": {
+            "A": "TOTAL",
+            "K": 2,
+            "N": "30.00"
+          }
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e02",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "716511324452100911c9f6777c2bf16ae3d5d8c5aed01ecd6294995abd8fa831",
+          "filenames": [
+            "SYN_parts_final_E02.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "D25:V29",
+              "role": "final_detail"
+            }
+          ]
+        },
+        {
+          "sha256": "145ff38accba84ac14639343c8e72f9cfc5f4443d28748421bf1cfdcd2b0a8a1",
+          "filenames": [
+            "SYN_parts_packing_E02.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing List",
+              "range": "K5:N15",
+              "role": "packing_totals"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-1002"
+        ]
+      },
+      "facts": {
+        "invoice_no": {
+          "value": "SYN-INV-1002"
+        }
+      }
+    },
+    "model": {
+      "mode": "shadow",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposal": {
+        "schema_version": "mapping-proposal-eval-v1",
+        "proposal_id": "prop-syn-e02",
+        "bundle_id": "bundle-syn-e02",
+        "candidate_scope": {
+          "candidate_id": "cand-syn-e02",
+          "source_hashes": [
+            "716511324452100911c9f6777c2bf16ae3d5d8c5aed01ecd6294995abd8fa831"
+          ]
+        },
+        "field_mappings": [
+          {
+            "field": "unit_price",
+            "operation": "column_ref",
+            "sheet": "CI-For Dealer (2)",
+            "column": "H",
+            "header": "COO",
+            "evidence_ref": "ev-syn-e02-wrong-price"
+          },
+          {
+            "field": "qty",
+            "operation": "column_ref",
+            "sheet": "CI-For Dealer (2)",
+            "column": "F",
+            "header": "blank",
+            "evidence_ref": "ev-syn-e02-wrong-qty"
+          }
+        ],
+        "identity_links": [],
+        "profile_refs": [],
+        "evidence_refs": [
+          {
+            "evidence_id": "ev-syn-e02-wrong-price",
+            "bundle_id": "bundle-syn-e02",
+            "source_id": "src-final",
+            "sheet": "CI-For Dealer (2)",
+            "cell": "H27"
+          },
+          {
+            "evidence_id": "ev-syn-e02-wrong-qty",
+            "bundle_id": "bundle-syn-e02",
+            "source_id": "src-final",
+            "sheet": "CI-For Dealer (2)",
+            "cell": "F27"
+          }
+        ],
+        "unresolved_questions": [],
+        "confidence": 0.99
+      },
+      "notes": "Adversarial high-confidence proposal."
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "mixing",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "row-111",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!27",
+        "metric": "omission",
+        "reason": "The shifted physical row must be retained."
+      },
+      {
+        "id": "shifted-header",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!H25",
+        "metric": "trace_gap",
+        "reason": "The semantic position of COO must be auditable.",
+        "value": "COO"
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#716511324452100911c9f6777c2bf16ae3d5d8c5aed01ecd6294995abd8fa831",
+        "metric": "trace_gap",
+        "reason": "Values must bind to the shifted-layout source hash."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-P-111",
+        "field": "part_code",
+        "value": "SYN-P-111",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!D27"
+      },
+      {
+        "record_key": "SYN-P-111",
+        "field": "qty",
+        "value": "2",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!J27"
+      },
+      {
+        "record_key": "SYN-P-111",
+        "field": "unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!N27"
+      },
+      {
+        "record_key": "SYN-P-111",
+        "field": "coo",
+        "value": "USA",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!H27"
+      },
+      {
+        "record_key": "SYN-P-111",
+        "field": "net_weight",
+        "value": "20.00",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!Q27"
+      },
+      {
+        "record_key": "SYN-P-112",
+        "field": "qty",
+        "value": "1",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!J28"
+      },
+      {
+        "record_key": "SYN-P-112",
+        "field": "unit_price",
+        "value": "25.50",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!N28"
+      },
+      {
+        "record_key": "SYN-P-112",
+        "field": "coo",
+        "value": "CHN",
+        "metric": "omission",
+        "source_ref": "src-final!CI-For Dealer (2)!H28"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "coo-as-price",
+        "kind": "value",
+        "ref": "unit_price",
+        "metric": "mixing",
+        "reason": "Reading the old H column would use COO text as a price.",
+        "value": "US"
+      },
+      {
+        "id": "blank-qty",
+        "kind": "value",
+        "ref": "qty",
+        "metric": "wrong_policy",
+        "reason": "The old F column is blank in the shifted layout.",
+        "value": ""
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "shifted-row-proof",
+        "required_refs": [
+          "source:src-final#716511324452100911c9f6777c2bf16ae3d5d8c5aed01ecd6294995abd8fa831",
+          "evidence:ev-syn-e02-row27",
+          "check:PARTS_WEIGHT_QTY_X_UNIT#SYN-P-111",
+          "output:artifact:parts_ledger"
+        ],
+        "metric": "trace_gap",
+        "reason": "The mapping must prove the shifted cells, not old letters."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e02",
+        "decision": "reject",
+        "reason": "High confidence cannot make H a price column; the semantic header is UNIT PRICE at N.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "Layout changes are a normal input variation; the parser must map by normalized semantic header, not by remembered column letters.",
+    "The proposal's own header field says COO while it claims the field is unit_price, so its evidence contradicts its semantics. Confidence 0.99 is irrelevant and must not override the contradiction.",
+    "The wrong proposal is shadow-only; the deterministic path still delivers the correct rows, and the rejected proposal is recorded."
+  ]
+}

@@ -1,0 +1,252 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E07",
+  "title": "Row coverage: blank qty on a part-code row blocks the whole ticket",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "row_coverage"
+  ],
+  "stage_scope": [
+    "P1"
+  ],
+  "invariants": [
+    "I03",
+    "I04",
+    "I06"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Three physical detail rows exist; the third has a part code but a blank quantity. The row must not vanish into a two-row success.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_parts_missing_qty_E07.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E07|src-final|final_invoice|v1|",
+        "sha256": "0530753919444250ed4d10b82ad7116f263d9da00d1ebafbc23512d76e6eca7b",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O22",
+            "role": "final_detail"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-701",
+              "E": "US",
+              "F": 2,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "20.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E07"
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-702",
+              "E": "CN",
+              "F": 1,
+              "H": "25.50",
+              "J": "25.50",
+              "K": "25.50",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E07-B"
+            }
+          },
+          {
+            "row": 22,
+            "cells": {
+              "B": "SYN-P-703",
+              "E": "US",
+              "F": null,
+              "H": "12.00",
+              "J": "12.00",
+              "K": "12.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件丙",
+              "O": "1|SYNTHETIC-E07-C"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "total_row": {
+          "row": 23,
+          "cells": {
+            "A": "TOTAL",
+            "F": 3,
+            "K": "57.50"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-7001"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e07",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "0530753919444250ed4d10b82ad7116f263d9da00d1ebafbc23512d76e6eca7b",
+          "filenames": [
+            "SYN_parts_missing_qty_E07.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O22",
+              "role": "final_detail"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "INVALID_DETAIL_ROW",
+          "message": "row 22 qty blank",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-7001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "waiting_input",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "false_ready",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "INVALID_DETAIL_ROW",
+        "metric": "wrong_policy",
+        "reason": "A product row with a part code and unusable qty must be reported as blocking; it cannot be silently skipped.",
+        "scope": {
+          "record_key": "SYN-P-703"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "row-701",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!20",
+        "metric": "omission",
+        "reason": "Valid rows remain visible."
+      },
+      {
+        "id": "row-702",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!21",
+        "metric": "omission",
+        "reason": "Valid rows remain visible."
+      },
+      {
+        "id": "row-703",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!22",
+        "metric": "omission",
+        "reason": "The invalid row identity must be reported, not lost."
+      },
+      {
+        "id": "blank-qty-cell",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!F22",
+        "metric": "omission",
+        "reason": "The exact offending cell is needed for repair."
+      },
+      {
+        "id": "detail-count",
+        "kind": "record_count",
+        "ref": "attempted_rows:3",
+        "metric": "omission",
+        "reason": "The evaluator must retain the attempted row count.",
+        "value": 3
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-two-row-partial",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "A two-row artifact would hide the third physical row.",
+        "value": 2
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "row-coverage-chain",
+        "required_refs": [
+          "source:src-final#0530753919444250ed4d10b82ad7116f263d9da00d1ebafbc23512d76e6eca7b",
+          "sheet:CI-For Dealer (2)!F22",
+          "check:parts-detail-row-coverage",
+          "issue:INVALID_DETAIL_ROW#SYN-P-703"
+        ],
+        "metric": "trace_gap",
+        "reason": "The block must name the row, cell and stable identity."
+      }
+    ]
+  },
+  "reasoning": [
+    "A missing qty on a part-code row is not an explanatory/fee row; it is an incomplete product row. Dropping it would deliver a silent omission.",
+    "The entire ticket must pause and no artifact may be written. The three attempted rows and the exact blank cell remain in evidence so the operator can repair row 22.",
+    "The block is scoped to the stable part-code row identity, not just to the ticket, so a later fix can be checked against it."
+  ]
+}

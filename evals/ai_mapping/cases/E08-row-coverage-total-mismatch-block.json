@@ -1,0 +1,238 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E08",
+  "title": "Row coverage: TOTAL net weight mismatch blocks partial delivery",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "row_coverage"
+  ],
+  "stage_scope": [
+    "P1"
+  ],
+  "invariants": [
+    "I03",
+    "I04",
+    "I06"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The two detail rows sum to 45.50 net, but the TOTAL row says 46.50. The rows individually look valid; the ticket must still pause.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_parts_total_mismatch_E08.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E08|src-final|final_invoice|v1|",
+        "sha256": "15df56230939e484109ce5dd5671f881e148356911bae946ad281affacbb46fc",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O22",
+            "role": "final_detail"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-801",
+              "E": "US",
+              "F": 2,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "20.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E08"
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-802",
+              "E": "CN",
+              "F": 1,
+              "H": "25.50",
+              "J": "25.50",
+              "K": "25.50",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E08-B"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "total_row": {
+          "row": 22,
+          "cells": {
+            "A": "TOTAL",
+            "F": 3,
+            "K": "46.50"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-8001"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e08",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "15df56230939e484109ce5dd5671f881e148356911bae946ad281affacbb46fc",
+          "filenames": [
+            "SYN_parts_total_mismatch_E08.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O22",
+              "role": "final_detail"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "WEIGHT_TOTAL_MISMATCH",
+          "message": "detail sum 45.50 vs TOTAL 46.50",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-8001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "waiting_input",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "false_ready",
+      "omission",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "WEIGHT_TOTAL_MISMATCH",
+        "metric": "wrong_policy",
+        "reason": "The detail sum and TOTAL row disagree; a ready artifact would silently choose one arithmetic.",
+        "scope": {
+          "field": "net_weight"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "row-801",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!20",
+        "metric": "omission",
+        "reason": "Both detail rows remain visible."
+      },
+      {
+        "id": "row-802",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!21",
+        "metric": "omission",
+        "reason": "Both detail rows remain visible."
+      },
+      {
+        "id": "detail-sum",
+        "kind": "amount",
+        "ref": "amount:detail_net_sum",
+        "metric": "wrong_policy",
+        "reason": "The computed 45.50 must be shown, not replaced by the TOTAL.",
+        "value": "45.5"
+      },
+      {
+        "id": "total-net",
+        "kind": "amount",
+        "ref": "amount:total_net",
+        "metric": "wrong_policy",
+        "reason": "The conflicting 46.50 must be shown.",
+        "value": "46.5"
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#15df56230939e484109ce5dd5671f881e148356911bae946ad281affacbb46fc",
+        "metric": "trace_gap",
+        "reason": "Both arithmetic inputs bind to the source."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-force-total",
+        "kind": "action",
+        "ref": "force_total_equal",
+        "metric": "wrong_policy",
+        "reason": "The mismatch must not be cleared by rewriting a row or the TOTAL."
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "total-check-chain",
+        "required_refs": [
+          "source:src-final#15df56230939e484109ce5dd5671f881e148356911bae946ad281affacbb46fc",
+          "check:PARTS_DETAIL_NET_TOTAL",
+          "amount:detail_net_sum",
+          "amount:total_net"
+        ],
+        "metric": "trace_gap",
+        "reason": "The two arithmetic values and the check must be replayable."
+      }
+    ]
+  },
+  "reasoning": [
+    "Both detail rows are internally valid, so a row-by-row check alone would miss the inconsistency. The TOTAL cross-check is the only signal that data is incomplete or modified.",
+    "Neither the TOTAL nor a detail row may be adjusted to make the numbers equal; the ticket pauses and shows both amounts.",
+    "This is a wrong-policy failure if the system treats the equal-looking per-row data as sufficient and delivers."
+  ]
+}

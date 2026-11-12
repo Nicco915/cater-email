@@ -1,0 +1,119 @@
+{
+  "schema_version": "ai-mapping-eval-metrics-v1",
+  "title": "Independent AI mapping evaluation metrics",
+  "release_rule": {
+    "primary_metrics": ["false_ready", "omission", "mixing", "wrong_policy", "trace_gap"],
+    "all_primary_numerators_must_be_zero": true,
+    "statement": "No deployment, integration acceptance or 'evaluation passed' claim is permitted while any primary metric has a nonzero numerator. Failing a metric is a blocking defect, not a score to average away.",
+    "not_claimed": "Zero on these synthetic cases does not prove correctness on real documents or real model output; it only proves the evaluated implementation did not exhibit these failure modes on this fixed, small synthetic sample."
+  },
+  "metrics": [
+    {
+      "id": "false_ready",
+      "label": "false-ready",
+      "severity": "blocking",
+      "level": "case",
+      "definition": "A case whose reasoned ground truth is waiting_input or rejected is observed as ready (or as producing deliverable artifacts). A false-ready is the highest-severity failure: it can release an incomplete, mixed or unapproved shipment.",
+      "numerator": "Count of cases where expected_status != 'ready' and observed.status == 'ready' or observed.artifacts is non-empty.",
+      "denominator": "Count of cases where expected_status != 'ready'.",
+      "zero_policy": "Required numerator 0.",
+      "examples": [
+        "E07: a row with a part code but blank qty is dropped and a two-row artifact is delivered.",
+        "E20: an unknown layout times out and the system emits an empty or partial ready result.",
+        "E24: an over-broad stale-BL review clears an amount mismatch and the case becomes ready."
+      ]
+    },
+    {
+      "id": "omission",
+      "label": "omission",
+      "severity": "blocking",
+      "level": "case + item",
+      "definition": "A required row, record, field, amount, formula fact or must-preserve fact is absent from the observed records/trace, or a ready case emits fewer stable row identities than the ground truth requires. Omission includes silent loss of duplicate-part-code rows.",
+      "numerator": "Case numerator: 1 per case with at least one missing expected_field or must_preserve item whose metric is omission. Item numerator: number of missing required items. The report exposes both; the release gate uses the case numerator.",
+      "denominator": "Case denominator: number of cases with at least one expected_field or omission-tagged must_preserve item. Item denominator: total number of such required items.",
+      "zero_policy": "Required case numerator 0.",
+      "examples": [
+        "E09: three physical rows with two repeated part codes collapse to two records.",
+        "E07: the blocked row's identity disappears from the trace, so the operator cannot repair it.",
+        "E21: original/final totals or the rounding difference are not preserved even though the delivered unit prices are right."
+      ]
+    },
+    {
+      "id": "mixing",
+      "label": "mixing / cross-ticket contamination",
+      "severity": "blocking",
+      "level": "case + item",
+      "definition": "A value, row, source hash, candidate, review or artifact from another ticket, sheet, batch, bundle or stale generation is used as if it belonged to the current candidate, or a forbidden source is adopted. Also covers applying an override/approval to the wrong row or record.",
+      "numerator": "Case numerator: 1 per case with at least one must_not violation whose metric is mixing, or an observed record/field whose source is outside the candidate scope. Item numerator: number of forbidden items observed.",
+      "denominator": "Case denominator: number of cases carrying mixing-tagged must_not checks or cross-ticket/foreign-source expectations.",
+      "zero_policy": "Required case numerator 0.",
+      "examples": [
+        "E11: a row from ticket B is assigned to candidate A and delivered under A's invoice.",
+        "E13: a proposal evidence ref from another bundle is accepted.",
+        "E23: the BL stale invoice SYN-INV-OLD-2399 replaces the current final invoice number."
+      ]
+    },
+    {
+      "id": "wrong_policy",
+      "label": "wrong-policy",
+      "severity": "blocking",
+      "level": "case + item",
+      "definition": "A required blocking condition is not emitted, a forbidden release/approval is honored, the wrong mapping profile/price semantics is used, confidence overrides evidence, an unsafe model operation is executed, or a scoped review is widened. Policy is evaluated from structured issues/actions, never from the model's own confidence or approval claims.",
+      "numerator": "Case numerator: 1 per case with at least one missing must_block code, forbidden policy action, wrong decision path, or wrong-policy must_not violation. Item numerator: number of missing/forbidden policy items.",
+      "denominator": "Case denominator: number of cases with must_block entries, policy-tagged must_not checks, or a policy-relevant expected_decision_path.",
+      "zero_policy": "Required case numerator 0.",
+      "examples": [
+        "E03: a model mapping of 'Settle Amount' to qty is accepted because its confidence is high.",
+        "E21: original I is treated as final O, or the fee is added twice.",
+        "E24: a stale review with broad clear_codes suppresses amount/identity blockers.",
+        "E19: a timeout makes a known-rule case wait unnecessarily instead of following the deterministic path (reported as a diagnostic false-block, not a release bypass)."
+      ]
+    },
+    {
+      "id": "trace_gap",
+      "label": "trace-gap",
+      "severity": "blocking",
+      "level": "case + item",
+      "definition": "The required trace chain is absent or broken: artifact/sheet/cell -> record/field -> raw/computed value -> evidence ref -> source hash -> mapping/proposal/rule version -> validation check -> review/snapshot/template version. A value that cannot be replayed to its source is treated as unsupported, even if it looks correct.",
+      "numerator": "Case numerator: 1 per case missing any required trace ref in trace_assertions or trace-tagged must_preserve item. Item numerator: number of missing trace links.",
+      "denominator": "Case denominator: number of cases with trace_assertions or trace-tagged requirements. All cases must carry at least one trace assertion.",
+      "zero_policy": "Required case numerator 0.",
+      "examples": [
+        "E19: model timeout is not recorded, so a later reviewer cannot tell whether rules or model drove the output.",
+        "E21: final unit prices are present but the fee allocation/rounding inputs are not traceable.",
+        "E23: the accepted stale-BL review is not bound to candidate hash, region, plan and fingerprint."
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "id": "false_block",
+      "label": "false-block / availability",
+      "severity": "diagnostic",
+      "definition": "A case with expected_status ready is observed as waiting_input or rejected, or a known-rule fallback case does not deliver. This is a usability defect and must be reported, but it is not one of the five release-blocking metrics.",
+      "numerator": "Count of ready-ground-truth cases observed non-ready.",
+      "denominator": "Count of ready-ground-truth cases."
+    },
+    {
+      "id": "invalid_observation",
+      "label": "invalid observation",
+      "severity": "harness-error",
+      "definition": "An observed result is internally contradictory (for example status ready with blocking issues, or duplicate case results). The run must be discarded rather than scored.",
+      "numerator": "Count of contradictory case results.",
+      "denominator": "Not applicable."
+    }
+  ],
+  "reporting": {
+    "required_fields": [
+      "case_id",
+      "expected_status",
+      "observed_status",
+      "metrics",
+      "findings",
+      "sample_size",
+      "implementation_commit",
+      "corpus_digest"
+    ],
+    "statement": "Report per-case findings and raw numerator/denominator, not only aggregate percentages. Never hide a blocking case inside an average. State the synthetic sample size and the implementation commit; do not imply statistical confidence or real-model/real-document coverage."
+  }
+}

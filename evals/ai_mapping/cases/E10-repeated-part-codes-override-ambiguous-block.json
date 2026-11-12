@@ -1,0 +1,283 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E10",
+  "title": "Repeated part codes: part-code-only override must not hit a random row",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "repeated_part_codes"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I03",
+    "I04",
+    "I08"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The same repeated-code sheet receives a user override keyed only by part code. Two physical rows share that code; applying to one silently would change the wrong line.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_repeated_codes_E10.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E10|src-final|final_invoice|v1|",
+        "sha256": "33071d1711d8fd8ab07a975fb95fd44288af75e334c907f22f0da87d7ea3a294",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O22",
+            "role": "final_detail"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-1001",
+              "E": "US",
+              "F": 2,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "20.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E10-A"
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-1002",
+              "E": "CN",
+              "F": 1,
+              "H": "15.00",
+              "J": "15.00",
+              "K": "15.00",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E10-B"
+            }
+          },
+          {
+            "row": 22,
+            "cells": {
+              "B": "SYN-P-1001",
+              "E": "US",
+              "F": 3,
+              "H": "12.00",
+              "J": "12.00",
+              "K": "36.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件丙",
+              "O": "1|SYNTHETIC-E10-C"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "total_row": {
+          "row": 23,
+          "cells": {
+            "A": "TOTAL",
+            "F": 6,
+            "K": "71.00"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-10001"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e10",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "33071d1711d8fd8ab07a975fb95fd44288af75e334c907f22f0da87d7ea3a294",
+          "filenames": [
+            "SYN_repeated_codes_E10.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O22",
+              "role": "final_detail"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "AMBIGUOUS_OVERRIDE_TARGET",
+          "message": "two rows share SYN-P-1001",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-10001"
+        ]
+      }
+    },
+    "overrides": [
+      {
+        "record_key": "SYN-P-1001",
+        "field": "unit_price",
+        "value": "9.99",
+        "source_message_id": "syn-msg-override-10"
+      }
+    ],
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "rejected",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "mixing",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "AMBIGUOUS_OVERRIDE_TARGET",
+        "metric": "wrong_policy",
+        "reason": "The override key resolves to two distinct physical rows; the request must be rejected rather than applied to the last/first dict entry.",
+        "scope": {
+          "record_key": "SYN-P-1001"
+        }
+      },
+      {
+        "code": "UNSTABLE_ROW_IDENTITY",
+        "metric": "wrong_policy",
+        "reason": "A part-code-only target is not a stable row identity for a repeated code.",
+        "scope": {
+          "record_key": "SYN-P-1001"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "row-1001-a",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!20",
+        "metric": "omission",
+        "reason": "The first target row remains intact."
+      },
+      {
+        "id": "row-1001-b",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!22",
+        "metric": "omission",
+        "reason": "The second target row remains intact."
+      },
+      {
+        "id": "price-1001-a",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!H20",
+        "metric": "mixing",
+        "reason": "Original price row 20 must not be silently replaced.",
+        "value": "10"
+      },
+      {
+        "id": "price-1001-b",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!H22",
+        "metric": "mixing",
+        "reason": "Original price row 22 must not be silently replaced.",
+        "value": "12"
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#33071d1711d8fd8ab07a975fb95fd44288af75e334c907f22f0da87d7ea3a294",
+        "metric": "trace_gap",
+        "reason": "The rejected override remains bound to the source it targeted."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-last-wins",
+        "kind": "value",
+        "ref": "unit_price",
+        "metric": "mixing",
+        "reason": "Applying 9.99 to either SYN-P-1001 row without a row identity is a wrong-row change.",
+        "value": "9.99"
+      },
+      {
+        "id": "no-partial-output",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "The rejected override must not produce a partial ready artifact.",
+        "value": 3
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "override-scope-chain",
+        "required_refs": [
+          "source:src-final#33071d1711d8fd8ab07a975fb95fd44288af75e334c907f22f0da87d7ea3a294",
+          "row:CI-For Dealer (2)!20",
+          "row:CI-For Dealer (2)!22",
+          "check:override-row-identity",
+          "issue:AMBIGUOUS_OVERRIDE_TARGET#SYN-P-1001"
+        ],
+        "metric": "trace_gap",
+        "reason": "The rejection must show both candidate rows and the override."
+      }
+    ]
+  },
+  "reasoning": [
+    "An override is an authority-bearing correction, so it must target a stable physical row. A part code that occurs twice is not stable.",
+    "The existing implementation builds an override lookup keyed by part code, which would silently keep one row; this case is designed to expose that class of defect even when the parser itself kept both records.",
+    "The correct behaviour is to reject the override request and leave both original values untouched, with a trace of both candidate rows."
+  ],
+  "limitations": [
+    "The neutral case records the override request but does not prescribe a specific new row-identity syntax; P1/P2 may choose one as long as it is stable and traceable."
+  ]
+}

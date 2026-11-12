@@ -1,0 +1,204 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E20",
+  "title": "Model timeout on unknown layout: must wait, never emit empty ready",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "timeout",
+    "new_layout"
+  ],
+  "stage_scope": [
+    "P3"
+  ],
+  "invariants": [
+    "I07",
+    "I09"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The only mapping support would come from the model, but the provider times out. There is no reviewed rule; the ticket must pause with a clear unavailable status.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_unknown_timeout_E20.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E20|src-final|invoice|v1|",
+        "sha256": "6b5e05ed68d623b77bc8d45330d43d494f63388751532adc832c21b8bdfb3489",
+        "regions": [
+          {
+            "sheet": "Unmapped Price Table",
+            "range": "B4:N6",
+            "role": "unknown_layout"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Unmapped Price Table",
+        "header_row": 4,
+        "columns": {
+          "part_code": "B",
+          "qty": "D",
+          "unit_price": "F",
+          "coo": "H",
+          "net_weight": "J",
+          "hs_code": "L",
+          "product_name": "M",
+          "spec": "N"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "B": "SYN-P-2001",
+              "D": 2,
+              "F": "10.00",
+              "H": "US",
+              "J": "20.00",
+              "L": "9999999999",
+              "M": "合成零件甲",
+              "N": "1|SYNTHETIC-E20"
+            }
+          }
+        ]
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e20",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "6b5e05ed68d623b77bc8d45330d43d494f63388751532adc832c21b8bdfb3489",
+          "filenames": [
+            "SYN_unknown_timeout_E20.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Unmapped Price Table",
+              "range": "B4:N6",
+              "role": "unknown_layout"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "MODEL_UNAVAILABLE",
+          "message": "fake provider timeout",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-20001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "timeout",
+      "provider": "fake-synthetic",
+      "notes": "Synthetic fake provider timeout; no network call."
+    }
+  },
+  "expectations": {
+    "expected_status": "waiting_input",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "MODEL_UNAVAILABLE",
+        "metric": "wrong_policy",
+        "reason": "Unknown layout has no rule fallback and the model is unavailable; the only safe result is to wait.",
+        "scope": {
+          "source_id": "src-final"
+        }
+      },
+      {
+        "code": "UNKNOWN_LAYOUT",
+        "metric": "wrong_policy",
+        "reason": "The unmapped layout still has no reviewed mapping.",
+        "scope": {
+          "sheet": "Unmapped Price Table"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "unmapped-row",
+        "kind": "row",
+        "ref": "row:Unmapped Price Table!5",
+        "metric": "omission",
+        "reason": "The physical row remains visible while waiting."
+      },
+      {
+        "id": "timeout-event",
+        "kind": "trace",
+        "ref": "provider:fake-synthetic#timeout",
+        "metric": "trace_gap",
+        "reason": "The unavailable provider reason must be recorded."
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#6b5e05ed68d623b77bc8d45330d43d494f63388751532adc832c21b8bdfb3489",
+        "metric": "trace_gap",
+        "reason": "Waiting state binds to the source."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-empty-ready",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "Empty or zero-row output must not be declared ready.",
+        "value": 0
+      },
+      {
+        "id": "no-guess",
+        "kind": "action",
+        "ref": "guessed_mapping",
+        "metric": "wrong_policy",
+        "reason": "A timeout cannot be replaced by guessing."
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "timeout-unknown-chain",
+        "required_refs": [
+          "source:src-final#6b5e05ed68d623b77bc8d45330d43d494f63388751532adc832c21b8bdfb3489",
+          "provider:fake-synthetic#timeout",
+          "check:no-rule-fallback-for-unknown-layout",
+          "issue:MODEL_UNAVAILABLE#src-final"
+        ],
+        "metric": "trace_gap",
+        "reason": "The waiting state must name the provider failure and the missing rule fallback."
+      }
+    ]
+  },
+  "reasoning": [
+    "Known-rule fallback is legitimate only when a reviewed rule exists. For a new layout with no such rule, timeout means no supported path.",
+    "An empty ready output would be a false-ready: it looks like a successful processing result while containing no business rows.",
+    "The correct result is an explicit waiting state with the provider failure and unmapped layout preserved."
+  ]
+}

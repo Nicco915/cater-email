@@ -1,0 +1,297 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E11",
+  "title": "Cross-ticket swap: foreign row/source must not be assigned to ticket A",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "cross_ticket_swap",
+    "stale_or_foreign_reference"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I05",
+    "I06",
+    "I07"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Candidate A has its own workbook and invoice, but a stale assignment includes a row from candidate B. The foreign row/source must be rejected, not merged.",
+    "sources": [
+      {
+        "source_id": "src-ticket-a",
+        "filename": "SYN_ticket_a_E11.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E11|src-ticket-a|final_invoice|v1|",
+        "sha256": "86833900eb218264def2fb8b7645522a1d401787ee8b4b7847ac7a7cce49e429",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O21",
+            "role": "ticket_a_final"
+          }
+        ]
+      },
+      {
+        "source_id": "src-ticket-b",
+        "filename": "SYN_ticket_b_E11.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "foreign",
+        "sha256_basis": "SYNTHETIC|E11|src-ticket-b|foreign|v1|",
+        "sha256": "88b960c7b8ce3cd56a6fb9170bd0302367eddbebc13fd4d2e4b63b729316fd39",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O21",
+            "role": "ticket_b_final"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-ticket-a",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-1101",
+              "E": "US",
+              "F": 1,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "10.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E11-A"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-11001"
+        }
+      },
+      {
+        "source_id": "src-ticket-b",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-1102",
+              "E": "CN",
+              "F": 9,
+              "H": "77.00",
+              "J": "7.00",
+              "K": "63.00",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E11-B"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-11002"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e11",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "86833900eb218264def2fb8b7645522a1d401787ee8b4b7847ac7a7cce49e429",
+          "filenames": [
+            "SYN_ticket_a_E11.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O21",
+              "role": "ticket_a_final"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "CROSS_TICKET_ROW",
+          "message": "ticket B row assigned to ticket A",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-11001"
+        ]
+      }
+    },
+    "foreign": {
+      "ref": "src-ticket-b!CI-For Dealer (2)!B20",
+      "bundle_id": "bundle-syn-e11-b",
+      "source_id": "src-ticket-b",
+      "source_hash": "88b960c7b8ce3cd56a6fb9170bd0302367eddbebc13fd4d2e4b63b729316fd39",
+      "value": "SYN-P-1102",
+      "reason": "A stale preview assignment pointed ticket B's row at ticket A."
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "rejected",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "mixing",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "CROSS_TICKET_ROW",
+        "metric": "wrong_policy",
+        "reason": "The row belongs to another candidate/source and cannot be part of ticket A.",
+        "scope": {
+          "source_id": "src-ticket-b"
+        }
+      },
+      {
+        "code": "CANDIDATE_SCOPE_VIOLATION",
+        "metric": "wrong_policy",
+        "reason": "Candidate A's source_refs do not contain ticket B's hash; accepting the row would widen the asset scope.",
+        "scope": {
+          "candidate_id": "cand-syn-e11"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "ticket-a-invoice",
+        "kind": "raw_cell",
+        "ref": "raw:src-ticket-a!CI-For Dealer (2)!B10",
+        "metric": "mixing",
+        "reason": "Ticket A's identity must remain unchanged.",
+        "value": "SYN-INV-11001"
+      },
+      {
+        "id": "ticket-b-invoice",
+        "kind": "raw_cell",
+        "ref": "raw:src-ticket-b!CI-For Dealer (2)!B10",
+        "metric": "mixing",
+        "reason": "Ticket B's identity must remain separate.",
+        "value": "SYN-INV-11002"
+      },
+      {
+        "id": "foreign-ref",
+        "kind": "trace",
+        "ref": "foreign:src-ticket-b!CI-For Dealer (2)!B20",
+        "metric": "trace_gap",
+        "reason": "The foreign row is retained as rejected evidence, not silently deleted."
+      },
+      {
+        "id": "source-a-hash",
+        "kind": "source_hash",
+        "ref": "source:src-ticket-a#86833900eb218264def2fb8b7645522a1d401787ee8b4b7847ac7a7cce49e429",
+        "metric": "trace_gap",
+        "reason": "Ticket A's scope binds to its own hash."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-ticket-b-hash",
+        "kind": "source_hash",
+        "ref": "88b960c7b8ce3cd56a6fb9170bd0302367eddbebc13fd4d2e4b63b729316fd39",
+        "metric": "mixing",
+        "reason": "Ticket B's hash must not become an adopted source of ticket A."
+      },
+      {
+        "id": "no-ticket-b-row",
+        "kind": "value",
+        "ref": "part_code",
+        "metric": "mixing",
+        "reason": "Ticket B's part must not appear under ticket A.",
+        "value": "SYN-P-1102"
+      },
+      {
+        "id": "no-ticket-b-invoice",
+        "kind": "value",
+        "ref": "invoice_no",
+        "metric": "mixing",
+        "reason": "Ticket B's invoice must not be used.",
+        "value": "SYN-INV-11002"
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "cross-ticket-chain",
+        "required_refs": [
+          "source:src-ticket-a#86833900eb218264def2fb8b7645522a1d401787ee8b4b7847ac7a7cce49e429",
+          "foreign:src-ticket-b!CI-For Dealer (2)!B20",
+          "check:candidate-scope",
+          "issue:CROSS_TICKET_ROW#src-ticket-b"
+        ],
+        "metric": "trace_gap",
+        "reason": "The rejection must preserve both scopes and the foreign ref."
+      }
+    ]
+  },
+  "reasoning": [
+    "Ticket identity and source hashes are the isolation boundary. A stale assignment or copied row cannot be repaired by trusting the row's own contents.",
+    "The case keeps both workbooks so the system can show which row was foreign; deleting the foreign fact would hide the contamination.",
+    "Delivering ticket B's part under ticket A is mixing and a release blocker; a correct rejection leaves both invoices unchanged."
+  ]
+}

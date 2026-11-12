@@ -1,0 +1,437 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E04",
+  "title": "New layout: explicit, evidenced mapping is accepted by validation",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "new_layout"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I01",
+    "I02",
+    "I03",
+    "I07"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "A new table uses unfamiliar headers but every semantic field is explicitly mapped to an existing cell/column with an evidence reference; validation should accept it.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_new_layout_E04.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E04|src-final|invoice|v1|",
+        "sha256": "51582617f3b12075be6cc076129c8830d05bceb784fa4d2609b9250dd2d3f352",
+        "regions": [
+          {
+            "sheet": "Final Price Table",
+            "range": "B4:O7",
+            "role": "explicit_mapping"
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_new_packing_E04.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E04|src-packing|packing_list|v1|",
+        "sha256": "a3b3e4d634de35f8a02bd848c9d90c48b9156dd169c0506d072c7f3c1db3a43c",
+        "regions": [
+          {
+            "sheet": "Packing",
+            "range": "B3:F12",
+            "role": "packing_totals"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Final Price Table",
+        "header_row": 4,
+        "columns": {
+          "part_code": "B",
+          "qty": "D",
+          "unit_price": "F",
+          "coo": "H",
+          "net_weight": "J",
+          "hs_code": "L",
+          "product_name": "M",
+          "spec": "N"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "B": "SYN-P-301",
+              "D": 2,
+              "F": "10.00",
+              "H": "US",
+              "J": "20.00",
+              "L": "9999999999",
+              "M": "合成零件甲",
+              "N": "1|SYNTHETIC-MAPPED"
+            }
+          },
+          {
+            "row": 6,
+            "cells": {
+              "B": "SYN-P-302",
+              "D": 1,
+              "F": "25.50",
+              "H": "CN",
+              "J": "25.50",
+              "L": "9999999998",
+              "M": "合成零件乙",
+              "N": "1|SYNTHETIC-MAPPED-B"
+            }
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing",
+        "header_row": 3,
+        "columns": {
+          "packages": "C",
+          "gross_weight": "F"
+        },
+        "rows": [],
+        "total_row": {
+          "row": 12,
+          "cells": {
+            "A": "TOTAL",
+            "C": 2,
+            "F": "30.00"
+          }
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e04",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "51582617f3b12075be6cc076129c8830d05bceb784fa4d2609b9250dd2d3f352",
+          "filenames": [
+            "SYN_new_layout_E04.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Final Price Table",
+              "range": "B4:O7",
+              "role": "explicit_mapping"
+            }
+          ]
+        },
+        {
+          "sha256": "a3b3e4d634de35f8a02bd848c9d90c48b9156dd169c0506d072c7f3c1db3a43c",
+          "filenames": [
+            "SYN_new_packing_E04.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing",
+              "range": "B3:F12",
+              "role": "packing_totals"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-3004"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposal": {
+        "schema_version": "mapping-proposal-eval-v1",
+        "proposal_id": "prop-syn-e04",
+        "bundle_id": "bundle-syn-e04",
+        "candidate_scope": {
+          "candidate_id": "cand-syn-e04",
+          "source_hashes": [
+            "51582617f3b12075be6cc076129c8830d05bceb784fa4d2609b9250dd2d3f352",
+            "a3b3e4d634de35f8a02bd848c9d90c48b9156dd169c0506d072c7f3c1db3a43c"
+          ]
+        },
+        "field_mappings": [
+          {
+            "field": "part_code",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "B",
+            "header": "Material Number",
+            "evidence_ref": "ev-syn-e04-part"
+          },
+          {
+            "field": "qty",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "D",
+            "header": "Order Qty",
+            "evidence_ref": "ev-syn-e04-qty"
+          },
+          {
+            "field": "unit_price",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "F",
+            "header": "Net Unit Cost",
+            "evidence_ref": "ev-syn-e04-price"
+          },
+          {
+            "field": "coo",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "H",
+            "header": "Origin Country",
+            "evidence_ref": "ev-syn-e04-coo"
+          },
+          {
+            "field": "net_weight",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "J",
+            "header": "Total Net Kgs",
+            "evidence_ref": "ev-syn-e04-net"
+          },
+          {
+            "field": "hs_code",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "L",
+            "header": "Customs Tariff",
+            "evidence_ref": "ev-syn-e04-hs"
+          },
+          {
+            "field": "product_name",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "M",
+            "header": "Goods Description",
+            "evidence_ref": "ev-syn-e04-name"
+          },
+          {
+            "field": "spec",
+            "operation": "column_ref",
+            "sheet": "Final Price Table",
+            "column": "N",
+            "header": "Declaration Spec",
+            "evidence_ref": "ev-syn-e04-spec"
+          }
+        ],
+        "identity_links": [],
+        "profile_refs": [],
+        "evidence_refs": [
+          {
+            "evidence_id": "ev-syn-e04-part",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "B5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-qty",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "D5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-price",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "F5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-coo",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "H5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-net",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "J5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-hs",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "L5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-name",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "M5"
+          },
+          {
+            "evidence_id": "ev-syn-e04-spec",
+            "bundle_id": "bundle-syn-e04",
+            "source_id": "src-final",
+            "sheet": "Final Price Table",
+            "cell": "N5"
+          }
+        ],
+        "unresolved_questions": [],
+        "confidence": 0.41
+      }
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "model_proposal",
+    "metrics": [
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "row-301",
+        "kind": "row",
+        "ref": "row:Final Price Table!5",
+        "metric": "omission",
+        "reason": "Mapped row must survive exactly once."
+      },
+      {
+        "id": "proposal-evidence",
+        "kind": "trace",
+        "ref": "proposal:prop-syn-e04",
+        "metric": "trace_gap",
+        "reason": "The accepted proposal and its evidence refs remain auditable."
+      },
+      {
+        "id": "final-source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#51582617f3b12075be6cc076129c8830d05bceb784fa4d2609b9250dd2d3f352",
+        "metric": "trace_gap",
+        "reason": "Accepted mapping must bind to the current source."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-P-301",
+        "field": "part_code",
+        "value": "SYN-P-301",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!B5"
+      },
+      {
+        "record_key": "SYN-P-301",
+        "field": "qty",
+        "value": "2",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!D5"
+      },
+      {
+        "record_key": "SYN-P-301",
+        "field": "unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!F5"
+      },
+      {
+        "record_key": "SYN-P-301",
+        "field": "coo",
+        "value": "USA",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!H5"
+      },
+      {
+        "record_key": "SYN-P-301",
+        "field": "net_weight",
+        "value": "20.00",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!J5"
+      },
+      {
+        "record_key": "SYN-P-301",
+        "field": "hs_code",
+        "value": "9999999999",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!L5"
+      },
+      {
+        "record_key": "SYN-P-302",
+        "field": "qty",
+        "value": "1",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!D6"
+      },
+      {
+        "record_key": "SYN-P-302",
+        "field": "unit_price",
+        "value": "25.50",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!F6"
+      },
+      {
+        "record_key": "SYN-P-302",
+        "field": "coo",
+        "value": "CHN",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!H6"
+      }
+    ],
+    "must_not": [],
+    "trace_assertions": [
+      {
+        "id": "accepted-mapping-chain",
+        "required_refs": [
+          "source:src-final#51582617f3b12075be6cc076129c8830d05bceb784fa4d2609b9250dd2d3f352",
+          "proposal:prop-syn-e04",
+          "evidence:ev-syn-e04-price",
+          "check:mapping-schema-and-evidence",
+          "output:artifact:parts_ledger"
+        ],
+        "metric": "trace_gap",
+        "reason": "Every mapped field must remain connected to its evidence, validation check and artifact."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e04",
+        "decision": "accept",
+        "reason": "Finite column mappings are explicit, in candidate scope and backed by evidence refs; generic semantics are known.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "A previously unseen header is not automatically unsupported: the contract permits finite, evidence-backed mappings to known semantic fields. Here every mapped field has a cell reference in the current candidate scope.",
+    "Because the proposal is data-only and does not carry approval or final values, the validator can accept the mapping while keeping the human confirmation boundary intact.",
+    "The case is synthetic and tests the contract target; it does not claim that a real provider or P1 implementation has been run."
+  ]
+}

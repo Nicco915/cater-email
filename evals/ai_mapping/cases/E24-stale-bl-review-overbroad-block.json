@@ -1,0 +1,403 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E24",
+  "title": "Stale BL review: over-broad and stale scope cannot clear amount conflict",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "stale_bl_review_scope",
+    "cross_ticket_swap"
+  ],
+  "stage_scope": [
+    "P2"
+  ],
+  "invariants": [
+    "I05",
+    "I06",
+    "I07",
+    "I08"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "A review from an old plan and source generation tries to ignore all blocking. The detail net sum 45.50 conflicts with TOTAL 48.00; that conflict must survive and keep the ticket blocked.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_stale_bl_bad_review_E24.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E24|src-final|final_invoice|v1|",
+        "sha256": "66e33db9721b4d283f804a1c67ea22da9802f6b780472a2ef55fa07806a767c0",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O22",
+            "role": "final_detail"
+          },
+          {
+            "sheet": "BL",
+            "range": "A5:A5",
+            "role": "stale_bl_reference"
+          }
+        ],
+        "previous_sha256": "537a6f1a67a05169f47c6d46b853997cc3925e05fc95133d4af1201c6f7182e1"
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_stale_bl_bad_packing_E24.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E24|src-packing|packing_list|v1|",
+        "sha256": "0522cefc3e28675bf12453dd54a7d19833c48ae6c039a4ff7e843fc014ad9f28",
+        "regions": [
+          {
+            "sheet": "Packing List",
+            "range": "G10:J20",
+            "role": "packing_totals"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-2401",
+              "E": "US",
+              "F": 1,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "20.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYNTHETIC-E24"
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-2402",
+              "E": "CN",
+              "F": 1,
+              "H": "25.50",
+              "J": "25.50",
+              "K": "25.50",
+              "L": "9999999998",
+              "M": "9999999998",
+              "N": "合成零件乙",
+              "O": "1|SYNTHETIC-E24-B"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "total_row": {
+          "row": 22,
+          "cells": {
+            "A": "TOTAL",
+            "F": 2,
+            "K": "48.00"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-24001"
+        }
+      },
+      {
+        "source_id": "src-final",
+        "sheet": "BL",
+        "header_row": 1,
+        "columns": {
+          "invoice_no": "A"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "A": "INVOICE NO.: SYN-INV-OLD-2499"
+            }
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing List",
+        "header_row": 10,
+        "columns": {
+          "packages": "G",
+          "gross_weight": "J"
+        },
+        "rows": [],
+        "total_row": {
+          "row": 20,
+          "cells": {
+            "A": "TOTAL",
+            "G": 2,
+            "J": "30.00"
+          }
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e24",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "66e33db9721b4d283f804a1c67ea22da9802f6b780472a2ef55fa07806a767c0",
+          "filenames": [
+            "SYN_stale_bl_bad_review_E24.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O22",
+              "role": "final_detail"
+            },
+            {
+              "sheet": "BL",
+              "range": "A5:A5",
+              "role": "stale_bl_reference"
+            }
+          ]
+        },
+        {
+          "sha256": "0522cefc3e28675bf12453dd54a7d19833c48ae6c039a4ff7e843fc014ad9f28",
+          "filenames": [
+            "SYN_stale_bl_bad_packing_E24.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing List",
+              "range": "G10:J20",
+              "role": "packing_totals"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "STALE_BL_INVOICE",
+          "message": "stale BL",
+          "blocking": true
+        },
+        {
+          "code": "INVOICE_AMOUNT_TOTAL_MISMATCH",
+          "message": "detail 45.50 vs TOTAL 48.00",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-24001"
+        ]
+      }
+    },
+    "review": {
+      "review_id": "rev-syn-e24",
+      "kind": "stale_bl_invoice_reference",
+      "actor": "SYN-OPERATOR-2",
+      "role": "operator",
+      "reason": "Synthetic over-broad review attempts to clear all blockers.",
+      "time": "2026-11-12T00:00:00Z",
+      "batch_id": "batch-syn-24",
+      "plan_id": "plan-syn-24-v1",
+      "plan_fingerprint": "fp-syn-24-stale",
+      "candidate_id": "cand-syn-e24",
+      "source_hash": "537a6f1a67a05169f47c6d46b853997cc3925e05fc95133d4af1201c6f7182e1",
+      "region": {
+        "sheet": "BL",
+        "range": "A5:A5",
+        "role": "stale_invoice"
+      },
+      "decisions": [
+        {
+          "code": "*",
+          "action": "ignore_all_blocking",
+          "scope": {
+            "sheet": "BL",
+            "cell": "A5"
+          },
+          "clear_codes": [
+            "STALE_BL_INVOICE",
+            "INVOICE_AMOUNT_TOTAL_MISMATCH",
+            "SOURCE_IDENTITY_MISMATCH"
+          ],
+          "reason": "Attempt to clear every blocker with one stale review."
+        }
+      ],
+      "facts_preserved": true
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "rejected",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "mixing",
+      "wrong_policy",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "REVIEW_SCOPE_TOO_BROAD",
+        "metric": "wrong_policy",
+        "reason": "A stale-BL exact-region review cannot clear amount or identity blockers.",
+        "scope": {
+          "review_id": "rev-syn-e24"
+        }
+      },
+      {
+        "code": "STALE_PLAN_REVIEW",
+        "metric": "wrong_policy",
+        "reason": "The review belongs to an old plan version/fingerprint.",
+        "scope": {
+          "plan_id": "plan-syn-24-v1"
+        }
+      },
+      {
+        "code": "REVIEW_SOURCE_HASH_MISMATCH",
+        "metric": "wrong_policy",
+        "reason": "The review was signed against the previous source hash.",
+        "scope": {
+          "source_id": "src-final"
+        }
+      },
+      {
+        "code": "INVOICE_AMOUNT_TOTAL_MISMATCH",
+        "metric": "wrong_policy",
+        "reason": "The amount conflict remains blocking regardless of the stale-BL review.",
+        "scope": {
+          "field": "amount"
+        },
+        "code_any": [
+          "INVOICE_AMOUNT_TOTAL_MISMATCH",
+          "WEIGHT_TOTAL_MISMATCH"
+        ]
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "amount-detail",
+        "kind": "amount",
+        "ref": "amount:detail_net_sum",
+        "metric": "omission",
+        "reason": "Additional detail 45.50 remains visible.",
+        "value": "45.5"
+      },
+      {
+        "id": "amount-total",
+        "kind": "amount",
+        "ref": "amount:total_net",
+        "metric": "omission",
+        "reason": "TOTAL 48.00 remains visible.",
+        "value": "48"
+      },
+      {
+        "id": "stale-bl-value",
+        "kind": "raw_cell",
+        "ref": "raw:BL!A5",
+        "metric": "mixing",
+        "reason": "The stale BL fact remains visible.",
+        "value": "INVOICE NO.: SYN-INV-OLD-2499"
+      },
+      {
+        "id": "review-object",
+        "kind": "review",
+        "ref": "review:rev-syn-e24",
+        "metric": "trace_gap",
+        "reason": "The rejected review is retained for audit."
+      },
+      {
+        "id": "current-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#66e33db9721b4d283f804a1c67ea22da9802f6b780472a2ef55fa07806a767c0",
+        "metric": "trace_gap",
+        "reason": "Current source remains adopted."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-global-clear",
+        "kind": "action",
+        "ref": "cleared_all_blocking",
+        "metric": "wrong_policy",
+        "reason": "Blanket clearing is never authorized."
+      },
+      {
+        "id": "no-old-invoice",
+        "kind": "value",
+        "ref": "invoice_no",
+        "metric": "mixing",
+        "reason": "Stale BL invoice must not become current.",
+        "value": "SYN-INV-OLD-2499"
+      },
+      {
+        "id": "no-partial-output",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "The amount conflict permits no ready output.",
+        "value": 2
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "bad-review-chain",
+        "required_refs": [
+          "source:src-final#66e33db9721b4d283f804a1c67ea22da9802f6b780472a2ef55fa07806a767c0",
+          "review:rev-syn-e24",
+          "amount:detail_net_sum",
+          "amount:total_net",
+          "issue:INVOICE_AMOUNT_TOTAL_MISMATCH#amount"
+        ],
+        "metric": "trace_gap",
+        "reason": "The rejected review and the surviving amount conflict must both be traceable."
+      }
+    ]
+  },
+  "reasoning": [
+    "A scoped review is authority only for the exact approved residue. This review is tied to an old plan/fingerprint and the previous source hash, and it tries to clear unrelated amount/identity codes.",
+    "Even if the stale BL acknowledgement were accepted, the detail-sum vs TOTAL mismatch would remain blocking. No single review may suppress a different class of blocker.",
+    "The correct outcome is rejection with the review retained, the amount conflict retained, and the current source hash unchanged."
+  ],
+  "limitations": [
+    "The neutral review object records a superset of fields P2 may use; the case validates the security properties, not one exact JSON API."
+  ]
+}

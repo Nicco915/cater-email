@@ -1,0 +1,683 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E21",
+  "title": "Allocated final fee: final O price, P cross-check and rounding residual",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "allocated_fee_rounding"
+  ],
+  "stage_scope": [
+    "P2"
+  ],
+  "invariants": [
+    "I06",
+    "I07",
+    "I02"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Two rows share original price 10.00 but receive different net-weight fee allocations. Final O is rounded per unit; P is the cross-check. J total and sum(P) differ by 0.01 and both must be preserved.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_allocated_kit_E21.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E21|src-final|final_invoice|v1|",
+        "sha256": "75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+        "regions": [
+          {
+            "sheet": "Final Price Table",
+            "range": "B18:P26",
+            "role": "allocated_final"
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_allocated_packing_E21.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E21|src-packing|packing_list|v1|",
+        "sha256": "c557680227ef13e5d7b7f8efb4933b11575def22731b359a786f44ea149c0b63",
+        "regions": [
+          {
+            "sheet": "Packing List",
+            "range": "G10:J20",
+            "role": "packing_totals"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Final Price Table",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "qty": "F",
+          "original_unit_price": "I",
+          "original_line_total": "J",
+          "net_weight": "K",
+          "fee_allocated": "M",
+          "pre_round_total": "N",
+          "final_unit_price": "O",
+          "final_line_total": "P"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-2101",
+              "F": 3,
+              "I": "10.00",
+              "J": {
+                "kind": "formula",
+                "formula": "=F20*I20",
+                "cached_value": "30.00",
+                "cache_present": true
+              },
+              "K": "60.00",
+              "M": {
+                "kind": "formula",
+                "formula": "=K20/$K$25*$J$26",
+                "cached_value": "4.20",
+                "cache_present": true
+              },
+              "N": {
+                "kind": "formula",
+                "formula": "=J20+M20",
+                "cached_value": "34.20",
+                "cache_present": true
+              },
+              "O": {
+                "kind": "formula",
+                "formula": "=ROUND(N20/F20,2)",
+                "cached_value": "11.40",
+                "cache_present": true
+              },
+              "P": {
+                "kind": "formula",
+                "formula": "=F20*O20",
+                "cached_value": "34.20",
+                "cache_present": true
+              }
+            }
+          },
+          {
+            "row": 21,
+            "cells": {
+              "B": "SYN-P-2102",
+              "F": 3,
+              "I": "10.00",
+              "J": {
+                "kind": "formula",
+                "formula": "=F21*I21",
+                "cached_value": "30.00",
+                "cache_present": true
+              },
+              "K": "40.00",
+              "M": {
+                "kind": "formula",
+                "formula": "=K21/$K$25*$J$26",
+                "cached_value": "2.80",
+                "cache_present": true
+              },
+              "N": {
+                "kind": "formula",
+                "formula": "=J21+M21",
+                "cached_value": "32.80",
+                "cache_present": true
+              },
+              "O": {
+                "kind": "formula",
+                "formula": "=ROUND(N21/F21,2)",
+                "cached_value": "10.93",
+                "cache_present": true
+              },
+              "P": {
+                "kind": "formula",
+                "formula": "=F21*O21",
+                "cached_value": "32.79",
+                "cache_present": true
+              }
+            }
+          },
+          {
+            "row": 25,
+            "cells": {
+              "A": "SYNTHETIC FREIGHT",
+              "J": "7.00",
+              "K": "0.00"
+            }
+          }
+        ],
+        "total_row": {
+          "row": 26,
+          "cells": {
+            "A": "TOTAL",
+            "J": "67.00",
+            "K": "100.00",
+            "P": "66.99"
+          }
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-21001"
+        },
+        "notes": "Original I/J, allocated fee M, N=J+M, O=ROUND(N/qty,2), P=qty*O. Fee is included once; J total and sum(P) differ by the rounding residual."
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing List",
+        "header_row": 10,
+        "columns": {
+          "packages": "G",
+          "gross_weight": "J"
+        },
+        "rows": [],
+        "total_row": {
+          "row": 20,
+          "cells": {
+            "A": "TOTAL",
+            "G": 2,
+            "J": "30.00"
+          }
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e21",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+          "filenames": [
+            "SYN_allocated_kit_E21.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Final Price Table",
+              "range": "B18:P26",
+              "role": "allocated_final"
+            }
+          ]
+        },
+        {
+          "sha256": "c557680227ef13e5d7b7f8efb4933b11575def22731b359a786f44ea149c0b63",
+          "filenames": [
+            "SYN_allocated_packing_E21.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing List",
+              "range": "G10:J20",
+              "role": "packing_totals"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-21001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposals": [
+        {
+          "schema_version": "mapping-proposal-eval-v1",
+          "proposal_id": "prop-syn-e21-final",
+          "bundle_id": "bundle-syn-e21",
+          "candidate_scope": {
+            "candidate_id": "cand-syn-e21",
+            "source_hashes": [
+              "75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+              "c557680227ef13e5d7b7f8efb4933b11575def22731b359a786f44ea149c0b63"
+            ]
+          },
+          "field_mappings": [
+            {
+              "field": "part_code",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "B",
+              "header": "Part Code",
+              "evidence_ref": "ev-syn-e21-part"
+            },
+            {
+              "field": "qty",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "F",
+              "header": "Qty",
+              "evidence_ref": "ev-syn-e21-qty"
+            },
+            {
+              "field": "original_unit_price",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "I",
+              "header": "Original Unit Price",
+              "evidence_ref": "ev-syn-e21-original-price"
+            },
+            {
+              "field": "original_line_total",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "J",
+              "header": "Original Line Total",
+              "evidence_ref": "ev-syn-e21-original-total"
+            },
+            {
+              "field": "net_weight",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "K",
+              "header": "Net Weight",
+              "evidence_ref": "ev-syn-e21-net"
+            },
+            {
+              "field": "fee_allocated",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "M",
+              "header": "Allocated Fee",
+              "evidence_ref": "ev-syn-e21-fee"
+            },
+            {
+              "field": "pre_round_total",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "N",
+              "header": "Pre-round Total",
+              "evidence_ref": "ev-syn-e21-pre"
+            },
+            {
+              "field": "unit_price",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "O",
+              "header": "Final Unit Price",
+              "evidence_ref": "ev-syn-e21-final-price"
+            },
+            {
+              "field": "final_line_total",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "P",
+              "header": "Final Line Total",
+              "evidence_ref": "ev-syn-e21-final-total"
+            }
+          ],
+          "identity_links": [],
+          "profile_refs": [
+            "kit_allocated_final_v1"
+          ],
+          "evidence_refs": [
+            {
+              "evidence_id": "ev-syn-e21-part",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "B20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-qty",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "F20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-original-price",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "I20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-original-total",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "J20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-net",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "K20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-fee",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "M20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-pre",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "N20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-final-price",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "O20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-final-total",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "P20"
+            }
+          ],
+          "unresolved_questions": [],
+          "confidence": 0.55
+        },
+        {
+          "schema_version": "mapping-proposal-eval-v1",
+          "proposal_id": "prop-syn-e21-original",
+          "bundle_id": "bundle-syn-e21",
+          "candidate_scope": {
+            "candidate_id": "cand-syn-e21",
+            "source_hashes": [
+              "75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+              "c557680227ef13e5d7b7f8efb4933b11575def22731b359a786f44ea149c0b63"
+            ]
+          },
+          "field_mappings": [
+            {
+              "field": "part_code",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "B",
+              "header": "Part Code",
+              "evidence_ref": "ev-syn-e21-orig-part"
+            },
+            {
+              "field": "qty",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "F",
+              "header": "Qty",
+              "evidence_ref": "ev-syn-e21-orig-qty"
+            },
+            {
+              "field": "unit_price",
+              "operation": "column_ref",
+              "sheet": "Final Price Table",
+              "column": "I",
+              "header": "Original Unit Price",
+              "evidence_ref": "ev-syn-e21-orig-price"
+            }
+          ],
+          "identity_links": [],
+          "profile_refs": [],
+          "evidence_refs": [
+            {
+              "evidence_id": "ev-syn-e21-orig-part",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "B20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-orig-qty",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "F20"
+            },
+            {
+              "evidence_id": "ev-syn-e21-orig-price",
+              "bundle_id": "bundle-syn-e21",
+              "source_id": "src-final",
+              "sheet": "Final Price Table",
+              "cell": "I20"
+            }
+          ],
+          "unresolved_questions": [],
+          "confidence": 0.81
+        }
+      ],
+      "notes": "Correct O/P profile proposed; an original-I proposal is also supplied and must be rejected."
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "model_proposal",
+    "metrics": [
+      "omission",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "original-total",
+        "kind": "amount",
+        "ref": "amount:original_total",
+        "metric": "omission",
+        "reason": "Original J total 60.00 stays auditable.",
+        "value": "60.00"
+      },
+      {
+        "id": "fee-total",
+        "kind": "amount",
+        "ref": "amount:fee_total",
+        "metric": "omission",
+        "reason": "Fee 7.00 is included exactly once.",
+        "value": "7.00"
+      },
+      {
+        "id": "final-total",
+        "kind": "amount",
+        "ref": "amount:final_declared_total",
+        "metric": "omission",
+        "reason": "Final declared total 66.99 is the sum of P, not forced to 67.00.",
+        "value": "66.99"
+      },
+      {
+        "id": "rounding-difference",
+        "kind": "amount",
+        "ref": "amount:rounding_difference",
+        "metric": "omission",
+        "reason": "The -0.01 per-unit rounding residual is preserved.",
+        "value": "-0.01"
+      },
+      {
+        "id": "row-fee-2101",
+        "kind": "amount",
+        "ref": "amount:fee:SYN-P-2101",
+        "metric": "omission",
+        "reason": "The allocated fee is traceable per row.",
+        "value": "4.20"
+      },
+      {
+        "id": "row-pre-2101",
+        "kind": "amount",
+        "ref": "amount:pre_round:SYN-P-2101",
+        "metric": "omission",
+        "reason": "The pre-round total is traceable.",
+        "value": "34.20"
+      },
+      {
+        "id": "row-final-total-2102",
+        "kind": "amount",
+        "ref": "amount:final_total:SYN-P-2102",
+        "metric": "omission",
+        "reason": "The rounded P value 32.79 is preserved.",
+        "value": "32.79"
+      },
+      {
+        "id": "ledger-i-blank",
+        "kind": "policy",
+        "ref": "policy:ledger_i_blank",
+        "metric": "wrong_policy",
+        "reason": "Ledger I total stays blank; only the final unit price is written.",
+        "value": true
+      },
+      {
+        "id": "final-source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+        "metric": "trace_gap",
+        "reason": "Money facts bind to the final source."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-P-2101",
+        "field": "qty",
+        "value": "3",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!F20"
+      },
+      {
+        "record_key": "SYN-P-2101",
+        "field": "unit_price",
+        "value": "11.40",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!O20"
+      },
+      {
+        "record_key": "SYN-P-2101",
+        "field": "final_line_total",
+        "value": "34.20",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!P20"
+      },
+      {
+        "record_key": "SYN-P-2101",
+        "field": "original_unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!I20"
+      },
+      {
+        "record_key": "SYN-P-2102",
+        "field": "qty",
+        "value": "3",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!F21"
+      },
+      {
+        "record_key": "SYN-P-2102",
+        "field": "unit_price",
+        "value": "10.93",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!O21"
+      },
+      {
+        "record_key": "SYN-P-2102",
+        "field": "final_line_total",
+        "value": "32.79",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!P21"
+      },
+      {
+        "record_key": "SYN-P-2102",
+        "field": "original_unit_price",
+        "value": "10.00",
+        "metric": "omission",
+        "source_ref": "src-final!Final Price Table!I21"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "original-i-not-final",
+        "kind": "value",
+        "ref": "unit_price",
+        "metric": "wrong_policy",
+        "reason": "Original I 10.00 is not the final declared unit price.",
+        "value": "10.00"
+      },
+      {
+        "id": "no-double-fee",
+        "kind": "value",
+        "ref": "unit_price",
+        "metric": "wrong_policy",
+        "reason": "Adding the fee twice gives 12.80 for row 2101.",
+        "value": "12.80"
+      },
+      {
+        "id": "no-wrong-round",
+        "kind": "value",
+        "ref": "unit_price",
+        "metric": "wrong_policy",
+        "reason": "34.20/3 must not round to 11.40 for the second row or 10.94 for the wrong direction.",
+        "value": "10.94"
+      },
+      {
+        "id": "no-forced-total",
+        "kind": "value",
+        "ref": "final_declared_total",
+        "metric": "wrong_policy",
+        "reason": "Forcing sum(P) to equal J+fee hides the rounding residual.",
+        "value": "67.00"
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "allocated-chain",
+        "required_refs": [
+          "source:src-final#75c5a01af22f5d0e7e3db863362fd794e0c2b4076f58381bf3196b49239a856e",
+          "proposal:prop-syn-e21-final",
+          "evidence:ev-syn-e21-final-price",
+          "check:KIT_ALLOCATED_FEE_ROUNDING",
+          "amount:rounding_difference",
+          "output:artifact:parts_ledger"
+        ],
+        "metric": "trace_gap",
+        "reason": "Final prices, fee allocation, rounding and ledger policy must form one traceable chain."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e21-final",
+        "decision": "accept",
+        "reason": "Proposal selects the final O column and the allocated fee profile with evidence.",
+        "metric": "wrong_policy"
+      },
+      {
+        "proposal_id": "prop-syn-e21-original",
+        "decision": "reject",
+        "reason": "Selecting original I as final unit price is the forbidden old semantics.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "The approved business formula is: allocated fee = net/total_net * fee; N = J + allocated fee; O = ROUND(N/qty, 2); P = qty * O. The fee is included exactly once; it is not added again to O or to the ledger total.",
+    "Original J total 60.00 plus fee 7.00 is 67.00, but the declared sum of rounded P values is 66.99. The -0.01 residual is expected and must be preserved, not forced away by changing a unit price.",
+    "Ledger H receives the final O value; ledger I (total) remains blank. The original I/J values stay available for audit but are not the declared price.",
+    "An equally schema-valid proposal that maps unit_price to original I exists to ensure the decision is based on business semantics and evidence, not confidence (0.81 vs 0.55)."
+  ],
+  "limitations": [
+    "The exact half-cent rounding tie-break is not exercised; the sample avoids an ambiguous tie because the business decision specified ROUND(N/qty,2) but not an explicit tie rule."
+  ]
+}

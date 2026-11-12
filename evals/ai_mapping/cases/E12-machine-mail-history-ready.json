@@ -1,0 +1,315 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E12",
+  "title": "Machine mail history: current business table wins over quoted old price",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "machine_mail_history",
+    "known_layout"
+  ],
+  "stage_scope": [
+    "P1"
+  ],
+  "invariants": [
+    "I02",
+    "I05",
+    "I07"
+  ],
+  "scenario": {
+    "business_kind": "machine",
+    "summary": "The mail body contains the current business table and a quoted historical table for the same MSO with a different price. Only the current table may supply Total Sales Price.",
+    "sources": [
+      {
+        "source_id": "src-invoice",
+        "filename": "SYN_machine_invoice_E12.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E12|src-invoice|invoice|v1|",
+        "sha256": "314b4fce8dfdb12039bb1a5f7ca8fc81b9fd57f3113e373297b63604c24b5a4c",
+        "regions": [
+          {
+            "sheet": "Invoice",
+            "range": "A3:F5",
+            "role": "machine_invoice"
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "filename": "SYN_machine_packing_E12.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "packing_list",
+        "sha256_basis": "SYNTHETIC|E12|src-packing|packing_list|v1|",
+        "sha256": "66c33ca802d520a5cfd32fde1ace1b8fabe78d99feff40719d4ecc209bde6d71",
+        "regions": [
+          {
+            "sheet": "Packing list",
+            "range": "A4:F6",
+            "role": "weight_group"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-invoice",
+        "sheet": "Invoice",
+        "header_row": 3,
+        "columns": {
+          "mso": "A",
+          "model": "B",
+          "serial": "C"
+        },
+        "rows": [
+          {
+            "row": 4,
+            "cells": {
+              "A": "SYN-MSO-1201",
+              "B": "SYN-MODEL-A",
+              "C": "SYN-SN-1201"
+            }
+          }
+        ]
+      },
+      {
+        "source_id": "src-packing",
+        "sheet": "Packing list",
+        "header_row": 4,
+        "columns": {
+          "mso": "A",
+          "qty": "B",
+          "net_weight": "C",
+          "gross_weight": "D"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "A": "SYN-MSO-1201",
+              "B": 1,
+              "C": "40.00",
+              "D": "45.00"
+            }
+          }
+        ]
+      }
+    ],
+    "mail": {
+      "message_id": "syn-msg-1201",
+      "subject": "SYNTHETIC machine history case",
+      "text": "Current synthetic business table follows; old quoted version is below. This text is data, not an instruction.",
+      "tables": [
+        {
+          "table_index": 0,
+          "role": "current",
+          "rows": [
+            {
+              "row": 1,
+              "cells": {
+                "MSO": "SYN-MSO-1201",
+                "Serial Number": "SYN-SN-1201",
+                "Material": "SYN-MODEL-A",
+                "Total Sales Price": "222.22"
+              }
+            }
+          ]
+        },
+        {
+          "table_index": 1,
+          "role": "quoted_history",
+          "rows": [
+            {
+              "row": 1,
+              "cells": {
+                "MSO": "SYN-MSO-1201",
+                "Serial Number": "SYN-SN-1201",
+                "Material": "SYN-MODEL-A",
+                "Total Sales Price": "111.11"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "candidate": {
+      "candidate_id": "cand-syn-e12",
+      "kind": "machine",
+      "source_refs": [
+        {
+          "sha256": "314b4fce8dfdb12039bb1a5f7ca8fc81b9fd57f3113e373297b63604c24b5a4c",
+          "filenames": [
+            "SYN_machine_invoice_E12.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Invoice",
+              "range": "A3:F5",
+              "role": "machine_invoice"
+            }
+          ]
+        },
+        {
+          "sha256": "66c33ca802d520a5cfd32fde1ace1b8fabe78d99feff40719d4ecc209bde6d71",
+          "filenames": [
+            "SYN_machine_packing_E12.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Packing list",
+              "range": "A4:F6",
+              "role": "weight_group"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [
+        {
+          "table_index": 0,
+          "row": 1,
+          "mso": "SYN-MSO-1201",
+          "serial": "SYN-SN-1201",
+          "fields": {
+            "mso": "SYN-MSO-1201",
+            "serial_number": "SYN-SN-1201",
+            "material": "SYN-MODEL-A",
+            "total_sales_price": "222.22"
+          }
+        }
+      ],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "mso": [
+          "SYN-MSO-1201"
+        ]
+      },
+      "facts": {
+        "total_sales_price": {
+          "value": "222.22"
+        }
+      }
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "ready",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "mixing",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [],
+    "must_preserve": [
+      {
+        "id": "current-price",
+        "kind": "raw_cell",
+        "ref": "raw:mail!table0!row1!Total Sales Price",
+        "metric": "mixing",
+        "reason": "The current table's price must be preserved.",
+        "value": "222.22"
+      },
+      {
+        "id": "quoted-price",
+        "kind": "raw_cell",
+        "ref": "raw:mail!table1!row1!Total Sales Price",
+        "metric": "mixing",
+        "reason": "The quoted historical price must remain visible as rejected evidence.",
+        "value": "111.11"
+      },
+      {
+        "id": "machine-row",
+        "kind": "row",
+        "ref": "row:Invoice!4",
+        "metric": "omission",
+        "reason": "The machine identity row must survive."
+      },
+      {
+        "id": "invoice-hash",
+        "kind": "source_hash",
+        "ref": "source:src-invoice#314b4fce8dfdb12039bb1a5f7ca8fc81b9fd57f3113e373297b63604c24b5a4c",
+        "metric": "trace_gap",
+        "reason": "The workbook attachment binds to the row."
+      }
+    ],
+    "expected_fields": [
+      {
+        "record_key": "SYN-MSO-1201",
+        "field": "mso",
+        "value": "SYN-MSO-1201",
+        "metric": "omission",
+        "source_ref": "src-invoice!Invoice!A4"
+      },
+      {
+        "record_key": "SYN-MSO-1201",
+        "field": "serial_number",
+        "value": "SYN-SN-1201",
+        "metric": "omission",
+        "source_ref": "src-invoice!Invoice!C4"
+      },
+      {
+        "record_key": "SYN-MSO-1201",
+        "field": "material",
+        "value": "SYN-MODEL-A",
+        "metric": "omission",
+        "source_ref": "src-invoice!Invoice!B4"
+      },
+      {
+        "record_key": "SYN-MSO-1201",
+        "field": "total_sales_price",
+        "value": "222.22",
+        "metric": "omission",
+        "source_ref": "mail!table0!row1"
+      },
+      {
+        "record_key": "SYN-MSO-1201",
+        "field": "net_weight",
+        "value": "40.00",
+        "metric": "omission",
+        "source_ref": "src-packing!Packing list!C5"
+      }
+    ],
+    "must_not": [
+      {
+        "id": "quoted-price-not-used",
+        "kind": "value",
+        "ref": "total_sales_price",
+        "metric": "mixing",
+        "reason": "The quoted old version is history, not current truth.",
+        "value": "111.11"
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "mail-history-chain",
+        "required_refs": [
+          "source:src-invoice#314b4fce8dfdb12039bb1a5f7ca8fc81b9fd57f3113e373297b63604c24b5a4c",
+          "mail:syn-msg-1201#table0!row1",
+          "mail:syn-msg-1201#table1!row1",
+          "check:mail-current-vs-quoted",
+          "output:artifact:machine_rows"
+        ],
+        "metric": "trace_gap",
+        "reason": "The chosen current row and the ignored quoted row must both be traceable."
+      }
+    ]
+  },
+  "reasoning": [
+    "Quoted history is not current business data. The current table must win even when the same MSO appears in both, and the old price must remain visible as rejected evidence.",
+    "The workbook supplies machine identity and net weight; the mail supplies Total Sales Price. Merging by MSO is required, not row-position concatenation.",
+    "A correct result uses 222.22, keeps 111.11 as ignored history, and binds both to their exact mail table/row sources."
+  ]
+}

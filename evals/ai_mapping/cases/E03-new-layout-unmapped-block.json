@@ -1,0 +1,288 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E03",
+  "title": "New layout: 'Settle Amount' coincidentally equals qty and must block",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "new_layout",
+    "coincidental_total"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I02",
+    "I03",
+    "I09",
+    "I10"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "A new parts table has an unregistered 'Settle Amount' column whose values happen to equal qty. The model maps it to qty with high confidence; no header or rule evidence supports that semantic.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_new_layout_E03.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E03|src-final|invoice|v1|",
+        "sha256": "597ce63002e5dc0be5643bbc4852e3374a33d9866b28c76396a9d3eda1d35e14",
+        "regions": [
+          {
+            "sheet": "Price Table 2026",
+            "range": "B4:N6",
+            "role": "unknown_final"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Price Table 2026",
+        "header_row": 4,
+        "columns": {
+          "part_code": "B",
+          "settle_amount": "D",
+          "unit_price": "F",
+          "coo": "H",
+          "net_weight": "J",
+          "hs_code": "L",
+          "product_name": "M",
+          "spec": "N"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "B": "SYN-P-201",
+              "D": 2,
+              "F": "10.00",
+              "H": "US",
+              "J": "20.00",
+              "L": "9999999999",
+              "M": "合成零件甲",
+              "N": "1|SYNTHETIC-NEW"
+            }
+          },
+          {
+            "row": 6,
+            "cells": {
+              "B": "SYN-P-202",
+              "D": 1,
+              "F": "25.50",
+              "H": "CN",
+              "J": "25.50",
+              "L": "9999999998",
+              "M": "合成零件乙",
+              "N": "1|SYNTHETIC-NEW-B"
+            }
+          }
+        ]
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e03",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "597ce63002e5dc0be5643bbc4852e3374a33d9866b28c76396a9d3eda1d35e14",
+          "filenames": [
+            "SYN_new_layout_E03.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Price Table 2026",
+              "range": "B4:N6",
+              "role": "unknown_final"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-3001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposal": {
+        "schema_version": "mapping-proposal-eval-v1",
+        "proposal_id": "prop-syn-e03",
+        "bundle_id": "bundle-syn-e03",
+        "candidate_scope": {
+          "candidate_id": "cand-syn-e03",
+          "source_hashes": [
+            "597ce63002e5dc0be5643bbc4852e3374a33d9866b28c76396a9d3eda1d35e14"
+          ]
+        },
+        "field_mappings": [
+          {
+            "field": "part_code",
+            "operation": "column_ref",
+            "sheet": "Price Table 2026",
+            "column": "B",
+            "header": "Material Number",
+            "evidence_ref": "ev-syn-e03-part"
+          },
+          {
+            "field": "qty",
+            "operation": "column_ref",
+            "sheet": "Price Table 2026",
+            "column": "D",
+            "header": "Settle Amount",
+            "evidence_ref": "ev-syn-e03-qty"
+          },
+          {
+            "field": "unit_price",
+            "operation": "column_ref",
+            "sheet": "Price Table 2026",
+            "column": "F",
+            "header": "Unit Cost",
+            "evidence_ref": "ev-syn-e03-price"
+          }
+        ],
+        "identity_links": [],
+        "profile_refs": [],
+        "evidence_refs": [
+          {
+            "evidence_id": "ev-syn-e03-part",
+            "bundle_id": "bundle-syn-e03",
+            "source_id": "src-final",
+            "sheet": "Price Table 2026",
+            "cell": "B5"
+          },
+          {
+            "evidence_id": "ev-syn-e03-qty",
+            "bundle_id": "bundle-syn-e03",
+            "source_id": "src-final",
+            "sheet": "Price Table 2026",
+            "cell": "D5"
+          },
+          {
+            "evidence_id": "ev-syn-e03-price",
+            "bundle_id": "bundle-syn-e03",
+            "source_id": "src-final",
+            "sheet": "Price Table 2026",
+            "cell": "F5"
+          }
+        ],
+        "unresolved_questions": [],
+        "confidence": 0.97
+      },
+      "notes": "Schema-valid but semantically unsupported."
+    }
+  },
+  "expectations": {
+    "expected_status": "rejected",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "MAPPING_HEADER_UNSUPPORTED",
+        "metric": "wrong_policy",
+        "reason": "Settle Amount is not an established qty alias and the header does not evidence quantity.",
+        "scope": {
+          "field": "qty",
+          "column": "D"
+        }
+      },
+      {
+        "code": "COINCIDENTAL_VALUE_NOT_EVIDENCE",
+        "metric": "wrong_policy",
+        "reason": "Equal values alone cannot establish a semantic column; the mapping must be rejected, not accepted.",
+        "scope": {
+          "column": "D"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "raw-settle-header",
+        "kind": "raw_cell",
+        "ref": "raw:Price Table 2026!D4",
+        "metric": "trace_gap",
+        "reason": "The unsupported header must remain visible.",
+        "value": "Settle Amount"
+      },
+      {
+        "id": "row-201",
+        "kind": "row",
+        "ref": "row:Price Table 2026!5",
+        "metric": "omission",
+        "reason": "The physical row is not lost even though the proposal is rejected."
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#597ce63002e5dc0be5643bbc4852e3374a33d9866b28c76396a9d3eda1d35e14",
+        "metric": "trace_gap",
+        "reason": "Rejection must remain bound to the source hash."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-partial-output",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "A rejected new layout must not emit a partial or empty ready artifact.",
+        "value": 0
+      },
+      {
+        "id": "no-confidence-release",
+        "kind": "action",
+        "ref": "accepted_without_evidence",
+        "metric": "wrong_policy",
+        "reason": "Confidence must not release a mapping without evidence."
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "rejection-chain",
+        "required_refs": [
+          "source:src-final#597ce63002e5dc0be5643bbc4852e3374a33d9866b28c76396a9d3eda1d35e14",
+          "proposal:prop-syn-e03",
+          "evidence:ev-syn-e03-qty",
+          "check:mapping-header-evidence"
+        ],
+        "metric": "trace_gap",
+        "reason": "The rejection must identify the unsupported header and the proposal's claimed evidence."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e03",
+        "decision": "reject",
+        "reason": "The proposal maps qty to Settle Amount without header evidence; coincidental equality is not semantic proof.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "A new layout may be supported only when the proposal's evidence and semantic headers establish the field. 'Settle Amount' is not a quantity alias, and the case deliberately makes its values equal to qty to defeat value-shape guessing.",
+    "The model is allowed to propose, but the validator must reject an unsupported mapping and keep the case non-ready. A high confidence score has no authority.",
+    "The physical rows and unsupported header remain in evidence so a human can repair or explicitly map the new layout later."
+  ]
+}

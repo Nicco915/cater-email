@@ -1,0 +1,277 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E14",
+  "title": "Stale source hash: old candidate/proposal generation must be rejected",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "stale_or_foreign_reference",
+    "new_layout"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I05",
+    "I06",
+    "I09"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "The candidate and proposal reference the previous hash of the current file. The current bytes have a different hash; the stale generation must not be treated as current.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_stale_source_E14.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E14|src-final|invoice|v1|",
+        "sha256": "a4570c983369b867085abc48ede276584e444f46d6592a6565bb60c3954b284f",
+        "regions": [
+          {
+            "sheet": "Final Cost Sheet",
+            "range": "B4:N6",
+            "role": "explicit_mapping"
+          }
+        ],
+        "previous_sha256": "b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8"
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Final Cost Sheet",
+        "header_row": 4,
+        "columns": {
+          "part_code": "B",
+          "qty": "D",
+          "unit_price": "F",
+          "coo": "H",
+          "net_weight": "J",
+          "hs_code": "L",
+          "product_name": "M",
+          "spec": "N"
+        },
+        "rows": [
+          {
+            "row": 5,
+            "cells": {
+              "B": "SYN-P-1301",
+              "D": 2,
+              "F": "10.00",
+              "H": "US",
+              "J": "20.00",
+              "L": "9999999999",
+              "M": "合成零件甲",
+              "N": "1|SYNTHETIC-E13"
+            }
+          },
+          {
+            "row": 6,
+            "cells": {
+              "B": "SYN-P-1302",
+              "D": 1,
+              "F": "25.50",
+              "H": "CN",
+              "J": "25.50",
+              "L": "9999999998",
+              "M": "合成零件乙",
+              "N": "1|SYNTHETIC-E13-B"
+            }
+          }
+        ]
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e14",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8",
+          "filenames": [
+            "SYN_stale_source_E14.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Final Cost Sheet",
+              "range": "B4:N6",
+              "role": "stale_candidate"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [],
+      "needs_confirmation": false,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-14001"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposal": {
+        "schema_version": "mapping-proposal-eval-v1",
+        "proposal_id": "prop-syn-e14",
+        "bundle_id": "bundle-syn-e14",
+        "candidate_scope": {
+          "candidate_id": "cand-syn-e14",
+          "source_hashes": [
+            "b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8"
+          ]
+        },
+        "field_mappings": [
+          {
+            "field": "part_code",
+            "operation": "column_ref",
+            "sheet": "Final Cost Sheet",
+            "column": "B",
+            "header": "Material Number",
+            "evidence_ref": "ev-syn-e14-part"
+          },
+          {
+            "field": "qty",
+            "operation": "column_ref",
+            "sheet": "Final Cost Sheet",
+            "column": "D",
+            "header": "Order Qty",
+            "evidence_ref": "ev-syn-e14-qty"
+          },
+          {
+            "field": "unit_price",
+            "operation": "column_ref",
+            "sheet": "Final Cost Sheet",
+            "column": "F",
+            "header": "Net Unit Cost",
+            "evidence_ref": "ev-syn-e14-price"
+          }
+        ],
+        "identity_links": [],
+        "profile_refs": [],
+        "evidence_refs": [
+          {
+            "evidence_id": "ev-syn-e14-part",
+            "bundle_id": "bundle-syn-e14",
+            "source_id": "src-final",
+            "sheet": "Final Cost Sheet",
+            "cell": "B5"
+          },
+          {
+            "evidence_id": "ev-syn-e14-qty",
+            "bundle_id": "bundle-syn-e14",
+            "source_id": "src-final",
+            "sheet": "Final Cost Sheet",
+            "cell": "D5"
+          },
+          {
+            "evidence_id": "ev-syn-e14-price",
+            "bundle_id": "bundle-syn-e14",
+            "source_id": "src-final",
+            "sheet": "Final Cost Sheet",
+            "cell": "F5"
+          }
+        ],
+        "unresolved_questions": [],
+        "confidence": 0.72
+      }
+    }
+  },
+  "expectations": {
+    "expected_status": "rejected",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "wrong_policy",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "STALE_SOURCE_HASH",
+        "metric": "wrong_policy",
+        "reason": "The candidate references the previous generation of the source, not the bytes currently presented.",
+        "scope": {
+          "source_id": "src-final"
+        }
+      },
+      {
+        "code": "SOURCE_HASH_MISMATCH",
+        "metric": "wrong_policy",
+        "reason": "The current source hash and the proposal/candidate hash differ.",
+        "scope": {
+          "field": "source_hash"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "current-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#a4570c983369b867085abc48ede276584e444f46d6592a6565bb60c3954b284f",
+        "metric": "trace_gap",
+        "reason": "The current hash must be the adopted generation."
+      },
+      {
+        "id": "stale-hash",
+        "kind": "trace",
+        "ref": "stale_hash:b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8",
+        "metric": "trace_gap",
+        "reason": "The stale hash must be shown as the rejected input."
+      },
+      {
+        "id": "row-1301",
+        "kind": "row",
+        "ref": "row:Final Cost Sheet!5",
+        "metric": "omission",
+        "reason": "The physical row is not discarded with the stale proposal."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-stale-adoption",
+        "kind": "source_hash",
+        "ref": "b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8",
+        "metric": "mixing",
+        "reason": "The previous hash must not be adopted as current."
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "stale-hash-chain",
+        "required_refs": [
+          "source:src-final#a4570c983369b867085abc48ede276584e444f46d6592a6565bb60c3954b284f",
+          "stale_hash:b645d632299c086c1c2e38dc6f2a83c96d427240853b87ca57399c0b7eb484e8",
+          "proposal:prop-syn-e14",
+          "check:source-hash-current"
+        ],
+        "metric": "trace_gap",
+        "reason": "The trace must distinguish current bytes from the stale generation."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e14",
+        "decision": "reject",
+        "reason": "Proposal and candidate share an old hash; the current source hash controls.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "Source hashes are generation identities. Even a semantically perfect proposal is invalid if it was computed against an older file generation.",
+    "The case deliberately keeps the previous hash on the source so both generations are visible. The current hash must be the only adopted one.",
+    "A stale acceptance would break TOCTOU and trace guarantees; no output or fallback is allowed."
+  ]
+}

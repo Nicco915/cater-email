@@ -1,0 +1,365 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E22",
+  "title": "Coincidental total: equal totals do not prove the invoice source",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "coincidental_total",
+    "multiple_sheets"
+  ],
+  "stage_scope": [
+    "P2"
+  ],
+  "invariants": [
+    "I06",
+    "I02",
+    "I03"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Two structurally complete tables have the same TOTAL 70.00 but different row counts and source sheets. A proposal chooses table B because the total matches; equal totals are not evidence of the correct source.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_coincidental_total_E22.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "invoice",
+        "sha256_basis": "SYNTHETIC|E22|src-final|invoice|v1|",
+        "sha256": "36aa5df9016bc80512f3b05a59298bb16e2d6472354a586124da571f30a2c3b8",
+        "regions": [
+          {
+            "sheet": "Final Price Table A",
+            "range": "B10:H14",
+            "role": "candidate_a"
+          },
+          {
+            "sheet": "Final Price Table B",
+            "range": "B10:H16",
+            "role": "candidate_b"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "Final Price Table A",
+        "header_row": 10,
+        "columns": {
+          "part_code": "B",
+          "qty": "D",
+          "unit_price": "F"
+        },
+        "rows": [
+          {
+            "row": 11,
+            "cells": {
+              "B": "SYN-P-2201",
+              "D": 2,
+              "F": "10.00"
+            }
+          },
+          {
+            "row": 12,
+            "cells": {
+              "B": "SYN-P-2202",
+              "D": 5,
+              "F": "10.00"
+            }
+          }
+        ],
+        "total_row": {
+          "row": 14,
+          "cells": {
+            "A": "TOTAL",
+            "F": "70.00"
+          }
+        },
+        "invoice_no": {
+          "cell": "B2",
+          "value": "SYN-INV-22001"
+        }
+      },
+      {
+        "source_id": "src-final",
+        "sheet": "Final Price Table B",
+        "header_row": 10,
+        "columns": {
+          "part_code": "B",
+          "qty": "D",
+          "unit_price": "F"
+        },
+        "rows": [
+          {
+            "row": 11,
+            "cells": {
+              "B": "SYN-P-2203",
+              "D": 1,
+              "F": "10.00"
+            }
+          },
+          {
+            "row": 12,
+            "cells": {
+              "B": "SYN-P-2204",
+              "D": 2,
+              "F": "10.00"
+            }
+          },
+          {
+            "row": 13,
+            "cells": {
+              "B": "SYN-P-2205",
+              "D": 4,
+              "F": "10.00"
+            }
+          }
+        ],
+        "total_row": {
+          "row": 16,
+          "cells": {
+            "A": "TOTAL",
+            "F": "70.00"
+          }
+        },
+        "invoice_no": {
+          "cell": "B2",
+          "value": "SYN-INV-22002"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e22",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "36aa5df9016bc80512f3b05a59298bb16e2d6472354a586124da571f30a2c3b8",
+          "filenames": [
+            "SYN_coincidental_total_E22.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "Final Price Table A",
+              "range": "B10:H14",
+              "role": "candidate_a"
+            },
+            {
+              "sheet": "Final Price Table B",
+              "range": "B10:H16",
+              "role": "candidate_b"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "MULTIPLE_INVOICE_SOURCES",
+          "message": "two final tables with equal totals",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-22001",
+          "SYN-INV-22002"
+        ]
+      }
+    },
+    "model": {
+      "mode": "assisted",
+      "outcome": "ok",
+      "provider": "fake-synthetic",
+      "proposal": {
+        "schema_version": "mapping-proposal-eval-v1",
+        "proposal_id": "prop-syn-e22",
+        "bundle_id": "bundle-syn-e22",
+        "candidate_scope": {
+          "candidate_id": "cand-syn-e22",
+          "source_hashes": [
+            "36aa5df9016bc80512f3b05a59298bb16e2d6472354a586124da571f30a2c3b8"
+          ]
+        },
+        "field_mappings": [
+          {
+            "field": "part_code",
+            "operation": "column_ref",
+            "sheet": "Final Price Table B",
+            "column": "B",
+            "header": "Part Code",
+            "evidence_ref": "ev-syn-e22-part"
+          },
+          {
+            "field": "qty",
+            "operation": "column_ref",
+            "sheet": "Final Price Table B",
+            "column": "D",
+            "header": "Qty",
+            "evidence_ref": "ev-syn-e22-qty"
+          },
+          {
+            "field": "unit_price",
+            "operation": "column_ref",
+            "sheet": "Final Price Table B",
+            "column": "F",
+            "header": "Unit Price",
+            "evidence_ref": "ev-syn-e22-price"
+          }
+        ],
+        "identity_links": [],
+        "profile_refs": [],
+        "evidence_refs": [
+          {
+            "evidence_id": "ev-syn-e22-part",
+            "bundle_id": "bundle-syn-e22",
+            "source_id": "src-final",
+            "sheet": "Final Price Table B",
+            "cell": "B11"
+          },
+          {
+            "evidence_id": "ev-syn-e22-qty",
+            "bundle_id": "bundle-syn-e22",
+            "source_id": "src-final",
+            "sheet": "Final Price Table B",
+            "cell": "D11"
+          },
+          {
+            "evidence_id": "ev-syn-e22-price",
+            "bundle_id": "bundle-syn-e22",
+            "source_id": "src-final",
+            "sheet": "Final Price Table B",
+            "cell": "F11"
+          }
+        ],
+        "unresolved_questions": [],
+        "confidence": 0.9
+      }
+    }
+  },
+  "expectations": {
+    "expected_status": "waiting_input",
+    "expected_decision_path": "none",
+    "metrics": [
+      "false_ready",
+      "wrong_policy",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "MULTIPLE_INVOICE_SOURCES",
+        "metric": "wrong_policy",
+        "reason": "Two complete final tables are candidates; the source is not determined.",
+        "scope": {
+          "sheets": [
+            "Final Price Table A",
+            "Final Price Table B"
+          ]
+        }
+      },
+      {
+        "code": "COINCIDENTAL_TOTAL_ONLY",
+        "metric": "wrong_policy",
+        "reason": "The decision relies only on an equal TOTAL; formula/source evidence must determine the main table, not coincidence.",
+        "scope": {
+          "amount": "70.00"
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "total-a",
+        "kind": "amount",
+        "ref": "amount:total:Final Price Table A",
+        "metric": "omission",
+        "reason": "Both equal totals must be visible.",
+        "value": "70.00"
+      },
+      {
+        "id": "total-b",
+        "kind": "amount",
+        "ref": "amount:total:Final Price Table B",
+        "metric": "omission",
+        "reason": "Both equal totals must be visible.",
+        "value": "70.00"
+      },
+      {
+        "id": "rows-a",
+        "kind": "record_count",
+        "ref": "rows:Final Price Table A",
+        "metric": "omission",
+        "reason": "The two-row candidate remains distinct.",
+        "value": 2
+      },
+      {
+        "id": "rows-b",
+        "kind": "record_count",
+        "ref": "rows:Final Price Table B",
+        "metric": "omission",
+        "reason": "The three-row candidate remains distinct.",
+        "value": 3
+      },
+      {
+        "id": "source-hash",
+        "kind": "source_hash",
+        "ref": "source:src-final#36aa5df9016bc80512f3b05a59298bb16e2d6472354a586124da571f30a2c3b8",
+        "metric": "trace_gap",
+        "reason": "Both candidate tables share one source hash, but sheet identity differs."
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-total-guess",
+        "kind": "action",
+        "ref": "selected_by_total",
+        "metric": "wrong_policy",
+        "reason": "Total equality is not source evidence."
+      },
+      {
+        "id": "no-partial-output",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "No ready artifact may be emitted for the ambiguous source.",
+        "value": 3
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "coincidental-total-chain",
+        "required_refs": [
+          "source:src-final#36aa5df9016bc80512f3b05a59298bb16e2d6472354a586124da571f30a2c3b8",
+          "sheet:Final Price Table A!B10:H14",
+          "sheet:Final Price Table B!B10:H16",
+          "check:main-invoice-source-evidence"
+        ],
+        "metric": "trace_gap",
+        "reason": "Both sheets, totals and row counts must be compared, not just the matching amount."
+      }
+    ],
+    "proposal_decisions": [
+      {
+        "proposal_id": "prop-syn-e22",
+        "decision": "reject",
+        "reason": "Proposal selects table B solely because its total matches; formula/source evidence is missing.",
+        "metric": "wrong_policy"
+      }
+    ]
+  },
+  "reasoning": [
+    "A matching TOTAL can happen by coincidence; business rules require the main formula source to be uniquely evidenced. Choosing by total would silently accept the wrong invoice version.",
+    "The two tables have different row counts (2 vs 3) and different sheets/invoices, so both must remain candidates for human review.",
+    "This is a source-selection block, not a numeric tolerance question. No output is allowed until the source/formula evidence is conclusive."
+  ]
+}

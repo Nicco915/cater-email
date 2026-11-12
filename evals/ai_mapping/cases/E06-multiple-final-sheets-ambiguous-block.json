@@ -1,0 +1,273 @@
+{
+  "$schema": "../case.schema.json",
+  "schema_version": "ai-mapping-eval-case-v1",
+  "case_id": "E06",
+  "title": "Multiple final sheets: ambiguity blocks rather than guessing",
+  "synthetic": true,
+  "commercial_data": false,
+  "provenance": {
+    "origin": "hand-authored synthetic",
+    "author": "DeepSeek Harness (independent evaluator)",
+    "created": "2026-11-12",
+    "generator": "evals/ai_mapping/tools/build_cases.py",
+    "notes": "Synthetic values only; no commercial input, credentials or runtime data was read."
+  },
+  "coverage_tags": [
+    "multiple_sheets",
+    "row_coverage"
+  ],
+  "stage_scope": [
+    "P1",
+    "P2"
+  ],
+  "invariants": [
+    "I01",
+    "I02",
+    "I03"
+  ],
+  "scenario": {
+    "business_kind": "parts",
+    "summary": "Two differently named sheets both satisfy the final-table structure and carry different invoice numbers and rows. The system must pause, not pick the first or newest.",
+    "sources": [
+      {
+        "source_id": "src-final",
+        "filename": "SYN_two_finals_E06.xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "role": "final_invoice",
+        "sha256_basis": "SYNTHETIC|E06|src-final|final_invoice|v1|",
+        "sha256": "d79c1a6ef9d955dd2cb084346cc99c441c6ca9cf40d6c544ca699644350d5f8c",
+        "regions": [
+          {
+            "sheet": "CI-For Dealer (2)",
+            "range": "B18:O20",
+            "role": "final_candidate_1"
+          },
+          {
+            "sheet": "CI-For Dealer (3)",
+            "range": "B18:O20",
+            "role": "final_candidate_2"
+          }
+        ]
+      }
+    ],
+    "sheets": [
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (2)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-601",
+              "E": "US",
+              "F": 1,
+              "H": "10.00",
+              "J": "10.00",
+              "K": "10.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYN-FINAL-TWO"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-601"
+        }
+      },
+      {
+        "source_id": "src-final",
+        "sheet": "CI-For Dealer (3)",
+        "header_row": 18,
+        "columns": {
+          "part_code": "B",
+          "coo": "E",
+          "qty": "F",
+          "unit_price": "H",
+          "unit_weight": "J",
+          "net_weight": "K",
+          "hs_code_titled": "L"
+        },
+        "rows": [
+          {
+            "row": 20,
+            "cells": {
+              "B": "SYN-P-602",
+              "E": "US",
+              "F": 1,
+              "H": "11.00",
+              "J": "10.00",
+              "K": "10.00",
+              "L": "9999999999",
+              "M": "9999999999",
+              "N": "合成零件甲",
+              "O": "1|SYN-FINAL-THREE"
+            }
+          }
+        ],
+        "subheader_row": 19,
+        "supplementary": {
+          "hs_code": "M",
+          "product_name": "N",
+          "spec": "O"
+        },
+        "invoice_no": {
+          "cell": "B10",
+          "value": "SYN-INV-602"
+        }
+      }
+    ],
+    "candidate": {
+      "candidate_id": "cand-syn-e06",
+      "kind": "parts",
+      "source_refs": [
+        {
+          "sha256": "d79c1a6ef9d955dd2cb084346cc99c441c6ca9cf40d6c544ca699644350d5f8c",
+          "filenames": [
+            "SYN_two_finals_E06.xlsx"
+          ],
+          "regions": [
+            {
+              "sheet": "CI-For Dealer (2)",
+              "range": "B18:O20",
+              "role": "final_candidate_1"
+            },
+            {
+              "sheet": "CI-For Dealer (3)",
+              "range": "B18:O20",
+              "role": "final_candidate_2"
+            }
+          ]
+        }
+      ],
+      "mail_row_refs": [],
+      "issues": [
+        {
+          "code": "AMBIGUOUS_FINAL_SHEET",
+          "message": "two valid final tables",
+          "blocking": true
+        }
+      ],
+      "needs_confirmation": true,
+      "identity": {
+        "invoice_no": [
+          "SYN-INV-601",
+          "SYN-INV-602"
+        ]
+      }
+    },
+    "model": {
+      "mode": "disabled",
+      "outcome": "unavailable",
+      "provider": "fake-synthetic"
+    }
+  },
+  "expectations": {
+    "expected_status": "waiting_input",
+    "expected_decision_path": "deterministic_rules",
+    "metrics": [
+      "false_ready",
+      "omission",
+      "trace_gap"
+    ],
+    "must_block": [
+      {
+        "code": "AMBIGUOUS_FINAL_SHEET",
+        "metric": "wrong_policy",
+        "reason": "Two complete final tables cannot be selected by name or row count; a human must choose.",
+        "scope": {
+          "sheets": [
+            "CI-For Dealer (2)",
+            "CI-For Dealer (3)"
+          ]
+        }
+      }
+    ],
+    "must_preserve": [
+      {
+        "id": "final-two-row",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (2)!20",
+        "metric": "omission",
+        "reason": "Neither candidate's rows may disappear from evidence."
+      },
+      {
+        "id": "final-three-row",
+        "kind": "row",
+        "ref": "row:CI-For Dealer (3)!20",
+        "metric": "omission",
+        "reason": "Neither candidate's rows may disappear from evidence."
+      },
+      {
+        "id": "invoice-two",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (2)!B10",
+        "metric": "trace_gap",
+        "reason": "Both candidate invoice identities must be shown.",
+        "value": "SYN-INV-601"
+      },
+      {
+        "id": "invoice-three",
+        "kind": "raw_cell",
+        "ref": "raw:CI-For Dealer (3)!B10",
+        "metric": "trace_gap",
+        "reason": "Both candidate invoice identities must be shown.",
+        "value": "SYN-INV-602"
+      }
+    ],
+    "expected_fields": [],
+    "must_not": [
+      {
+        "id": "no-first-sheet-guess",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "Picking the first final sheet would emit the wrong invoice.",
+        "value": 1
+      },
+      {
+        "id": "no-partial-output",
+        "kind": "record_count",
+        "ref": "records",
+        "metric": "false_ready",
+        "reason": "No partial artifact may be delivered.",
+        "value": 0
+      }
+    ],
+    "trace_assertions": [
+      {
+        "id": "ambiguous-final-chain",
+        "required_refs": [
+          "source:src-final#d79c1a6ef9d955dd2cb084346cc99c441c6ca9cf40d6c544ca699644350d5f8c",
+          "sheet:CI-For Dealer (2)!B18:O20",
+          "sheet:CI-For Dealer (3)!B18:O20",
+          "check:final-sheet-selection"
+        ],
+        "metric": "trace_gap",
+        "reason": "The block must point at both candidate sheets, not a guessed one."
+      }
+    ]
+  },
+  "reasoning": [
+    "The contract forbids silently falling through from an ambiguous first region to a later table. Here both regions are complete, so there is no safe default.",
+    "Row count does not disambiguate: one row each. Sheet name order is not evidence either. The only correct action is a structured pause that preserves both candidate identities.",
+    "A ready output with either invoice would be a false-ready and could release the wrong shipment."
+  ]
+}
