@@ -31,6 +31,7 @@ from typing import Optional
 from .models import Issue, Source
 from .numbertext import (MAX_DP_PRICE, MAX_DP_WEIGHT, decimal_to_text,
                          decimals_close, normalize_identifier, to_decimal)
+from .parsing.final_formula import locate_final_chain
 from .parsing.headers import (alias_marker, column_letter, merged_aliases,
                               normalize_header, resolve_columns,
                               select_total_row)
@@ -570,7 +571,7 @@ def _first_total_row(ws, start_row: int) -> Optional[int]:
     return None
 
 
-def _kit_invoice_sheet(ws, filename: str, profile: WorkbookProfile) -> bool:
+def _kit_invoice_sheet(ws, ws_f, filename: str, profile: WorkbookProfile) -> bool:
     """Health Care Kit 发票页：T'Price 合计金额、总净重、辅助列差异。"""
     found = _find_kit_header(ws, (_KIT_INVOICE_KEY,))
     if found is None:
@@ -615,6 +616,62 @@ def _kit_invoice_sheet(ws, filename: str, profile: WorkbookProfile) -> bool:
                                     sheet=ws.title,
                                     cell=f"{column_letter(net_col)}{total_row}",
                                     row=total_row))
+    # kit_allocated_final_v1：与正式解析共用受限公式链定位器（初检与
+    # 确认口径一致）。链完整时：已识别的最终申报价列不属于未知辅助列
+    # （AMOUNT_VARIANTS 不得对其触发），并同时记录原始金额与最终金额
+    # 两个事实及舍入差；链不完整时原因留痕，合计行未知数值列仍按
+    # AMOUNT_VARIANTS 显式报差异（绝不静默）。
+    part_col = (cells.get("partcode") or cells.get("descriptionofgoods")
+                or cells.get("partnumber"))
+    qty_col = cells.get("totalqty") or cells.get("qty")
+    detail_rows = [
+        r for r in range(header_row + 1, total_row)
+        if part_col and str(ws.cell(r, part_col).value or "").strip()]
+    fee_cells = [
+        (r, price_col)
+        for r in range(header_row + 1, total_row)
+        if part_col and price_col
+        and not str(ws.cell(r, part_col).value or "").strip()
+        and to_decimal(ws.cell(r, price_col).value) is not None]
+    if part_col and price_col and net_col and qty_col:
+        chain = locate_final_chain(
+            ws_v=ws, ws_f=ws_f, detail_rows=detail_rows, qty_col=qty_col,
+            total_price_col=price_col, net_weight_col=net_col,
+            total_row=total_row, fee_cells=fee_cells,
+            excluded_cols=excluded)
+        region_detail["final_chain_reasons"] = chain["reasons"]
+        if chain["columns"]:
+            final_columns = chain["columns"]
+            region_detail["final_columns"] = {
+                name: column_letter(col)
+                for name, col in sorted(final_columns.items())}
+            excluded |= set(final_columns.values())
+            fee_total = Decimal("0")
+            for r, c in fee_cells:
+                value = to_decimal(ws.cell(r, c).value)
+                if value is not None:
+                    fee_total += value
+            final_total = Decimal("0")
+            for r in detail_rows:
+                value = to_decimal(
+                    ws.cell(r, final_columns["final_line_total"]).value)
+                if value is not None:
+                    final_total += value
+            profile.add_fact(
+                "final_amount", final_total,
+                Source(type="workbook", filename=filename, sheet=ws.title,
+                       cell=f"{column_letter(final_columns['final_line_total'])}"
+                            f"{total_row}",
+                       row=total_row,
+                       detail="kit_allocated_final_v1 ΣP（逐行最终申报金额"
+                              "合计）"))
+            if amount is not None:
+                rounding = final_total - (amount + fee_total)
+                profile.checks.append({
+                    "rule": "PREVIEW_KIT_ALLOCATED_FINAL",
+                    "result": "pass",
+                    "detail": f"原始金额{amount}+费用{fee_total} -> 最终"
+                              f"{final_total}（舍入差 {rounding}）"})
     # 合计行上已知列以外的数值单元格：辅助金额列，差异必须可见，绝不覆盖
     for c in range(1, ws.max_column + 1):
         if c in excluded:
@@ -856,7 +913,7 @@ def _profile_workbook(path: str, filename: str, aliases) -> WorkbookProfile:
         profile.error_kind = "suffix"
         return profile
     try:
-        wb_values, _wb_formula = load_workbook_pair(str(p))
+        wb_values, wb_formula = load_workbook_pair(str(p))
     except WorkbookDependencyError as exc:
         profile.status = "unreadable"
         profile.error = f"运行环境缺少解析组件：{exc}"
@@ -903,7 +960,7 @@ def _profile_workbook(path: str, filename: str, aliases) -> WorkbookProfile:
                 continue
             handled = False
             if name in kit_sheets:
-                if _kit_invoice_sheet(ws, filename, profile):
+                if _kit_invoice_sheet(ws, wb_formula[name], filename, profile):
                     handled = True
                 if _kit_packing_table(ws, filename, profile):
                     handled = True

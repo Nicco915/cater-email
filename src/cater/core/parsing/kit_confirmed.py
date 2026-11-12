@@ -54,6 +54,7 @@ from typing import Optional
 from ..models import FieldValue, Issue, PartRecord, Source
 from ..numbertext import (MAX_DP_PRICE, MAX_DP_QTY, MAX_DP_WEIGHT,
                           decimal_to_text, decimals_close, to_decimal)
+from .final_formula import locate_final_chain
 from .headers import (SCAN_ROW_LIMIT, SUBHEADER_FIELDS, _match_row,
                       column_letter, merged_aliases, normalize_header,
                       resolve_columns, select_total_row)
@@ -121,24 +122,16 @@ _KIT_ALIASES = {
     "machine_model": ("machinemodel", "model", "机型"),
     "machine_serial_no": ("machineserialno", "serialno", "serial", "序列号"),
     "event_description": ("eventpartdescription", "eventdescription"),
-    # kit_allocated_final_v1 最终申报价语义列（按公式语义定位，绝不固定字母）：
-    # 原 I/J 之外存在最终申报单价/行总价列，且费用恰好分摊一次时启用。
-    "final_unit_price": ("finalprice", "finalunitprice", "declaredprice",
-                         "declareprice", "finaluprice", "amendedprice",
-                         "final单价", "申报单价"),
-    "final_line_total": ("finalamount", "finaltotal", "declaredamount",
-                         "declaredtotal", "finallinetotal", "amendedamount",
-                         "finalamounttotal", "申报金额", "final总价"),
-    "fee_allocated": ("allocatedfee", "feeallocated", "allocatedamount",
-                      "freightallocated", "allocatedcharge", "分摊费用"),
 }
 
-# kit_allocated_final_v1 已批准策略版本（P2.4）。策略只在确定性公式证据
-# 完整时启用；证据不足保留 INVOICE_SHEET_CONFLICT/AUXILIARY_AMOUNT_CONFLICT
-# 阻断并报告，绝不按总额巧合放行。
+# kit_allocated_final_v1 已批准策略版本（P2.4）。M/N/O/P 辅助列无标题，
+# 不按别名/固定字母定位：由 final_formula.locate_final_chain 按受限公式
+# 链语义定位（M=L_r/L_total×fee、N=J+M、O=ROUND(N/qty,2)、P=qty×O），
+# 常数/未知函数/无缓存/坏引用/跨表一律不构成证据。证据不足保留
+# AUXILIARY_AMOUNT_CONFLICT/ALLOCATED_FINAL_INSUFFICIENT 阻断并报告，
+# 绝不按总额巧合放行。
 ALLOCATED_FINAL_POLICY = "kit_allocated_final_v1"
 ALLOCATED_FINAL_POLICY_VERSION = 1
-_FINAL_FIELDS = ("final_unit_price", "final_line_total", "fee_allocated")
 
 # 发票明细语义字段（主表头行 + 次表头行）
 _INVOICE_FIELDS = ["kit_no", "hs_code_titled", "coo", "part_code",
@@ -434,6 +427,7 @@ class _InvoiceParse:
     columns: dict = field(default_factory=dict)
     supplementary: dict = field(default_factory=dict)
     final_columns: dict = field(default_factory=dict)
+    final_chain_reasons: list = field(default_factory=list)
     invoice_no: Optional[str] = None
     invoice_source: Optional[Source] = None
     records: list = field(default_factory=list)
@@ -464,6 +458,7 @@ class _InvoiceParse:
                               for name, col in sorted(self.supplementary.items())},
             "final_columns": {name: column_letter(col)
                               for name, col in sorted(self.final_columns.items())},
+            "final_chain_reasons": self.final_chain_reasons,
             "allocated_final": self.allocated,
             "invoice_no": self.invoice_no,
             "record_count": len(self.records),
@@ -507,7 +502,7 @@ class _InvoiceParse:
             }
             for name in ("original_unit_price", "original_line_total",
                          "final_unit_price", "final_line_total",
-                         "fee_allocated"):
+                         "fee_allocated", "amended_line_total"):
                 item[name] = _value_dec(r.fields.get(name))
             records.append(item)
         return records
@@ -771,70 +766,48 @@ def _check_region_contract(region: dict, *, filename: str, sheet: str,
 
 # ---------------------------------------------------------------------------
 # kit_allocated_final_v1：最终申报价列定位与确定性公式证据评估
+#
+# M/N/O/P 辅助列无标题：不按别名/固定字母定位，由
+# final_formula.locate_final_chain 按受限公式链语义定位（绝不 eval 任意
+# 公式）；定位只发生在发票页结构可信（表头/补充列/合计行齐备）之后。
 # ---------------------------------------------------------------------------
-
-
-def _match_final_columns(ws, aliases: dict, header_row: int,
-                         subheader_row: Optional[int]) -> tuple[dict, list]:
-    """按别名在主/次表头行定位最终申报价语义列。
-
-    返回 (columns, ambiguous)。只接受三列各自唯一命中；缺失或歧义都交给
-    调用方决定（缺失列回落辅助金额冲突路径，歧义即结构阻断）。
-    """
-    columns: dict = {}
-    ambiguous: list = []
-    for row in ([subheader_row, header_row] if subheader_row else [header_row]):
-        if not row:
-            continue
-        cols, amb = _match_row_fields(ws, row, aliases, list(_FINAL_FIELDS))
-        for name, col in cols.items():
-            columns.setdefault(name, col)
-        for name, col in amb:
-            if name not in ambiguous:
-                ambiguous.append(name)
-        if len(columns) == len(_FINAL_FIELDS):
-            break
-    return columns, ambiguous
-
-
-def _formula_cross_sheet(ws_formula, row: int, col: int) -> bool:
-    """公式证据复核：最终申报价公式不得跨表引用（跨表证据不足即阻断）。"""
-    try:
-        value = ws_formula.cell(row, col).value
-    except Exception:  # pragma: no cover - 只读接口异常不应中断整票
-        return False
-    return isinstance(value, str) and value.startswith("=") and "!" in value
 
 
 def _round2(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _evaluate_allocated_final(*, info, ws, ws_f, first_row: int,
-                              last_row: int, columns: dict,
-                              fee_amount_sum: Decimal,
-                              detail_amount_sum: Decimal,
-                              detail_net_sum: Decimal,
+def _evaluate_allocated_final(*, info, ws, fee_amount_sum: Decimal,
                               per_row: dict, filename: str, sheet: str,
                               issues: list) -> Optional[dict]:
-    """kit_allocated_final_v1 策略评估（值 + 公式证据，绝不只看总额巧合）。
+    """kit_allocated_final_v1 策略评估（值 + 受限公式链证据）。
+
+    列定位已由 final_formula.locate_final_chain 完成（M/N/O/P 四角色列
+    公式链完整、逐行匹配、无多匹配、无跨表/未知函数/无缓存）；本评估
+    独立复核数值口径（绝不以公式字符串或总额巧合为唯一证明）：
+
+    - 每行 N == J + M、O == ROUND(N/qty, 2)、P == qty × O；
+    - 每行 M == fee × L_r / L_total（行净重比例逐行核对，不只核对合计）；
+    - ΣM == 费用合计（费用恰好分摊一次）；合计行 ΣM/ΣP 单元格（若有值）
+      也逐一核对；ΣJ + fee == TOTAL 行金额（amount_consistent）已在
+      上游独立核对；
+    - 数量一律取语义总数量列（绝不使用每套数量）。
 
     全部通过返回 allocated 证据包；任一不过返回 None 并由调用方登记阻断。
-    费用恰好一次：Σ(J) + fee_total == TOTAL 行金额（amount_consistent）
-    已在上游独立核对；本评估复核每行 O == ROUND((J+M)/qty, 2)、
-    P == qty×O、ΣM == fee_total（显式分摊列）或按行净重比例（公式证据），
-    数量一律取语义总数量列（绝不使用每套数量）。
     """
     final_cols = info.final_columns
-    fee_col = final_cols.get("fee_allocated")
     fu_col = final_cols["final_unit_price"]
     fl_col = final_cols["final_line_total"]
     reasons: list[str] = []
     original_total = Decimal("0")
     final_total = Decimal("0")
-    fee_total = Decimal("0")
     fee_col_sum = Decimal("0")
     rows_out: dict = {}
+
+    if info.total_net is None or info.total_net <= 0:
+        reasons.append("TOTAL 行总净重缺失，无法核对分摊比例")
+    if fee_amount_sum <= 0:
+        reasons.append("无费用行（费用合计必须为正才属于费用分摊策略）")
 
     for record in info.records:
         row = record.row_index
@@ -844,62 +817,71 @@ def _evaluate_allocated_final(*, info, ws, ws_f, first_row: int,
         original_price = values.get("unit_price")
         original_total_price = values.get("total_price")
         net_weight = values.get("net_weight")
+        fee = values.get("fee_allocated")
+        amended = values.get("amended_line_total")
         fu = values.get("final_unit_price")
         fl = values.get("final_line_total")
-        fee = values.get("fee_allocated")
         if qty is None or original_price is None or original_total_price is None:
             reasons.append(f"{part_code}: 原值缺失")
             continue
-        if fu is None or fl is None:
-            reasons.append(f"{part_code}: 最终申报价/金额缺失")
-            continue
-        if _formula_cross_sheet(ws_f, row, fu_col) or \
-                _formula_cross_sheet(ws_f, row, fl_col) or \
-                (fee_col and _formula_cross_sheet(ws_f, row, fee_col)):
-            reasons.append(f"{part_code}: 最终价公式跨表引用，证据不足")
+        if fee is None or amended is None or fu is None or fl is None:
+            reasons.append(f"{part_code}: 最终申报价链数值缺失（公式缓存"
+                           "缺失或空单元格）")
             continue
         original_total += original_total_price
         final_total += fl
+        fee_col_sum += fee
+        row_ok = True
+        # N = J + M（逐行独立核对）
+        if not _price_equal(original_total_price + fee, amended):
+            reasons.append(
+                f"{part_code}: amended 行总价 {amended} ≠ 行总价"
+                f"{original_total_price}+分摊{fee}")
+            row_ok = False
+        # M = fee × L_r / L_total（行净重比例逐行核对，不只核对合计）
+        if info.total_net is not None and info.total_net > 0:
+            expected_fee = fee_amount_sum * net_weight / info.total_net \
+                if net_weight is not None else None
+            if expected_fee is None or not decimals_close(
+                    fee, expected_fee, max_dp=MAX_DP_PRICE):
+                reasons.append(
+                    f"{part_code}: 分摊 {fee} ≠ 费用{fee_amount_sum}×行净重"
+                    f"{net_weight}/总净重{info.total_net}")
+                row_ok = False
+        # O = ROUND(N/qty, 2)（独立重算，不以公式字符串为唯一证明）
+        if not _price_equal(_round2(amended / qty), fu):
+            reasons.append(
+                f"{part_code}: 最终单价 {fu} ≠ ROUND(({amended})/{qty}, 2)")
+            row_ok = False
         # P = qty × O（逐行独立核对）
         if not _price_equal(qty * fu, fl):
             reasons.append(
                 f"{part_code}: 最终行金额 {fl} ≠ 总数量{qty}×最终单价{fu}")
-            continue
-        # 费用分摊：显式列优先，否则按行净重/总净重比例（公式证据）
-        if fee is not None:
-            fee_col_sum += fee
-            expected_fee = fee
-        else:
-            if net_weight is None or detail_net_sum <= 0:
-                reasons.append(f"{part_code}: 无分摊列且净重证据不足")
-                continue
-            expected_fee = fee_amount_sum * net_weight / detail_net_sum
-        # O = ROUND((J+M)/qty, 2)（独立重算，不以公式字符串为唯一证明）
-        if not _price_equal(_round2((original_total_price + expected_fee) / qty),
-                            fu):
-            reasons.append(
-                f"{part_code}: 最终单价 {fu} ≠ ROUND((行总价{original_total_price}"
-                f"+分摊{expected_fee})/{qty}, 2)")
-            continue
-        if fee is not None:
-            fee_total += fee
-        rows_out[row] = {
-            "final_unit_price": fu, "final_line_total": fl,
-            "fee_allocated": fee if fee is not None else expected_fee,
-        }
+            row_ok = False
+        if row_ok:
+            rows_out[row] = {
+                "final_unit_price": fu, "final_line_total": fl,
+                "fee_allocated": fee, "amended_line_total": amended,
+            }
 
     if not reasons:
-        if fee_col is not None and not decimals_close(fee_col_sum,
-                                                      fee_amount_sum,
-                                                      max_dp=MAX_DP_PRICE):
+        if not decimals_close(fee_col_sum, fee_amount_sum,
+                              max_dp=MAX_DP_PRICE):
             reasons.append(f"分摊列合计 {fee_col_sum} ≠ 费用合计 "
                            f"{fee_amount_sum}（费用重复或漏加）")
-        if fee_amount_sum <= 0 and fee_col is None:
-            reasons.append("无费用行且无分摊列，不属于费用分摊策略")
-        if fee_col is None:
-            # 无显式分摊列：费用经比例分摊，总额仍须恰好一次。
-            fee_total = fee_amount_sum
-        expected_final = original_total + fee_amount_sum
+        # 合计行链列单元格（若写有数值）：ΣM 须等于费用合计、ΣP 须等于
+        # 明细 ΣP；写错即阻断（绝不放过自平衡假账）。
+        if info.total_row:
+            for role, expected, label in (
+                    ("fee_allocated", fee_amount_sum, "ΣM"),
+                    ("final_line_total", final_total, "ΣP")):
+                value = to_decimal(
+                    ws.cell(info.total_row, final_cols[role]).value)
+                if value is None:
+                    continue
+                if not decimals_close(value, expected, max_dp=MAX_DP_PRICE):
+                    reasons.append(
+                        f"合计行 {label} 单元格 {value} ≠ {expected}")
         if not info.amount_consistent:
             reasons.append("原明细+费用合计与 TOTAL 行不一致（费用不能"
                            "确认恰好一次）")
@@ -1050,23 +1032,6 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
     if not info.supplementary:
         info.structure_ok = False
 
-    # kit_allocated_final_v1：最终申报价语义列（别名定位，不固定字母）。
-    # 只有最终单价与最终行金额两列都唯一命中才进入策略评估；歧义即结构
-    # 阻断，单列缺失回落辅助金额冲突路径（不猜测口径）。
-    info.final_columns, final_ambiguous = _match_final_columns(
-        ws, aliases, resolution.header_row, resolution.subheader_row)
-    if final_ambiguous:
-        issues.append(Issue(
-            code="FINAL_PRICE_COLUMNS_AMBIGUOUS",
-            message=f"发票页 {sheet} 的最终申报价列存在多候选："
-                    f"{final_ambiguous}，不能猜测采用哪一列",
-            sources=[_source(filename, sheet)],
-            required_action="请确认最终申报价/金额/分摊费用列唯一后重发",
-        ))
-        info.structure_ok = False
-    allocated_candidate = bool(info.final_columns.get("final_unit_price")) \
-        and bool(info.final_columns.get("final_line_total"))
-
     # 合计行：TOTAL AMOUNT (IN WORDS) 是前缀锚点，J/L 有值才采用
     total_row, total_error = select_total_row(
         ws, resolution.subheader_row or resolution.header_row,
@@ -1124,6 +1089,40 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
     supp = info.supplementary
     first_row = (resolution.subheader_row or resolution.header_row) + 1
     last_row = min(total_row - 1, first_row + SCAN_ROW_LIMIT - 1)
+
+    # kit_allocated_final_v1：M/N/O/P 无标题辅助列按受限公式链语义定位
+    # （绝不固定字母、绝不 eval 任意公式；常数/未知函数/无缓存/坏引用/
+    # 跨表一律不构成证据）。四角色列全部唯一命中才进入策略评估；多匹配
+    # 即结构阻断；链不完整时明细行的未知数值列由下方
+    # ALLOCATED_FINAL_INSUFFICIENT 显式阻断（不猜测口径）。
+    detail_rows = [
+        row for row in range(first_row, last_row + 1)
+        if _clean_text(ws.cell(row, columns["part_code"]).value) != ""]
+    fee_cells = [
+        (row, columns["total_price"])
+        for row in range(first_row, last_row + 1)
+        if _clean_text(ws.cell(row, columns["part_code"]).value) == ""
+        and to_decimal(ws.cell(row, columns["total_price"]).value) is not None]
+    chain = locate_final_chain(
+        ws_v=ws, ws_f=ws_f, detail_rows=detail_rows,
+        qty_col=columns["qty"], total_price_col=columns["total_price"],
+        net_weight_col=columns["net_weight"], total_row=total_row,
+        fee_cells=fee_cells,
+        excluded_cols=set(columns.values()) | set(supp.values()))
+    allocated_candidate = chain["columns"] is not None
+    if allocated_candidate:
+        info.final_columns = chain["columns"]
+    else:
+        info.final_chain_reasons = chain["reasons"]
+    if chain["ambiguous"]:
+        issues.append(Issue(
+            code="FINAL_PRICE_COLUMNS_AMBIGUOUS",
+            message=f"发票页 {sheet} 的最终申报价公式链存在多候选列："
+                    f"{chain['ambiguous']}，不能猜测采用哪一列",
+            sources=[_source(filename, sheet)],
+            required_action="请确认最终申报价/金额/分摊费用列唯一后重发",
+        ))
+        info.structure_ok = False
 
     def cell_src(col: int, row: int) -> Source:
         return _source(filename, sheet, f"{column_letter(col)}{row}", row)
@@ -1219,9 +1218,9 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
         row_values = {"qty": qty, "unit_price": price,
                       "total_price": total_price, "net_weight": net_weight}
         if allocated_candidate:
-            # 最终申报价列逐行取值（语义总数量列 qty 绝不退化为每套数量）。
+            # 最终申报价链逐行取值（语义总数量列 qty 绝不退化为每套数量）。
             for name in ("final_unit_price", "final_line_total",
-                         "fee_allocated"):
+                         "fee_allocated", "amended_line_total"):
                 col = info.final_columns.get(name)
                 if not col:
                     row_values[name] = None
@@ -1459,31 +1458,49 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
         _check(issues, info, RULE_KIT_INVOICE_AUX, None, False,
                f"{coordinate}={value} vs T'Price合计={info.total_amount}")
 
-    # kit_allocated_final_v1 策略评估：确定性公式/数值证据完整才启用；
-    # 证据不足登记 ALLOCATED_FINAL_INSUFFICIENT 阻断（原/最终总额与差异
-    # 只在启用后记录，绝不按总额巧合放行）。
+    if not allocated_candidate and detail_rows:
+        # 公式链不完整但明细行存在未知数值列或未知公式列：辅助金额口径
+        # 未判定，显式阻断（绝不静默忽略，也绝不猜测哪列是最终申报价；
+        # 无缓存公式同样构成未判定证据，绝不放行）。
+        unknown_cols: set = set()
+        for row in detail_rows:
+            for col in range(1, ws.max_column + 1):
+                if col in known_cols:
+                    continue
+                if to_decimal(ws.cell(row, col).value) is not None \
+                        or _is_formula(ws_f, row, col):
+                    unknown_cols.add(col)
+        if unknown_cols:
+            coordinates = ", ".join(
+                f"{column_letter(col)}{detail_rows[0]}"
+                for col in sorted(unknown_cols))
+            issues.append(Issue(
+                code="ALLOCATED_FINAL_INSUFFICIENT",
+                message=f"发票页 {sheet} 明细行存在未判定口径的辅助数值列"
+                        f"（{coordinates} 等），且最终申报价公式链不完整："
+                        f"{info.final_chain_reasons}；未采用最终价口径，"
+                        "保持阻断",
+                sources=[_source(filename, sheet)],
+                required_action="请人工确认辅助列含义，或补齐公式链 "
+                                "M=L/L总×费用、N=J+M、O=ROUND(N/数量,2)、"
+                                "P=数量×O 后重发",
+            ))
+
+    # kit_allocated_final_v1 策略评估：受限公式链 + 数值口径全部通过
+    # 才启用；证据不足登记 ALLOCATED_FINAL_INSUFFICIENT 阻断（原/最终
+    # 总额与差异只在启用后记录，绝不按总额巧合放行）。
     if allocated_candidate and total_row and info.records:
-        detail_amount_sum = Decimal("0")
-        detail_net_sum = Decimal("0")
-        for record in info.records:
-            detail_amount_sum += _value_dec(record.fields.get("total_price")) \
-                or Decimal("0")
-            detail_net_sum += _value_dec(record.fields.get("net_weight")) \
-                or Decimal("0")
         info.allocated = _evaluate_allocated_final(
-            info=info, ws=ws, ws_f=ws_f, first_row=first_row,
-            last_row=last_row, columns=columns,
-            fee_amount_sum=fee_amount_sum,
-            detail_amount_sum=detail_amount_sum,
-            detail_net_sum=detail_net_sum,
+            info=info, ws=ws, fee_amount_sum=fee_amount_sum,
             per_row=per_row_final, filename=filename, sheet=sheet,
             issues=issues)
         if info.allocated:
             # 记录字段切换：unit_price 采用最终申报单价 O（ledger H 写最终
-            # 单价，总价列保持空）；原 I/J 与 O/P/分摊费用全部留痕。
+            # 单价，总价列保持空）；原 I/J 与 M/N/O/P 全部留痕。
             fu_col = info.final_columns["final_unit_price"]
             fl_col = info.final_columns["final_line_total"]
-            fee_col = info.final_columns.get("fee_allocated")
+            fee_col = info.final_columns["fee_allocated"]
+            n_col = info.final_columns["amended_line_total"]
             for record in info.records:
                 values = info.allocated["rows"].get(record.row_index)
                 if not values:
@@ -1491,6 +1508,7 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
                 fu = values["final_unit_price"]
                 fl = values["final_line_total"]
                 fee = values["fee_allocated"]
+                amended = values["amended_line_total"]
                 original_price = record.fields["unit_price"]
                 record.fields["original_unit_price"] = original_price
                 record.fields["unit_price"] = FieldValue(
@@ -1502,9 +1520,9 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
                 record.fields["final_line_total"] = FieldValue(
                     fl, fl, cell_src(fl_col, record.row_index))
                 record.fields["fee_allocated"] = FieldValue(
-                    fee, fee,
-                    cell_src(fee_col, record.row_index) if fee_col
-                    else cell_src(fu_col, record.row_index))
+                    fee, fee, cell_src(fee_col, record.row_index))
+                record.fields["amended_line_total"] = FieldValue(
+                    amended, amended, cell_src(n_col, record.row_index))
 
     info.valid = bool(
         info.structure_ok and info.identity_ok and info.region_ok

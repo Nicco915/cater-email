@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
-from decimal import Decimal
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import openpyxl
@@ -79,6 +82,83 @@ def _dec(value) -> Decimal:
     return Decimal(str(value))
 
 
+def _canonical_final(parts: list[dict], *, fee_amount="10",
+                     first_row: int = 12) -> dict:
+    """生成 kit_allocated_final_v1 规范公式链（M/N/O/P 无标题辅助列）。
+
+    公式串与缓存值都在测试侧按用户批准口径独立重算（M=L/L总×fee、
+    N=J+M、O=ROUND(N/数量,2)、P=数量×O），绝不复用被测实现。
+    反例测试在本 spec 上改写（常数化/去缓存/错比/跨表/未知函数等）。
+    """
+    fee = _dec(fee_amount)
+    qtys = [_dec(p["qty_per_set"]) * _dec(p["sets"]) for p in parts]
+    nets = [_dec(p["unit_weight"]) * q for p, q in zip(parts, qtys)]
+    amounts = [_dec(p["unit_price"]) * q for p, q in zip(parts, qtys)]
+    net_total = sum(nets)
+    fee_row = first_row + len(parts)
+    total_row = fee_row + 1
+    rows = []
+    cached = []
+    for i, r in enumerate(range(first_row, fee_row)):
+        m = fee * nets[i] / net_total
+        n = amounts[i] + m
+        o = (n / qtys[i]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        p_total = qtys[i] * o
+        rows.append({
+            "m": f"=L{r}/L${total_row}*$J${fee_row}",
+            "n": f"=J{r}+M{r}",
+            "o": f"=ROUND(N{r}/H{r},2)",
+            "p": f"=H{r}*O{r}",
+        })
+        cached.append({"m": str(m), "n": str(n), "o": str(o),
+                       "p": str(p_total)})
+    final_total = sum(_dec(c["p"]) for c in cached)
+    total = {
+        "m": (f"=SUM(M{first_row}:M{fee_row - 1})", str(fee)),
+        "p": (f"=SUM(P{first_row}:P{fee_row - 1})", str(final_total)),
+    }
+    return {"rows": rows, "cached": cached, "total": total,
+            "fee_row": fee_row, "total_row": total_row}
+
+
+def _inject_cached_values(path: Path, sheet_title: str,
+                          cached: dict[str, str]) -> None:
+    """把公式缓存值注入 xlsx（openpyxl 不能同时保存公式与缓存值）。
+
+    真实 Excel 文件由 Excel 计算并写入 <v> 缓存；合成 fixture 用相同的
+    xlsx 结构（<c><f/><v/></c>）补写，data_only 读取即可拿到缓存值。
+    """
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    with zipfile.ZipFile(path) as zf:
+        payload = {name: zf.read(name) for name in zf.namelist()}
+    rel_targets = {rel.get("Id"): rel.get("Target")
+                   for rel in ET.fromstring(payload["xl/_rels/workbook.xml.rels"])}
+    sheet_target = None
+    sheets = ET.fromstring(payload["xl/workbook.xml"]).find(
+        f"{{{ns_main}}}sheets")
+    for sheet in sheets:
+        if sheet.get("name") == sheet_title:
+            target = rel_targets[sheet.get(f"{{{ns_rel}}}id")].lstrip("/")
+            sheet_target = target if target.startswith("xl/") \
+                else "xl/" + target
+            break
+    assert sheet_target, f"sheet {sheet_title!r} not found in workbook"
+    xml_text = payload[sheet_target].decode("utf-8")
+    for ref, value in cached.items():
+        pattern = re.compile(
+            r'(<c r="' + ref + r'"[^>]*>)(<f[^>]*>.*?</f>)'
+            r'(?:<v\s*/>|<v></v>)?(</c>)')
+        xml_text, count = pattern.subn(
+            lambda m: m.group(1) + m.group(2) + f"<v>{value}</v>" + m.group(3),
+            xml_text)
+        assert count == 1, f"cell {ref} formula not found for cache injection"
+    payload[sheet_target] = xml_text.encode("utf-8")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in payload.items():
+            zf.writestr(name, data)
+
+
 def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
                          fee_amount="10", aux_total=None,
                          row_overrides: dict | None = None,
@@ -87,9 +167,10 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
     """按真实 Health Care Kit 发票页结构写一张合成表。
 
     返回 (line_amount, line_net)，供箱单/断言使用。``final``（可选）为
-    kit_allocated_final_v1 最终申报价列（N/O/P：申报单价/申报金额/
-    分摊费用），``rows`` 与 parts 一一对应，键 fu/fl/fee 任一可为 None
-    （写空单元格，用于证据不足反例）。
+    kit_allocated_final_v1 最终申报价公式链 spec（``_canonical_final``
+    生成，反例可改写）：M/N/O/P 无标题辅助列写公式串（键 m/n/o/p，
+    None 写空单元格）；``cached``/``total`` 的缓存值在保存后由
+    ``build_kit_workbook`` 注入 xlsx。
     """
     ws["G6"] = f"INVOICE NO.: {invoice_no}\n\nPRICE EFF DATE: NOV 03, 2026"
     headers = ["Health Care Kit No", "CHN HS Code", "COO",
@@ -103,10 +184,6 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
     ws["Q11"] = "HS"
     ws["R11"] = "中文品名"
     ws["S11"] = "申报要素"
-    if final is not None:
-        ws.cell(10, 14).value = final.get("fu_header", "申报单价")
-        ws.cell(10, 15).value = final.get("fl_header", "申报金额")
-        ws.cell(10, 16).value = final.get("fee_header", "分摊费用")
 
     row = 12
     line_amount = Decimal("0")
@@ -144,10 +221,10 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
         ws.cell(row, 19).value = part["spec"]
         if final is not None:
             spec_final = final["rows"][index]
-            for col, key in ((14, "fu"), (15, "fl"), (16, "fee")):
-                value = spec_final.get(key)
-                ws.cell(row, col).value = None if value is None \
-                    else float(_dec(value))
+            for col, key in ((13, "m"), (14, "n"), (15, "o"), (16, "p")):
+                formula = spec_final.get(key)
+                if formula is not None:
+                    ws.cell(row, col).value = formula
         line_amount += total
         line_net += net
         row += 1
@@ -166,10 +243,13 @@ def _write_invoice_sheet(ws, parts: list[dict], invoice_no: str, *,
         "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
     ws.cell(total_row, 10).value = float(line_amount)
     ws.cell(total_row, 12).value = float(line_net)
-    if final is not None and final.get("total_fl") is not None:
-        ws.cell(total_row, 15).value = float(_dec(final["total_fl"]))
+    if final is not None and final.get("total"):
+        for key, col in (("m", 13), ("p", 16)):
+            spec = final["total"].get(key)
+            if spec is not None:
+                ws.cell(total_row, col).value = spec[0]
     if aux_total is not None:
-        ws.cell(total_row, 16).value = float(_dec(aux_total))
+        ws.cell(total_row, 20).value = float(_dec(aux_total))
     return line_amount, line_net
 
 
@@ -286,8 +366,9 @@ def build_kit_workbook(path: Path, *, parts=None, invoice_no="CQLTEST261101ABC",
                        order_code="QM99", final=None) -> Path:
     """构造一份合成的 Health Care Kit 工作簿（可只写部分区域）。
 
-    ``final`` 传入时发票页写 kit_allocated_final_v1 最终申报价列；
-    两个发票页只给首页写最终列（第二页无最终列，用于跨页核对路径）。
+    ``final`` 传入时发票页首页写 kit_allocated_final_v1 无标题公式链
+    （M/N/O/P）并在保存后注入公式缓存值；第二页无最终列，用于跨页
+    核对路径。
     """
     parts = copy.deepcopy(parts or DEFAULT_PARTS)
     wb = Workbook()
@@ -325,6 +406,19 @@ def build_kit_workbook(path: Path, *, parts=None, invoice_no="CQLTEST261101ABC",
         bl = wb.create_sheet(BL_SHEET)
         _write_bl_sheet(bl, bl_invoice_no or invoice_no)
     wb.save(path)
+    if final is not None and write_invoice:
+        cached: dict[str, str] = {}
+        for index, values in enumerate(final.get("cached") or []):
+            r = 12 + index
+            for key, col in (("m", "M"), ("n", "N"), ("o", "O"), ("p", "P")):
+                if key in values and final["rows"][index].get(key) is not None:
+                    cached[f"{col}{r}"] = values[key]
+        total_row = 12 + len(parts) + (1 if fee_amount is not None else 0)
+        for key, col in (("m", "M"), ("p", "P")):
+            spec = (final.get("total") or {}).get(key)
+            if spec is not None:
+                cached[f"{col}{total_row}"] = spec[1]
+        _inject_cached_values(path, invoice_sheets[0], cached)
     return path
 
 
