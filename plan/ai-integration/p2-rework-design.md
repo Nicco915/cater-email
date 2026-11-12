@@ -1,0 +1,11 @@
+# P2返工设计审核
+
+worker方案msg_9f4aef9b4d63：parts profile v3只作用parts、实际映射记录进入writer；server stage IDs原子确认；精确source review复核；无标题受限公式依赖图；CLI确认与Web审查表单。方向通过，以下约束已反馈。
+
+返工方案方向通过，可按里程碑实施；这仍是未完成P2的Claude续接，P3以后DeepSeek。补齐以下衔接，避免新一轮接口假闭环：
+1 profile新增target_kind/ticket_required/ticket_scalars等所有影响执行语义的键，必须纳入profile_definition_digest（现函数只摘取固定旧字段）；版本pin与定义摘要都验证。测试修改其中任一项但版本不变也应拒绝旧确认重放。
+2 ticket scalars不能为凑e2e而直接相信candidate预览总值或HTTP数值。invoice_no/gross_weight/packages须来源于本票已确认区域、可重提并核对的证据引用；若规则模板需支持锚点/单元格选择器，设计为受限声明式、唯一定位、范围绑定，不能允许任意表达式/路径。跨区域标量不应被错当跨行detail join，也不能绕过票域/行覆盖/来源追溯。原P1 API签名不变不代表数据契约无需文档测试。
+3 server-owned staged IDs确认时要在同一事务复核当前plan/fingerprint、candidate、实际源hash、规则状态/适用拒绝条件及pins、完整server验证证据，再原子采用/建票。stage之后停用/替代规则如何处理要明确：未确认不得套新规则/静默过期，已确认重试不得被后续停用影响。阶段失败全部零写，保持无关票不变。
+4 新增server stage字段要有真正增量迁移和升级测试（检查已运行migration16的库也能安全升级，不只改CREATE TABLE文本），历史不完整stage记录需明确失效/重stage，不能伪造验证。审批每次理由和拒绝理由均保存，实际DB rowcount复核避免并发双采用。
+5 split_preview与正式解析共享定位器是正确方向，但保留原/最终金额两个事实及舍入差，不能改一份总额掩盖原发票。无标题公式链按本次已确认业务语义验证，每行分摊比例与Σfee都核，常数或未知/跨表公式不允许自己凑等式通行。
+先完成基础修复和公开入口到实际Excel的真实链路证据。普通实现自主，不需等我另批；业务新歧义ask。
