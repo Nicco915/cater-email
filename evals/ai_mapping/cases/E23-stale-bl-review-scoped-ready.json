@@ -331,7 +331,16 @@
         "metric": "trace_gap",
         "reason": "The accepted review must bind actor, exact region, plan, fingerprint and source hash."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-2301",
+          "row_identity": "CI-For Dealer (2)!20"
+        }
+      ]
+    }
   },
   "reasoning": [
     "The old BL invoice is a residue, not current identity. A scoped acknowledgement may make that specific check non-blocking without changing the final invoice or any other value.",

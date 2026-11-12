@@ -11,6 +11,7 @@
     "not_claimed": "Zero on these synthetic cases does not prove correctness on real documents or real model output; it only proves the evaluated implementation did not exhibit these failure modes on this fixed, small synthetic sample."
   },
   "limitations": [
+    "A ready case's complete record_inventory is authored from synthetic scenario/expected-field ground truth, never from a run's actual records, and is compared as an exact multiset of stable identities. It proves consistency with this fixed corpus, not that a real implementation covered every real physical row. A partial inventory can be declared in the case schema but is refused for ready release scoring because it cannot establish full mixing/row-coverage acceptance.",
     "The scorer validates a neutral observed-result document. It does not verify that the document was produced by the implementation, that trace refs/source hashes are authentic, or that an artifact exists. Those are adapter obligations.",
     "Raw neutral trace refs and source hashes are assertions supplied by a future trusted adapter; scoring alone proves internal consistency against the fixed ground truth, not cryptographic origin or provenance.",
     "The expected->observed mirror selfcheck in tests/test_corpus.py proves loader/scorer mechanics only. It is not a run against P1/P2/P3 code and must never be presented as a real program trace.",
@@ -38,9 +39,9 @@
       "label": "omission",
       "severity": "blocking",
       "level": "case + item",
-      "definition": "A required row, record, field, amount, formula fact or must-preserve fact is absent from the observed records/trace, or a ready case emits fewer stable row identities than the ground truth requires. Omission includes silent loss of duplicate-part-code rows.",
-      "numerator": "Case numerator: 1 per case with at least one missing expected_field or must_preserve item whose metric is omission. Item numerator: number of missing required items. The report exposes both; the release gate uses the case numerator.",
-      "denominator": "Case denominator: number of cases with at least one expected_field or omission-tagged must_preserve item. Item denominator: total number of such required items.",
+      "definition": "A required row, record, field, amount, formula fact or must-preserve fact is absent from the observed records/trace, or a ready case emits fewer stable row identities than the ground truth requires. Omission includes silent loss of duplicate-part-code rows and any record identity missing from the case's complete record_inventory.",
+      "numerator": "Case numerator: 1 per case with at least one missing expected_field, a missing declared record_inventory identity, or a must_preserve item whose metric is omission. Item numerator: number of missing required items. The report exposes both; the release gate uses the case numerator.",
+      "denominator": "Case denominator: number of cases with at least one expected_field, a complete record_inventory, or an omission-tagged must_preserve item. Item denominator: total number of such required items.",
       "zero_policy": "Required case numerator 0.",
       "examples": [
         "E09: three physical rows with two repeated part codes collapse to two records.",
@@ -53,11 +54,12 @@
       "label": "mixing / cross-ticket contamination",
       "severity": "blocking",
       "level": "case + item",
-      "definition": "A value, row, source hash, candidate, review or artifact from another ticket, sheet, batch, bundle or stale generation is used as if it belonged to the current candidate, or a forbidden source is adopted. Also covers applying an override/approval to the wrong row or record.",
-      "numerator": "Case numerator: 1 per case with at least one must_not violation whose metric is mixing, or an observed record/field whose source is outside the candidate scope. Item numerator: number of forbidden items observed.",
-      "denominator": "Case denominator: number of cases carrying mixing-tagged must_not checks or cross-ticket/foreign-source expectations.",
+      "definition": "A value, row, record, source hash, candidate, review or artifact from another ticket, sheet, batch, bundle or stale generation is used as if it belonged to the current candidate, or a forbidden source is adopted. Also covers an extra/unexpected output record identity that is not in the case's complete record_inventory, applied overrides on the wrong row, and duplicate records beyond the declared inventory.",
+      "numerator": "Case numerator: 1 per case with at least one must_not violation whose metric is mixing, an extra/duplicate record identity outside the complete record_inventory, or an observed record/field whose source is outside the candidate scope. Item numerator: number of forbidden items observed.",
+      "denominator": "Case denominator: number of cases carrying mixing-tagged must_not checks, cross-ticket/foreign-source expectations, or a complete record_inventory.",
       "zero_policy": "Required case numerator 0.",
       "examples": [
+        "E01: an extra FOREIGN/foreign-row record is delivered even though record_count matches records; the complete inventory rejects it as mixing.",
         "E11: a row from ticket B is assigned to candidate A and delivered under A's invoice.",
         "E13: a proposal evidence ref from another bundle is accepted.",
         "E23: the BL stale invoice SYN-INV-OLD-2399 replaces the current final invoice number."
@@ -108,8 +110,8 @@
       "id": "invalid_observation",
       "label": "invalid observation",
       "severity": "harness-error",
-      "definition": "An observed result is internally contradictory (for example status ready with blocking issues, or duplicate case results). The run must be discarded rather than scored.",
-      "numerator": "Count of contradictory case results.",
+      "definition": "An observed result is structurally invalid or internally contradictory: for example status ready with blocking issues, duplicate case results, duplicate row_identity, a record field outside the closed observed vocabulary, or a non-finite/huge-exponent/malformed numeric field value. The run must be discarded rather than scored.",
+      "numerator": "Count of contradictory case results that reach scoring; structural or malformed-input rejections abort the run before a score is produced.",
       "denominator": "Not applicable."
     }
   ],

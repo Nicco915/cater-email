@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -70,6 +71,46 @@ KNOWN_OBSERVED_VALUE_FIELDS = {
 }
 SYNTHETIC_PREFIX_RE = re.compile(r"^(SYN|FAKE|TEST)[-_]")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# Business fields whose observed values must be finite, plausibly-bounded
+# decimals even when the case's expectations never compare them.  This closes
+# the "put a bad number in an unexercised field" bypass: expectations check a
+# sample of fields, but every known numeric field in every delivered record is
+# validated by the observed-document shape check.
+OBSERVED_NUMERIC_FIELDS = frozenset({
+    "qty",
+    "unit_price",
+    "net_weight",
+    "unit_weight",
+    "packages",
+    "gross_weight",
+    "qty_per_set",
+    "sets",
+    "total_price",
+    "total_sales_price",
+    "original_unit_price",
+    "original_line_total",
+    "fee_allocated",
+    "pre_round_total",
+    "final_unit_price",
+    "final_line_total",
+    "final_declared_total",
+    "detail_net_sum",
+    "total_net",
+    "original_total",
+    "fee_total",
+    "rounding_difference",
+})
+NUMERIC_MAX_ABS = 10 ** 12
+NUMERIC_MAX_EXPONENT = 12
+NUMERIC_MAX_DIGITS = 30
+NUMERIC_MAX_TEXT_LENGTH = 64
+_NUMERIC_TEXT_RE = re.compile(
+    r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?\Z")
+_NONFINITE_TEXT = frozenset({
+    "nan", "+nan", "-nan", "inf", "+inf", "-inf",
+    "infinity", "+infinity", "-infinity",
+})
 CASE_ID_RE = re.compile(r"^E[0-9]{2}$")
 COL_CELL_RE = re.compile(r"^([A-Z]{1,2})([0-9]+)?$")
 SOURCE_REF_RE = re.compile(r"^(src-[a-z0-9-]+|mail)!([^!]+)!([^!]+)$")
@@ -313,6 +354,93 @@ def _read_json(path: Path) -> Any:
 
 def _synthetic_sha256(basis: str) -> str:
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def _numeric_repr(value: Any) -> str:
+    """Bound error text so a huge number cannot cause a slow/huge repr."""
+    if isinstance(value, str):
+        if len(value) <= 48:
+            return repr(value)
+        return repr(value[:45] + "...")
+    if isinstance(value, bool):
+        return repr(value)
+    if isinstance(value, int):
+        if value.bit_length() > 128:
+            return f"<integer bit_length={value.bit_length()}>"
+        return repr(value)
+    if isinstance(value, float):
+        return repr(value)
+    return f"<{type(value).__name__}>"
+
+
+def validate_numeric_value(value: Any, context: str) -> None:
+    """Validate a business number without arithmetic on implausible input.
+
+    Observed values may be JSON numbers or decimal strings (the neutral format
+    preserves spreadsheet text).  Booleans are not numbers here, non-finite
+    floats and strings are rejected, malformed text (commas, units, hex,
+    whitespace) is rejected, and huge exponents/magnitudes are rejected before
+    ``Decimal`` or serialization can do expensive work.  The accepted domain is
+    intentionally narrower than IEEE-754: finite decimal business values with
+    at most 30 mantissa digits, exponent magnitude <= 12 and absolute value
+    <= 10**12.  A legitimate shipment price/quantity/weight is far inside it.
+    """
+    if isinstance(value, bool):
+        raise CorpusError(
+            f"{context}: numeric field must not be boolean ({value!r})")
+    if isinstance(value, int):
+        if abs(value) > NUMERIC_MAX_ABS:
+            raise CorpusError(
+                f"{context}: numeric value {_numeric_repr(value)} exceeds "
+                f"supported magnitude 1e12")
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise CorpusError(
+                f"{context}: non-finite numeric value {_numeric_repr(value)}")
+        if abs(value) > NUMERIC_MAX_ABS:
+            raise CorpusError(
+                f"{context}: numeric value {_numeric_repr(value)} exceeds "
+                f"supported magnitude 1e12")
+        return
+    if not isinstance(value, str):
+        raise CorpusError(
+            f"{context}: numeric field must be a scalar number, got "
+            f"{type(value).__name__}")
+    if len(value) > NUMERIC_MAX_TEXT_LENGTH:
+        raise CorpusError(
+            f"{context}: numeric text is too long ({len(value)} characters)")
+    if value.lower() in _NONFINITE_TEXT:
+        raise CorpusError(
+            f"{context}: non-finite numeric value {_numeric_repr(value)}")
+    match = _NUMERIC_TEXT_RE.match(value)
+    if not match:
+        raise CorpusError(
+            f"{context}: malformed numeric value {_numeric_repr(value)}")
+    unsigned = value.lstrip("+-")
+    mantissa, _, exponent_text = unsigned.lower().partition("e")
+    digits = mantissa.replace(".", "")
+    if not digits or len(digits) > NUMERIC_MAX_DIGITS:
+        raise CorpusError(
+            f"{context}: malformed numeric value {_numeric_repr(value)}")
+    if exponent_text and len(exponent_text.lstrip("+-")) > 6:
+        raise CorpusError(
+            f"{context}: numeric exponent is too long in "
+            f"{_numeric_repr(value)}")
+    exponent = int(exponent_text or "0")
+    if abs(exponent) > NUMERIC_MAX_EXPONENT:
+        raise CorpusError(
+            f"{context}: numeric exponent {exponent} in {_numeric_repr(value)} "
+            "exceeds supported bound")
+    try:
+        number = Decimal(value)
+    except (InvalidOperation, ValueError) as exc:
+        raise CorpusError(
+            f"{context}: malformed numeric value {_numeric_repr(value)}") from exc
+    if not number.is_finite() or abs(number) > NUMERIC_MAX_ABS:
+        raise CorpusError(
+            f"{context}: numeric value {_numeric_repr(value)} is outside the "
+            "finite supported range")
 
 
 def _walk_strings(value: Any) -> Iterable[str]:
@@ -603,6 +731,10 @@ def _validate_expected_values(case: dict) -> None:
         if field["metric"] == "false_ready":
             raise CorpusError(
                 f"{case['case_id']}: expected_fields cannot use false_ready")
+        if field["field"] not in KNOWN_OBSERVED_VALUE_FIELDS:
+            raise CorpusError(
+                f"{case['case_id']}: expected field name {field['field']!r} "
+                "is outside the closed observed vocabulary")
         if field["field"] in SYNTHETIC_ID_FIELDS and not (
                 field["value"] == ""
                 or field["value"] in ALLOWED_LITERAL_IDENTIFIERS
@@ -610,18 +742,10 @@ def _validate_expected_values(case: dict) -> None:
             raise CorpusError(
                 f"{case['case_id']}: expected field {field['field']} value "
                 f"{field['value']!r} is not synthetic")
-        if field["field"] in {"qty", "unit_price", "net_weight", "gross_weight",
-                              "packages", "total_price"}:
-            try:
-                number = Decimal(field["value"])
-            except InvalidOperation as exc:
-                raise CorpusError(
-                    f"{case['case_id']}: non-numeric expected value "
-                    f"{field['value']!r} for {field['field']}") from exc
-            if not number.is_finite():
-                raise CorpusError(
-                    f"{case['case_id']}: non-finite expected value "
-                    f"{field['value']!r} for {field['field']}")
+        if field["field"] in OBSERVED_NUMERIC_FIELDS:
+            validate_numeric_value(
+                field["value"],
+                f"{case['case_id']}: expected field {field['field']!r}")
         if field.get("source_ref"):
             match = SOURCE_REF_RE.match(field["source_ref"])
             if not match:
@@ -682,16 +806,9 @@ def _validate_expected_values(case: dict) -> None:
             if "value" not in item:
                 raise CorpusError(
                     f"{case['case_id']}: must_preserve amount {ref!r} needs value")
-            try:
-                number = Decimal(str(item["value"]))
-            except InvalidOperation as exc:
-                raise CorpusError(
-                    f"{case['case_id']}: must_preserve amount {ref!r} has a "
-                    "non-numeric value") from exc
-            if not number.is_finite():
-                raise CorpusError(
-                    f"{case['case_id']}: must_preserve amount {ref!r} has a "
-                    "non-finite value")
+            validate_numeric_value(
+                item["value"],
+                f"{case['case_id']}: must_preserve amount {ref!r}")
         elif kind == "policy":
             if not ref.startswith("policy:"):
                 raise CorpusError(
@@ -762,6 +879,121 @@ def _validate_expected_values(case: dict) -> None:
                 "does not match a supplied proposal")
 
 
+def _scenario_row_identities(case: dict) -> set[str]:
+    identities: set[str] = set()
+    for sheet in _case_sheets(case):
+        for row in sheet.get("rows") or []:
+            identities.add(f"{sheet['sheet']}!{row['row']}")
+    mail = case["scenario"].get("mail") or {}
+    for table in mail.get("tables") or []:
+        for row in table.get("rows") or []:
+            identities.add(f"table{table['table_index']}!row{row['row']}")
+    return identities
+
+
+def _validate_record_inventory(case: dict) -> None:
+    """Require a complete, independently-declared output record inventory.
+
+    A ready case may only be accepted when its expectations enumerate the exact
+    delivered record identities.  The inventory is authored from the synthetic
+    scenario/expected fields, never from a run's actual records.  A partial
+    inventory is representable in the schema (so a case can say what it does
+    not enumerate) but is rejected for release acceptance because it cannot
+    establish full mixing/row-coverage coverage.  Non-ready cases must not carry
+    a delivered-record inventory: their records are diagnostic candidate rows,
+    not a partial delivery.
+    """
+    case_id = case["case_id"]
+    expectations = case["expectations"]
+    inventory = expectations.get("record_inventory")
+    if expectations["expected_status"] != "ready":
+        if inventory is not None:
+            raise CorpusError(
+                f"{case_id}: non-ready case must not declare a delivered-record "
+                "inventory; blocked-case records are diagnostics, not delivered "
+                "output")
+        return
+    if not isinstance(inventory, dict):
+        raise CorpusError(
+            f"{case_id}: ready case needs an explicit record_inventory")
+    if inventory.get("mode") != "complete":
+        raise CorpusError(
+            f"{case_id}: ready case record_inventory mode must be 'complete'; "
+            "a partial inventory cannot establish mixing/row-coverage "
+            "acceptance")
+    entries = inventory.get("records")
+    if not isinstance(entries, list) or not entries:
+        raise CorpusError(
+            f"{case_id}: complete record_inventory needs at least one record")
+    seen: set[tuple[str, str]] = set()
+    seen_rows: set[str] = set()
+    by_key: dict[str, list[str]] = {}
+    for index, entry in enumerate(entries):
+        record_key = entry.get("record_key")
+        row_identity = entry.get("row_identity")
+        if not isinstance(record_key, str) or not record_key:
+            raise CorpusError(
+                f"{case_id}: record_inventory[{index}] lacks a non-empty "
+                "record_key")
+        if not (SYNTHETIC_PREFIX_RE.match(record_key)
+                or record_key in ALLOWED_LITERAL_IDENTIFIERS):
+            raise CorpusError(
+                f"{case_id}: record_inventory record_key {record_key!r} is not "
+                "synthetic")
+        if not isinstance(row_identity, str) or not row_identity:
+            raise CorpusError(
+                f"{case_id}: complete record_inventory record {record_key!r} "
+                "needs a stable row_identity")
+        identity = (record_key, row_identity)
+        if identity in seen:
+            raise CorpusError(
+                f"{case_id}: record_inventory repeats identity {identity!r}")
+        if row_identity in seen_rows:
+            raise CorpusError(
+                f"{case_id}: record_inventory assigns row_identity "
+                f"{row_identity!r} to more than one record")
+        seen.add(identity)
+        seen_rows.add(row_identity)
+        by_key.setdefault(record_key, []).append(row_identity)
+
+    row_identities = {row_identity for _, row_identity in seen}
+    scenario_rows = _scenario_row_identities(case)
+    for record_key, row_identity in seen:
+        if row_identity not in scenario_rows:
+            raise CorpusError(
+                f"{case_id}: record_inventory row_identity {row_identity!r} "
+                f"for {record_key!r} is not a physical row in the synthetic "
+                "scenario; the inventory must be derived from scenario ground "
+                "truth, not from output")
+    for item in expectations["must_preserve"]:
+        if item["kind"] != "row":
+            continue
+        row_ref = item["ref"][len("row:"):]
+        if row_ref not in row_identities:
+            raise CorpusError(
+                f"{case_id}: preserved row {item['ref']!r} is missing from the "
+                "complete record_inventory")
+
+    for field in expectations["expected_fields"]:
+        record_key = field["record_key"]
+        row_identity = field.get("row_identity")
+        if row_identity:
+            if (record_key, row_identity) not in seen:
+                raise CorpusError(
+                    f"{case_id}: expected field record {record_key!r} with "
+                    f"row_identity {row_identity!r} is not in the record_inventory")
+            continue
+        matches = by_key.get(record_key) or []
+        if not matches:
+            raise CorpusError(
+                f"{case_id}: expected field record {record_key!r} is not in the "
+                "record_inventory")
+        if len(matches) > 1:
+            raise CorpusError(
+                f"{case_id}: expected field record {record_key!r} is duplicated "
+                "in the inventory; the field needs an explicit row_identity")
+
+
 def _validate_metrics(case: dict, metric_ids: set[str]) -> None:
     expectations = case["expectations"]
     declared = set(expectations["metrics"])
@@ -801,6 +1033,7 @@ def _validate_case(case: dict, schema: dict, metric_ids: set[str]) -> None:
     _validate_review(case)
     _validate_model(case)
     _validate_expected_values(case)
+    _validate_record_inventory(case)
     _validate_metrics(case, metric_ids)
 
 

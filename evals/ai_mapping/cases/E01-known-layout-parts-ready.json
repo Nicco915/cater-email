@@ -369,7 +369,20 @@
         "metric": "trace_gap",
         "reason": "Each delivered value must reach its source hash, check and artifact."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-101",
+          "row_identity": "CI-For Dealer (2)!20"
+        },
+        {
+          "record_key": "SYN-P-102",
+          "row_identity": "CI-For Dealer (2)!21"
+        }
+      ]
+    }
   },
   "reasoning": [
     "The semantic header positions and the supplementary columns form a complete, unambiguous layout; no model proposal is needed.",

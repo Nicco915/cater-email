@@ -242,7 +242,16 @@
         "metric": "trace_gap",
         "reason": "The trace must show both provider failure and the rules decision."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-1901",
+          "row_identity": "CI-For Dealer (2)!20"
+        }
+      ]
+    }
   },
   "reasoning": [
     "Known reviewed rules are sufficient. A provider timeout must not block or degrade a known-layout delivery.",

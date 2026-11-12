@@ -263,7 +263,24 @@
         "metric": "trace_gap",
         "reason": "Repeated codes must remain distinguishable by row identity."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-901",
+          "row_identity": "CI-For Dealer (2)!20"
+        },
+        {
+          "record_key": "SYN-P-901",
+          "row_identity": "CI-For Dealer (2)!22"
+        },
+        {
+          "record_key": "SYN-P-902",
+          "row_identity": "CI-For Dealer (2)!21"
+        }
+      ]
+    }
   },
   "reasoning": [
     "Part codes are not unique row identities. The same code can appear multiple times with different quantity/price/spec and both rows are required in the output.",

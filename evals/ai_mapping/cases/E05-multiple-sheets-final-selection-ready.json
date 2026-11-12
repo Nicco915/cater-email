@@ -364,7 +364,20 @@
         "metric": "trace_gap",
         "reason": "The selected final sheet and rejected original must both be traceable."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-401",
+          "row_identity": "CI-For Dealer (2)!20"
+        },
+        {
+          "record_key": "SYN-P-402",
+          "row_identity": "CI-For Dealer (2)!21"
+        }
+      ]
+    }
   },
   "reasoning": [
     "Sheet names alone are not enough: the final table is selected because it has the supplementary columns and known final-table structure; the original table cannot replace it.",

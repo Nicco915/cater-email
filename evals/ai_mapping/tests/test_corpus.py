@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -12,8 +13,13 @@ EVAL_ROOT = Path(__file__).resolve().parents[1]
 if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
-from loader import CorpusError, load_corpus, summarize  # noqa: E402
-from scorer import main as scorer_main, score_corpus  # noqa: E402
+from loader import (  # noqa: E402
+    OBSERVED_NUMERIC_FIELDS,
+    CorpusError,
+    load_corpus,
+    summarize,
+)
+from scorer import main as scorer_main, score_case, score_corpus  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -26,22 +32,36 @@ def _passing_observed(corpus) -> dict:
     for case in corpus.cases:
         expectations = case["expectations"]
         status = expectations["expected_status"]
+        # The selfcheck baseline is derived from the case's declared ground
+        # truth inventory, not from any implementation output.  It proves the
+        # scorer mechanics only and is never integration evidence.
         records = []
         by_key = {}
+        inventory = expectations.get("record_inventory") or {}
+        for entry in inventory.get("records") or []:
+            key = (entry["record_key"], entry.get("row_identity"))
+            by_key[key] = {
+                "record_key": entry["record_key"],
+                "fields": {},
+                "field_sources": {},
+            }
+            if entry.get("row_identity"):
+                by_key[key]["row_identity"] = entry["row_identity"]
+            records.append(by_key[key])
         for field in expectations["expected_fields"]:
             key = (field["record_key"], field.get("row_identity"))
-            if key not in by_key:
-                by_key[key] = {
-                    "record_key": field["record_key"],
-                    "fields": {},
-                    "field_sources": {},
-                }
-                if field.get("row_identity"):
-                    by_key[key]["row_identity"] = field["row_identity"]
-                records.append(by_key[key])
-            by_key[key]["fields"][field["field"]] = field["value"]
+            record = by_key.get(key)
+            if record is None:
+                candidates = [item for (record_key, _), item in by_key.items()
+                              if record_key == field["record_key"]]
+                if len(candidates) == 1:
+                    record = candidates[0]
+            if record is None:
+                raise AssertionError(
+                    f"selfcheck inventory does not cover {field['record_key']}")
+            record["fields"][field["field"]] = field["value"]
             if field.get("source_ref"):
-                by_key[key]["field_sources"][field["field"]] = field["source_ref"]
+                record["field_sources"][field["field"]] = field["source_ref"]
         issues = []
         for item in expectations["must_block"]:
             issues.append({
@@ -333,7 +353,7 @@ def test_duplicate_case_is_rejected(corpus):
         (lambda r: r["records"][0]["fields"].update(unit_price=float("inf")),
          "non-finite numeric"),
         (lambda r: r["records"][0]["fields"].update(unit_price={"nested": 1}),
-         "expected a scalar"),
+         "numeric field must be a scalar"),
         (lambda r: r.update(record_count=True), "malformed record_count"),
         (lambda r: r.update(trace=[]), "trace must be an object"),
         (lambda r: r["trace"].pop("source_hashes"), "trace lacks source_hashes"),
@@ -385,3 +405,231 @@ def test_cli_fails_on_contradictory_ready_observation(tmp_path):
     bad_path.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
     assert scorer_main(["--root", str(EVAL_ROOT),
                         "--observed", str(bad_path)]) == 1
+
+
+def _run_scorer_cli(tmp_path, observed: dict) -> subprocess.CompletedProcess:
+    path = tmp_path / "observed.json"
+    path.write_text(json.dumps(observed, ensure_ascii=False), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(EVAL_ROOT / "scorer.py"),
+         "--observed", str(path)],
+        capture_output=True, text=True, timeout=30, check=False)
+
+
+def test_every_ready_case_declares_a_complete_inventory(corpus):
+    for case in corpus.cases:
+        expectations = case["expectations"]
+        if expectations["expected_status"] != "ready":
+            assert "record_inventory" not in expectations, case["case_id"]
+            continue
+        inventory = expectations["record_inventory"]
+        assert inventory["mode"] == "complete", case["case_id"]
+        records = inventory["records"]
+        assert records, case["case_id"]
+        identities = [(item["record_key"], item["row_identity"])
+                      for item in records]
+        assert all(row_identity for _, row_identity in identities)
+        assert len(identities) == len(set(identities)), case["case_id"]
+
+
+def test_extra_foreign_record_fails_complete_inventory(corpus):
+    """Coordinator reproduction: consistent record_count must not hide extras."""
+    def mutate(result):
+        result["records"].append({
+            "record_key": "FOREIGN",
+            "row_identity": "foreign-row",
+            "fields": {"qty": 1},
+        })
+        result["record_count"] = len(result["records"])
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert "metric:mixing" in score["release_gate"]["failed_checks"]
+    assert score["metrics"]["mixing"]["numerator"] == 1
+    assert score["metrics"]["omission"]["numerator"] == 0
+    e01 = next(item for item in score["cases"] if item["case_id"] == "E01")
+    assert any("FOREIGN" in finding["message"] for finding in e01["findings"])
+
+
+def test_extra_foreign_record_cli_exits_one(tmp_path, corpus):
+    observed = _passing_observed(corpus)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E01")
+    result["records"].append({"record_key": "FOREIGN",
+                              "row_identity": "foreign-row",
+                              "fields": {"qty": 1}})
+    result["record_count"] = len(result["records"])
+    completed = _run_scorer_cli(tmp_path, observed)
+    assert completed.returncode == 1, completed.stderr
+    score = json.loads(completed.stdout)
+    assert score["release_gate"]["passed"] is False
+    assert "metric:mixing" in score["release_gate"]["failed_checks"]
+
+
+def test_unexpected_duplicate_identity_is_mixing(corpus):
+    def mutate(result):
+        result["records"].append({
+            "record_key": "SYN-P-101",
+            "row_identity": "foreign-row",
+            "fields": {"qty": 1},
+        })
+        result["record_count"] = len(result["records"])
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["mixing"]["numerator"] == 1
+
+
+def test_unique_record_key_accepts_omitted_row_identity(corpus):
+    """A unique record_key is a stable identity; row_identity stays optional."""
+    def mutate(result):
+        for record in result["records"]:
+            record.pop("row_identity", None)
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is True, score["metrics"]
+
+
+def test_duplicate_record_key_requires_row_identity(corpus):
+    def mutate(result):
+        for record in result["records"]:
+            record.pop("row_identity", None)
+
+    score = _score_mutated(corpus, "E09", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["omission"]["numerator"] == 1
+    assert score["metrics"]["mixing"]["numerator"] == 1
+
+
+def test_missing_inventory_record_is_omission(corpus):
+    def mutate(result):
+        result["records"] = [record for record in result["records"]
+                             if record["record_key"] != "SYN-P-102"]
+        result["record_count"] = len(result["records"])
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["omission"]["numerator"] == 1
+    assert any("missing" in finding["message"]
+               for finding in score["metrics"]["omission"]["findings"])
+
+
+def test_record_inventory_is_order_insensitive(corpus):
+    def mutate(result):
+        result["records"].reverse()
+        result["record_count"] = len(result["records"])
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is True, score["metrics"]
+
+
+def test_partial_or_missing_inventory_cannot_be_scored(corpus):
+    case = deepcopy(next(item for item in corpus.cases
+                         if item["case_id"] == "E01"))
+    observed = next(item for item in _passing_observed(corpus)["case_results"]
+                    if item["case_id"] == "E01")
+    case["expectations"]["record_inventory"]["mode"] = "partial"
+    with pytest.raises(CorpusError, match="partial"):
+        score_case(case, observed)
+    case["expectations"].pop("record_inventory")
+    with pytest.raises(CorpusError, match="no record_inventory"):
+        score_case(case, observed)
+
+
+@pytest.mark.parametrize("field", sorted(OBSERVED_NUMERIC_FIELDS))
+def test_nonfinite_text_rejected_for_every_numeric_field(corpus, field):
+    def mutate(result):
+        result["records"][0]["fields"][field] = "NaN"
+
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="non-finite numeric"):
+        score_corpus(corpus, observed)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["NaN", "Infinity", "-Infinity", "1e999", "1E+1000000",
+     "1e999999999999999999999", "1,000", "0x10", " 10.00 ", "10.00\n", "",
+     True, False, [1], {"nested": 1}, None, 10 ** 100, float("inf"),
+     float("nan"), 1e300],
+    ids=["nan-text", "infinity-text", "neg-infinity-text", "huge-exponent",
+         "huge-exponent-plus", "exponent-overflow", "comma", "hex",
+         "whitespace", "trailing-newline", "empty", "true", "false", "list",
+         "dict", "null", "huge-int", "inf-float", "nan-float", "huge-float"],
+)
+def test_malformed_numeric_values_are_rejected(corpus, value):
+    def mutate(result):
+        result["records"][0]["fields"]["unit_weight"] = value
+
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError):
+        score_corpus(corpus, observed)
+
+
+def test_huge_integer_numeric_error_is_bounded(corpus):
+    def mutate(result):
+        result["records"][0]["fields"]["unit_weight"] = 10 ** 5000
+
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="bit_length"):
+        score_corpus(corpus, observed)
+
+
+def test_valid_unassessed_numeric_field_still_passes(corpus):
+    def mutate(result):
+        result["records"][0]["fields"]["unit_weight"] = "10.00"
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is True, score["metrics"]
+
+
+def test_unknown_observed_field_is_rejected(corpus):
+    def mutate(result):
+        result["records"][0]["fields"]["unit_weight_renamed"] = "NaN"
+
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="unknown observed field"):
+        score_corpus(corpus, observed)
+
+
+def test_nonfinite_numeric_text_cli_exits_two(tmp_path, corpus):
+    observed = _passing_observed(corpus)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E01")
+    result["records"][0]["fields"]["unit_weight"] = "NaN"
+    completed = _run_scorer_cli(tmp_path, observed)
+    assert completed.returncode == 2, completed.stdout
+    assert "SCORE ERROR" in completed.stderr
+    assert "non-finite numeric" in completed.stderr
+
+
+def test_huge_exponent_cli_rejects_without_hanging(tmp_path, corpus):
+    observed = _passing_observed(corpus)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E01")
+    result["records"][0]["fields"]["unit_weight"] = "1e999999999999999999999"
+    completed = _run_scorer_cli(tmp_path, observed)
+    assert completed.returncode == 2, completed.stdout
+    assert "exponent" in completed.stderr
+
+
+def test_exact_duplicate_with_row_identity_is_invalid(corpus):
+    def mutate(result):
+        result["records"].append(deepcopy(result["records"][0]))
+        result["record_count"] = len(result["records"])
+
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="row_identity"):
+        score_corpus(corpus, observed)
+
+
+def test_exact_duplicate_without_row_identity_is_mixing(corpus):
+    def mutate(result):
+        for record in result["records"]:
+            record.pop("row_identity", None)
+        result["records"].append(deepcopy(result["records"][0]))
+        result["record_count"] = len(result["records"])
+
+    score = _score_mutated(corpus, "E01", mutate)
+    assert score["release_gate"]["passed"] is False
+    assert score["metrics"]["mixing"]["numerator"] == 1

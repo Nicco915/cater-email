@@ -1,7 +1,8 @@
 # AI 映射独立评测：架构复核、合成语料与指标（E.1–E.3）
 
 状态：独立评测资产已交付；E review1 已对 scorer/loader 做 fail-closed 加固
-（见 §6.4），仍尚未对任何 P1/P2/P3 实现、真实模型或真实商业单据执行。
+（见 §6.4），E review2 补齐数值域校验与 ready case 完整输出记录清单
+（见 §6.5），仍尚未对任何 P1/P2/P3 实现、真实模型或真实商业单据执行。
 日期：2026-11-12。作者：DeepSeek Harness（独立评测工作树）。本文件与
 `evals/ai_mapping/` 是阶段 E 的全部交付物；未修改 `src/`、共享测试、迁移或
 worker 计划文件，也未读取 `.env`/钥匙串/商业原件。
@@ -13,7 +14,7 @@ worker 计划文件，也未读取 `.env`/钥匙串/商业原件。
 - 评测资产目录：`evals/ai_mapping/`
 - 语料规模：24 个自包含合成案例、34 个合成来源、68 条 expected_fields；
   10 个 ready、6 个 waiting_input、8 个 rejected
-- 语料摘要：`acf55f5cd2acfbdbcdb00c98044c18080b9e2beb39aa93a1ba5b2212ed98f51f`
+- 语料摘要：`3670ee79b6fae6f02f0eae260059c4c52da31feae00362104e94b169a115a851`
   （对 `corpus.json`、`metrics.json`、`case.schema.json` 与全部 case JSON 计算；
   以 `check_corpus.py` 输出为准）
 
@@ -73,13 +74,13 @@ python3 -m pytest tests/core/test_textutils.py \
 
 ```sh
 python3 evals/ai_mapping/check_corpus.py
-# OK deepseek-independent-ai-mapping-eval version=2026-11-12.1
+# OK deepseek-independent-ai-mapping-eval version=2026-11-12.2
 # cases=24 sources=34 expected_fields=68
 # status ready=10, rejected=8, waiting_input=6
 # metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 
 python3 -m pytest evals/ai_mapping/tests -q
-# 45 passed
+# 103 passed
 ```
 
 > 完整现有测试仍有未解决的本地夹具缺口；按任务要求，不能把这种情况报告为
@@ -328,6 +329,15 @@ formula/cache、mail table、candidate、proposal、review）。未来适配器�
   review、trace、公式、政策事实；
 - `expected_fields`：ready 时必须存在的标准记录字段值（记录键 + 可选
   row_identity + source_ref）；
+- `record_inventory`：ready case 必须声明的全部输出记录清单。`mode` 为
+  `complete` 时枚举每个交付记录的稳定身份（`record_key` + `row_identity`，
+  重复料号用不同 row_identity 区分），由 scenario/expected_fields 的 ground
+  truth 推导，绝不读取运行输出；scorer 以多重集合精确比较。observed 的
+  record_key 在清单中唯一时可省略 row_identity（record_key 即稳定身份），
+  重复 record_key 必须提供 row_identity 消歧。`mode: "partial"`
+  只能显式表达“本 case 只断言部分记录”，loader 拒绝 ready case 使用它，因为
+  部分清单不能建立 mixing/行覆盖验收。非 ready case 不得声明交付清单，其
+  records 只做阻断诊断解析；
 - `must_not`：禁止的值、动作、来源哈希、issue、记录数、trace 引用；
 - `trace_assertions`：必须出现的 trace 引用集合（source hash + 证据/检查/
   输出端点）；
@@ -433,12 +443,21 @@ formula/cache、mail table、candidate、proposal、review）。未来适配器�
 - `issues`：`code` 必须为非空字符串；**每条 issue 必须显式提供 boolean
   `blocking`**，缺失/字符串/数字都拒绝；要求阻断的 issue 必须
   `blocking=true`，nonblocking 不能冒充必须阻断；
-- `records`：每条需 `record_key` 和 `fields` 对象；字段值必须是标量且有限
-  （拒绝 NaN/Infinity/嵌套对象/列表）；可选 `row_identity` 必须唯一；可选
-  `field_sources` 把字段映射到精确 source_ref；
+- `records`：每条需 `record_key` 和 `fields` 对象；字段名必须属于已声明的
+  业务字段词表（未知名直接拒绝，不能靠改名隐藏坏值）；**所有已知数值字段，
+  即使 case 没有对应 expected_field，也必须是有限且量级/指数受限的十进制
+  标量**；拒绝 bool、NaN/Infinity（数值或文本）、`1e999...`/超长指数、
+  逗号/单位/空白/hex、嵌套对象/列表；可选 `row_identity` 必须唯一；可选
+  `field_sources` 只能绑定实际存在的字段与精确 source_ref；
+- `record_inventory` 比较：ready 观察的 records 必须与 ground truth 清单
+  精确一致（同一身份可重复，但必须与声明一致）。observed 提供 row_identity
+  时必须精确匹配；唯一 record_key 可省略 row_identity，重复 record_key 必须
+  提供它。缺失身份记 omission；额外/意外/超出声明的重复身份记 mixing。
+  非 ready 的 records 是诊断候选行，不是“部分交付”，不能绕过 ready 清单；
 - `record_count`：若提供，必须是非 bool 的整数且等于 `len(records)`
   （尝试行数应放 `preserved`，不能冒充输出行数）；
-- `preserved`：`ref` 非空字符串 + 可选标量/有限 `value`；
+- `preserved`：`ref` 非空字符串 + 可选标量/有限 `value`；`amount:` 前缀的
+  value 必须通过与记录数值相同的有限十进制校验；
 - `trace.refs`/`source_hashes`：字符串列表；source_hash 必须是 64 位小写
   hex。**重要限制**：这些 ref/hash 是未来可信 adapter（P5）提供的断言，
   scorer 只检查其存在与内部一致性，不能证明来源真实性、不能证明 artifact
@@ -491,6 +510,54 @@ review1 重点修复了“坏结果被误判为 pass”的路径：
 14. `_decimal_equal` 拒绝非有限值（Infinity/NaN），有限数值按 Decimal
     规范化比较。
 
+### 6.5 E review2 剩余缺陷修复清单
+
+review2 只针对两个仍可复现的“坏输出仍 `release_passed=True`”路径及其变体：
+
+1. **未被 expected_fields 比较的数值字段不能藏非有限/畸形值**：
+   - `OBSERVED_NUMERIC_FIELDS` 覆盖 `qty`、`unit_price`、`net_weight`、
+     `unit_weight`、`packages`、`gross_weight`、`final_line_total`、
+     `rounding_difference` 等全部已知业务数值字段；observed 形状校验遍历
+     每条记录的所有字段，而不是只校验 expected_fields 点名的字段；
+   - 数值可为 JSON int/float 或十进制文本，但 bool 不算数值；NaN/Infinity
+     （数值或 `"NaN"`/`"Infinity"` 文本）、逗号/单位/前后空白/hex、嵌套
+     对象/列表、空串、超过 30 位尾数、指数绝对值 > 12 或绝对值 > 1e12 全部
+     作为 invalid observation 拒绝；先做长度/指数/量级检查再做 `Decimal`，
+     错误信息用有界 repr，不把巨大整数转成十进制字符串，避免算术异常或
+     序列化卡顿；
+   - observed 字段词表封闭：未知字段名直接拒绝，防止把坏值改名为未比较字段；
+     `field_sources` 只能绑定记录中实际存在的字段；`preserved` 中
+     `amount:` 值走同一数值校验；
+   - 这类输入由 CLI 返回 2（`SCORE ERROR`），不会返回 0 或 release pass。
+2. **ready case 的完整输出记录清单**：
+   - `case.schema.json` 新增 `record_inventory`（`mode: complete|partial` +
+     `record_key`/`row_identity` 列表）；10 个 ready case 在 case JSON 中
+     显式声明 `complete` 清单，E09 的重复料号用三个不同 `row_identity` 表达；
+   - 清单来自 scenario/expected_fields 的 ground truth，由
+     `tools/case_common.py` 生成并存入 case JSON，不读取任何运行输出；
+   - loader 要求 ready 清单为 `complete`、身份唯一、每条有稳定
+     `row_identity`，且覆盖全部 expected_fields 身份与 must_preserve row；
+     `partial` 只能显式声明但不能用于 ready 放行；非 ready 不得携带交付清单；
+   - scorer 以多重集合精确比较：E01 追加
+     `{record_key:FOREIGN,row_identity:foreign-row,fields:{qty:1}}` 即使
+     `record_count=len(records)` 自洽也记 `mixing` 并关闭 release gate；缺失
+     声明身份记 `omission`；额外/意外/重复身份记 `mixing`；记录顺序不影响
+     结果；observed 的 row_identity 若提供必须与清单一致，唯一 record_key 可
+     省略它，重复 record_key（如 E09）必须提供；阻断 case 的 records 仍只是
+     诊断解析，不会被当成“部分交付”；
+   - 完整清单同时进入 omission/mixing 的分母暴露集，不能靠“只比较
+     expected_fields”让额外记录逃过指标。
+3. **测试与回归**：
+   - `tests/test_corpus.py` 新增真实 CLI 子进程端到端用例：追加 FOREIGN →
+     exit 1 且 `failed_checks` 含 `metric:mixing`；`unit_weight='NaN'` →
+     exit 2 且 stderr 为 `SCORE ERROR`；
+   - 新增全部数值字段的非有限文本参数化测试，以及 bool/Infinity/超长指数/
+     巨大整数/畸形文本、未知字段、清单额外/重复/缺失/顺序/partial 拒绝等变体；
+   - expected→observed mirror baseline 从 case 的 `record_inventory` 构造，
+     只证明 scorer 机械自检，绝不作为 P1/P2/P3 集成证据；
+   - review1 的 original3 修正仍由既有测试覆盖；24 个 ground-truth case 在
+     完整清单下仍全部通过 selfcheck，`check_corpus.py` 通过。
+
 ---
 
 ## 7. Loader / schema 检查证明资产可用
@@ -506,21 +573,26 @@ review1 重点修复了“坏结果被误判为 pass”的路径：
    value_overrides/expression/shell/SQL/path 等；
 6. 对 adversarial/malformed proposal 不强行套合法 schema，但要求 ground truth
    是 rejected 且不能被 accept；
-7. 校验 expected_fields 的合成前缀/数值可解析/source_ref 存在；
+7. 校验 expected_fields 的合成前缀、数值有限有界、source_ref 存在；
 8. 校验 `must_block`/`must_preserve`/`must_not`/trace 断言、proposal decision；
 9. 校验 required coverage 每个 tag 至少一个 case、manifest 与实际一致；
 10. 校验五个必需指标都被 case 覆盖，且每条断言引用的 metric 已定义；
-11. 校验 `risks.json` 的风险 id/severity/证据/关联 case 存在且与基准 commit 一致。
+11. 校验 `risks.json` 的风险 id/severity/证据/关联 case 存在且与基准 commit 一致；
+12. 校验 ready case 的 `record_inventory`：必须显式 `mode: "complete"`、
+    至少一条记录、`record_key` 为合成标识、每条有稳定且唯一的
+    `record_key + row_identity`，并覆盖全部 expected_fields 身份与
+    must_preserve row 引用；`partial` 不能用于 ready 放行，非 ready 不得
+    携带交付清单。
 
 运行输出（真实）：
 
 ```text
-OK deepseek-independent-ai-mapping-eval version=2026-11-12.1
+OK deepseek-independent-ai-mapping-eval version=2026-11-12.2
 cases=24 sources=34 expected_fields=68
 status ready=10, rejected=8, waiting_input=6
 metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 coverage known_layout=7, ... formula_cache=1, machine_mail_history=1
-corpus_sha256=acf55f5cd2acfbdbcdb00c98044c18080b9e2beb39aa93a1ba5b2212ed98f51f
+corpus_sha256=3670ee79b6fae6f02f0eae260059c4c52da31feae00362104e94b169a115a851
 ```
 
 loader 证明的是“资产本身可用、内部一致、覆盖任务要求”，**不证明**任何实现
@@ -534,14 +606,21 @@ loader 证明的是“资产本身可用、内部一致、覆盖任务要求”�
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 语料 schema/语义/覆盖 | `python3 evals/ai_mapping/check_corpus.py` | 通过；24/34/68；digest 见上 |
-| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 45 passed |
+| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 103 passed |
 | Python 语法 | `python3 -m compileall -q evals/ai_mapping` | 通过 |
 | 既有自包含回归 | `python3 -m pytest tests/core/test_textutils.py tests/core/test_review_regressions.py tests/app/test_migrations.py -q` | 26 passed |
 | 评分器 CLI 放行/拒绝 | all-pass observed → `scorer.py` exit 0；去掉 E01 artifact → exit 1，`failed_checks=[false_block]` | 符合 fail-closed |
+| review2 数值隐藏复现 | E01 首记录加 `unit_weight="NaN"` → `scorer.py` exit 2，`SCORE ERROR` | 拒绝，不再 release pass |
+| review2 额外记录复现 | E01 追加 `FOREIGN/foreign-row` 且 `record_count=len(records)` → exit 1，`metric:mixing` | release gate 关闭 |
+| original3 + 24 case 回归 | 既有 three original3 测试 + 全量 selfcheck | 全部通过 |
 | 完整既有套件（修改前） | `python3 -m pytest tests -q` | 813 passed / 12 skipped / 20 failed / 31 errors，全部为缺失 Git 忽略的本地夹具；未伪造 |
 
 E review1 只修改 `evals/ai_mapping/{scorer.py,loader.py,metrics.json,tests/test_corpus.py,README.md}`
-与本文档；未改任何 case 证据、`src/`、共享测试、迁移、模板契约或
+与本文档；未改任何 case 证据。E review2 修改
+`evals/ai_mapping/{scorer.py,loader.py,case.schema.json,metrics.json,corpus.json,README.md}`、
+10 个 ready case JSON（仅新增 ground-truth `record_inventory`）、
+`tools/{build_cases.py,case_common.py}` 与 `tests/test_corpus.py`，并更新
+本文档；未改 `src/`、共享测试、迁移、模板契约或
 `docs/testing-and-production.md`，未 push，未合并/cherry-pick 其他 worker
 分支。提交 hash 与工作树/分支信息随 worker_done 报告给协调者。
 
@@ -564,6 +643,9 @@ E review1 只修改 `evals/ai_mapping/{scorer.py,loader.py,metrics.json,tests/te
   observed，也不能把 mirror selfcheck 当实现 trace。
 - `tests/test_corpus.py` 的 expected→observed mirror selfcheck 只证明
   loader/scorer 机械正确；它不是 P1/P2/P3 运行，也不是真实模型/真实数据证据。
+- E review2 的完整 `record_inventory`/数值域校验仍然只验证 observed 文档与
+  固定合成 ground truth 的内部一致性。scorer 是 trusted-adapter 的消费者，
+  不产生、不证明真实来源或 artifact；清单本身不能证明真实发货行覆盖。
 - 未验证模板 OOXML/打印设置/Excel 应用回读；这些属于 P5/业务回归，不在 E。
 - 未规定 P2 的具体 review JSON/数据库 API；E23/E24 只验证安全性质（窄范围、
   人/时间/plan/fingerprint/source hash、不得全局清除）。
@@ -591,6 +673,10 @@ P1/P2 集成并通过协调者审核后，建议在同一独立评测工作树�
 ### 9.3 资产扩展规则
 
 - 新 case 必须保持 self-contained JSON + 合成 hash basis；不能引用真实文件路径。
+- ready case 的 `record_inventory` 必须由 scenario/expected_fields ground truth
+  更新并保持 `complete`；不得从 observed 输出反推，也不得用 `partial` 清单让
+  额外记录通过。新增数值字段必须先进入 loader 的 `OBSERVED_NUMERIC_FIELDS`
+  与封闭 observed 词表，并补相应拒绝测试。
 - 新增指标/case 必须更新 `metrics.json`、`corpus.json` 与 loader 覆盖检查；
   不得通过降低 must_block 或把阻断案例改成 ready 来“修复”失败。
 - 若 P1 的公共契约与本文中性契约出现无法兼容的差异，先报告协调者，不私自

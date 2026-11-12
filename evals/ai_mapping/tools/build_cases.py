@@ -114,7 +114,7 @@ def main() -> int:
     manifest = {
         "schema_version": "ai-mapping-eval-corpus-v1",
         "corpus_id": "deepseek-independent-ai-mapping-eval",
-        "version": "2026-11-12.1",
+        "version": "2026-11-12.2",
         "created": "2026-11-12",
         "baseline_commit": BASELINE_COMMIT,
         "case_schema": "case.schema.json",

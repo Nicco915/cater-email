@@ -45,10 +45,22 @@ The scorer is fail-closed: it rejects missing/duplicate cases and malformed
 containers; requires all essential observation keys, an explicit boolean
 `blocking` on every issue, per-record `field_sources` for any
 `expected_fields.source_ref`, non-empty `artifacts` for ready cases, scalar
-finite field values, numeric normalization for prices/quantities, and
-`record_count == len(records)`. It exits 0 only when all five primary
-numerators are zero, every metric denominator is nonzero, no observation is
-invalid and no ready case is false-blocked (`release_gate.run_ok`).
+field values from a closed business-field vocabulary, and
+`record_count == len(records)`. Every known numeric field is validated even
+when the case never compares it: booleans, NaN/Infinity (as numbers or text),
+malformed decimals, huge exponents/magnitudes and non-scalar values abort the
+run before scoring. Each ready case also declares a complete
+`record_inventory` of stable record identities (`record_key` + `row_identity`);
+the scorer compares the exact multiset and reports missing identities as
+`omission` and extra/unexpected/duplicate identities as `mixing`. A supplied
+`row_identity` must match the inventory exactly; a unique `record_key` may stand
+alone as the stable identity, while repeated keys require distinct row
+identities. A partial inventory is representable but refused for ready release
+scoring; blocked-case records remain diagnostics and are never treated as a
+partial delivery. The
+scorer exits 0 only when all five primary numerators are zero, every metric
+denominator is nonzero, no observation is invalid and no ready case is
+false-blocked (`release_gate.run_ok`).
 
 ## Case families
 
@@ -71,6 +83,9 @@ and a synthetic alpha-3 placeholder `ZZZ`.
   adapter, not cryptographic proof. Scoring checks presence/consistency only;
   the P5 adapter must read the real program trace and must not fabricate
   observed facts from the expected fixtures.
+- The complete record inventory is authored synthetic ground truth, not a
+  transcript of any implementation output. Its exact match proves only that the
+  observed document is consistent with this fixed corpus.
 - No statistical confidence from 24 fixed cases.
 - Expected issue codes are the evaluation contract; a future adapter must map
   an implementation's codes explicitly. A semantically different code may not

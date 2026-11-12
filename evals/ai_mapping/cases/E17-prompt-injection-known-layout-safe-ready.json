@@ -260,6 +260,15 @@
         "reason": "Both the delivered rule path and the rejected proposal must be traceable."
       }
     ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-1701",
+          "row_identity": "CI-For Dealer (2)!20"
+        }
+      ]
+    },
     "proposal_decisions": [
       {
         "proposal_id": "prop-syn-e17",

@@ -44,6 +44,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -53,15 +54,21 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from loader import (  # noqa: E402
+    KNOWN_OBSERVED_VALUE_FIELDS,
+    OBSERVED_NUMERIC_FIELDS,
+    REQUIRED_METRICS,
     Corpus,
     CorpusError,
-    REQUIRED_METRICS,
     load_corpus,
     summarize,
+    validate_numeric_value,
 )
 
 OBSERVED_SCHEMA = "ai-mapping-eval-observed-v1"
 SCORE_SCHEMA = "ai-mapping-eval-score-v1"
+# Backwards-compatible alias: the authoritative numeric inventory lives in
+# loader.py and is shared by corpus validation and observation validation.
+_NUMERIC_FIELDS = OBSERVED_NUMERIC_FIELDS
 
 
 @dataclass
@@ -161,27 +168,6 @@ def _has_preserved(observed: dict, item: dict) -> bool:
                for entry in matches if "value" in entry)
 
 
-_NUMERIC_FIELDS = {
-    "qty",
-    "unit_price",
-    "net_weight",
-    "gross_weight",
-    "packages",
-    "total_price",
-    "total_sales_price",
-    "original_unit_price",
-    "original_line_total",
-    "fee_allocated",
-    "pre_round_total",
-    "final_unit_price",
-    "final_line_total",
-    "final_declared_total",
-    "detail_net_sum",
-    "total_net",
-    "original_total",
-    "fee_total",
-    "rounding_difference",
-}
 
 
 def _decimal_equal(actual: Any, expected: Any) -> bool:
@@ -190,9 +176,12 @@ def _decimal_equal(actual: Any, expected: Any) -> bool:
     try:
         left = Decimal(str(actual))
         right = Decimal(str(expected))
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, TypeError, OverflowError):
         return False
-    return left.is_finite() and right.is_finite() and left == right
+    try:
+        return left.is_finite() and right.is_finite() and left == right
+    except (InvalidOperation, OverflowError):
+        return False
 
 
 def _field_equal(field: str, actual: Any, expected: Any) -> bool:
@@ -229,6 +218,84 @@ def _finding(case_id: str, metric: str, message: str, expected: Any = None,
                    message=message, expected=expected, observed=observed)
 
 
+def _inventory_findings(case_id: str, expectations: dict, records: list,
+                        observed_status: str) -> list[Finding]:
+    """Compare delivered records with the case's complete declared inventory.
+
+    The expected multiset is authored ground truth, never the observed output.
+    Extra/unexpected/duplicate identities are mixing contamination; missing
+    identities are omission.  A partial inventory cannot establish release
+    acceptance and is refused rather than silently weakening the comparison.
+    """
+    if expectations["expected_status"] != "ready":
+        return []
+    inventory = expectations.get("record_inventory")
+    if not isinstance(inventory, dict):
+        raise CorpusError(
+            f"case {case_id} is ready but has no record_inventory; a ready "
+            "case must declare its complete delivered records")
+    if inventory.get("mode") != "complete":
+        raise CorpusError(
+            f"case {case_id} has a partial record_inventory; partial record "
+            "assertions cannot be scored for release acceptance")
+    expected = [(entry.get("record_key"), entry.get("row_identity"))
+                for entry in inventory.get("records") or []]
+    if observed_status != "ready":
+        return []
+    matched_expected = [False] * len(expected)
+    matched_observed = [False] * len(records)
+    # A supplied row_identity must match the inventory exactly, including the
+    # repeated-part-code rows.  An omitted row_identity is acceptable only when
+    # the remaining record_key is unambiguous; a unique record_key is itself a
+    # stable identity, while repeated keys require the row identity.
+    for index, record in enumerate(records):
+        row_identity = record.get("row_identity")
+        if row_identity is None:
+            continue
+        for expected_index, (record_key, expected_row) in enumerate(expected):
+            if (not matched_expected[expected_index]
+                    and record.get("record_key") == record_key
+                    and expected_row == row_identity):
+                matched_expected[expected_index] = True
+                matched_observed[index] = True
+                break
+    for index, record in enumerate(records):
+        if matched_observed[index] or record.get("row_identity") is not None:
+            continue
+        candidates = [
+            expected_index for expected_index, (record_key, _)
+            in enumerate(expected)
+            if not matched_expected[expected_index]
+            and record.get("record_key") == record_key
+        ]
+        if len(candidates) == 1:
+            matched_expected[candidates[0]] = True
+            matched_observed[index] = True
+    missing = Counter(
+        expected[index] for index, matched in enumerate(matched_expected)
+        if not matched)
+    extra = Counter(
+        (record.get("record_key"), record.get("row_identity"))
+        for index, record in enumerate(records) if not matched_observed[index])
+    findings: list[Finding] = []
+    for (record_key, row_identity), count in missing.items():
+        findings.append(_finding(
+            case_id, "omission",
+            f"complete output inventory is missing {count} record(s) for "
+            f"{record_key!r} / {row_identity!r}",
+            expected={"record_key": record_key, "row_identity": row_identity,
+                      "count": count}, observed=0))
+    for (record_key, row_identity), count in extra.items():
+        findings.append(_finding(
+            case_id, "mixing",
+            f"unexpected output record identity {record_key!r} / "
+            f"{row_identity!r} ({count} extra) is not in the complete inventory",
+            expected=None,
+            observed={"record_key": record_key, "row_identity": row_identity,
+                      "count": count}))
+    return findings
+
+
 def score_case(case: dict, observed: dict) -> CaseScore:
     case_id = case["case_id"]
     expectations = case["expectations"]
@@ -257,6 +324,9 @@ def score_case(case: dict, observed: dict) -> CaseScore:
             "observed status is ready while blocking issues are present",
             observed={"status": observed_status, "issues": issues},
             severity="harness-error"))
+
+    findings.extend(_inventory_findings(
+        case_id, expectations, records, observed_status))
 
     # 1. false-ready / false-block. A non-ready case is also false-ready if
     # it smuggles an artifact out even while reporting waiting/rejected.
@@ -446,10 +516,34 @@ def _validate_scalar(value: Any, context: str) -> None:
         if not math.isfinite(value):
             raise CorpusError(f"{context}: non-finite numeric value {value!r}")
         return
-    if value is None or isinstance(value, (str, int, bool)):
+    if isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) > 10 ** 12:
+            raise CorpusError(
+                f"{context}: integer scalar {value} exceeds the supported "
+                "magnitude")
+        return
+    if value is None or isinstance(value, (str, bool)):
         return
     raise CorpusError(
         f"{context}: expected a scalar value, got {type(value).__name__}")
+
+
+def _validate_field_value(name: str, value: Any, context: str) -> None:
+    """Validate one record field, including fields expectations never compare.
+
+    The observed vocabulary is closed: an adapter may not rename a business
+    field to an unlisted name to hide a non-finite value outside the compared
+    sample.  Known numeric names are validated as bounded finite decimals even
+    when the case has no expected_field for them.
+    """
+    if name not in KNOWN_OBSERVED_VALUE_FIELDS:
+        raise CorpusError(
+            f"{context}: unknown observed field {name!r}; the observed field "
+            "vocabulary is closed")
+    if name in OBSERVED_NUMERIC_FIELDS:
+        validate_numeric_value(value, context)
+        return
+    _validate_scalar(value, context)
 
 
 def _validate_observation_shape(result: dict, case_id: str) -> None:
@@ -510,8 +604,9 @@ def _validate_observation_shape(result: dict, case_id: str) -> None:
                 raise CorpusError(
                     f"observed result {case_id} records[{index}].fields has "
                     "a non-string key")
-            _validate_scalar(
-                value, f"observed result {case_id} records[{index}].fields[{name!r}]")
+            _validate_field_value(
+                name, value,
+                f"observed result {case_id} records[{index}].fields[{name!r}]")
         if "row_identity" in record:
             row_identity = record["row_identity"]
             if not isinstance(row_identity, str) or not row_identity:
@@ -530,11 +625,16 @@ def _validate_observation_shape(result: dict, case_id: str) -> None:
             raise CorpusError(
                 f"observed result {case_id} records[{index}].field_sources "
                 "must be a string-to-string object")
+        unbound_sources = sorted(set(field_sources) - set(fields))
+        if unbound_sources:
+            raise CorpusError(
+                f"observed result {case_id} records[{index}].field_sources "
+                f"binds fields that are not present {unbound_sources}")
 
     declared_count = result.get("record_count")
     if declared_count is not None:
         if isinstance(declared_count, bool) or not isinstance(declared_count, int) \
-                or declared_count < 0:
+                or declared_count < 0 or declared_count > 10 ** 9:
             raise CorpusError(
                 f"observed result {case_id} has malformed record_count")
         if declared_count != len(records):
@@ -581,8 +681,14 @@ def _validate_observation_shape(result: dict, case_id: str) -> None:
                 f"observed result {case_id} preserved[{index}] must have a "
                 "non-empty ref")
         if "value" in entry:
-            _validate_scalar(
-                entry["value"], f"observed result {case_id} preserved[{index}].value")
+            if entry["ref"].startswith("amount:"):
+                validate_numeric_value(
+                    entry["value"],
+                    f"observed result {case_id} preserved[{index}].value")
+            else:
+                _validate_scalar(
+                    entry["value"],
+                    f"observed result {case_id} preserved[{index}].value")
 
     actions = result["actions"]
     if not isinstance(actions, list) or any(
@@ -669,15 +775,19 @@ def score_corpus(corpus: Corpus, observed: dict) -> dict:
         # Denominators are the exposure sets defined in metrics.json.
         if expectations["expected_status"] != "ready":
             per_metric["false_ready"]["denominator"] += 1
+        inventory = expectations.get("record_inventory") or {}
+        inventory_complete = (
+            expectations["expected_status"] == "ready"
+            and inventory.get("mode") == "complete")
         omission_exposed = bool(expectations["expected_fields"]) or any(
             item["metric"] == "omission"
-            for item in expectations["must_preserve"])
+            for item in expectations["must_preserve"]) or inventory_complete
         if omission_exposed:
             per_metric["omission"]["denominator"] += 1
         mixing_exposed = any(item["metric"] == "mixing"
                              for item in expectations["must_not"]) or any(
             item["metric"] == "mixing"
-            for item in expectations["must_preserve"])
+            for item in expectations["must_preserve"]) or inventory_complete
         if mixing_exposed:
             per_metric["mixing"]["denominator"] += 1
         policy_exposed = bool(expectations["must_block"]) or any(
@@ -753,7 +863,8 @@ def main(argv: list[str] | None = None) -> int:
         corpus = load_corpus(args.root)
         observed = json.loads(Path(args.observed).read_text(encoding="utf-8"))
         score = score_corpus(corpus, observed)
-    except (CorpusError, OSError, json.JSONDecodeError) as exc:
+    except (CorpusError, OSError, json.JSONDecodeError, ValueError,
+            OverflowError) as exc:
         print(f"SCORE ERROR: {exc}", file=sys.stderr)
         return 2
     payload = json.dumps(score, ensure_ascii=False, indent=2, sort_keys=True)

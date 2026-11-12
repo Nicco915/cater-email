@@ -305,7 +305,16 @@
         "metric": "trace_gap",
         "reason": "The chosen current row and the ignored quoted row must both be traceable."
       }
-    ]
+    ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-MSO-1201",
+          "row_identity": "Invoice!4"
+        }
+      ]
+    }
   },
   "reasoning": [
     "Quoted history is not current business data. The current table must win even when the same MSO appears in both, and the old price must remain visible as rejected evidence.",

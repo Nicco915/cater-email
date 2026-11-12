@@ -656,6 +656,19 @@
         "reason": "Final prices, fee allocation, rounding and ledger policy must form one traceable chain."
       }
     ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-2101",
+          "row_identity": "Final Price Table!20"
+        },
+        {
+          "record_key": "SYN-P-2102",
+          "row_identity": "Final Price Table!21"
+        }
+      ]
+    },
     "proposal_decisions": [
       {
         "proposal_id": "prop-syn-e21-final",

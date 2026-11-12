@@ -7,6 +7,7 @@ relationship, so a case cannot accidentally claim a real document hash.
 from __future__ import annotations
 
 import hashlib
+import re
 from decimal import Decimal
 from typing import Any, Iterable, Optional
 
@@ -237,6 +238,72 @@ def expected_field(record_key: str, field: str, value: Any, *,
     return payload
 
 
+_ROW_SOURCE_REF_RE = re.compile(
+    r"^(?:src-[a-z0-9-]+)!([^!]+)!([A-Z]{1,2})([0-9]+)$")
+_MAIL_SOURCE_REF_RE = re.compile(r"^mail!([^!]+)!(row[0-9]+)$")
+
+
+def _row_identity_from_source_ref(source_ref: Optional[str]) -> Optional[str]:
+    if not source_ref:
+        return None
+    match = _ROW_SOURCE_REF_RE.match(source_ref)
+    if match:
+        return f"{match.group(1)}!{match.group(3)}"
+    match = _MAIL_SOURCE_REF_RE.match(source_ref)
+    if match:
+        return f"{match.group(1)}!{match.group(2)}"
+    return None
+
+
+def record_inventory(fields: list) -> dict:
+    """Declare the complete delivered record inventory from ground truth.
+
+    The inventory is grouped from expected field identities and, for unique
+    record keys, from the scenario cell that anchors the row.  It never reads a
+    run's actual records.  Duplicate part codes must carry explicit
+    ``row_identity`` so the repeated rows stay distinct.
+    """
+    groups: list[dict] = []
+    by_identity: dict[tuple, dict] = {}
+    for field in fields:
+        identity = (field["record_key"], field.get("row_identity"))
+        group = by_identity.get(identity)
+        if group is None:
+            group = {"record_key": identity[0],
+                     "row_identity": identity[1],
+                     "fields": []}
+            by_identity[identity] = group
+            groups.append(group)
+        group["fields"].append(field)
+    ambiguous = {
+        group["record_key"] for group in groups
+        if group["row_identity"] is None
+    } & {
+        group["record_key"] for group in groups
+        if group["row_identity"] is not None
+    }
+    if ambiguous:
+        raise SystemExit(
+            "record_inventory: mixed explicit/implicit row identities for "
+            f"{sorted(ambiguous)}")
+    records = []
+    for group in groups:
+        row_identity = group["row_identity"]
+        if not row_identity:
+            for field in group["fields"]:
+                row_identity = _row_identity_from_source_ref(
+                    field.get("source_ref"))
+                if row_identity:
+                    break
+        if not row_identity:
+            raise SystemExit(
+                "record_inventory: cannot derive a row identity for record "
+                f"{group['record_key']!r}")
+        records.append({"record_key": group["record_key"],
+                        "row_identity": row_identity})
+    return {"mode": "complete", "records": records}
+
+
 def must_not(item_id: str, kind: str, ref: str, metric: str, reason: str,
              value: Any = None) -> dict:
     payload = {"id": item_id, "kind": kind, "ref": ref, "metric": metric,
@@ -288,6 +355,12 @@ def case(
         "must_not": list(forbidden or []),
         "trace_assertions": list(traces or []),
     }
+    if expected_status == "ready":
+        if not fields:
+            raise SystemExit(
+                f"{case_id}: ready case needs expected fields to declare a "
+                "complete record inventory")
+        expectations["record_inventory"] = record_inventory(list(fields))
     if decisions is not None:
         expectations["proposal_decisions"] = list(decisions)
     payload = {

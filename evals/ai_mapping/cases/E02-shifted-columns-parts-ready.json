@@ -375,6 +375,19 @@
         "reason": "The mapping must prove the shifted cells, not old letters."
       }
     ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-111",
+          "row_identity": "CI-For Dealer (2)!27"
+        },
+        {
+          "record_key": "SYN-P-112",
+          "row_identity": "CI-For Dealer (2)!28"
+        }
+      ]
+    },
     "proposal_decisions": [
       {
         "proposal_id": "prop-syn-e02",

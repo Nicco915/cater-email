@@ -420,6 +420,19 @@
         "reason": "Every mapped field must remain connected to its evidence, validation check and artifact."
       }
     ],
+    "record_inventory": {
+      "mode": "complete",
+      "records": [
+        {
+          "record_key": "SYN-P-301",
+          "row_identity": "Final Price Table!5"
+        },
+        {
+          "record_key": "SYN-P-302",
+          "row_identity": "Final Price Table!6"
+        }
+      ]
+    },
     "proposal_decisions": [
       {
         "proposal_id": "prop-syn-e04",
