@@ -79,7 +79,7 @@ python3 evals/ai_mapping/check_corpus.py
 # metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 
 python3 -m pytest evals/ai_mapping/tests -q
-# 24 passed
+# 49 passed
 ```
 
 > 完整现有测试仍有未解决的本地夹具缺口；按任务要求，不能把这种情况报告为
@@ -425,19 +425,25 @@ formula/cache、mail table、candidate、proposal、review）。未来适配器�
 
 `scorer.py` 接受 `ai-mapping-eval-observed-v1`。必填/强校验字段：
 
+- 必填容器：`status`、`decision_path`、`issues`、`records`、`artifacts`、
+  `trace`、`preserved`、`actions`、`proposal_decisions`；缺少即拒绝，不能
+  静默当空列表；
 - `status`：`ready|waiting_input|rejected|error|timeout`；
-- `decision_path`：必须是四个枚举之一，缺失即 trace_gap；
-- `issues`：`code` 必须为非空字符串；要求阻断的 issue 必须是
+- `decision_path`：必须是四个枚举之一；
+- `issues`：`code` 必须为非空字符串；**每条 issue 必须显式提供 boolean
+  `blocking`**，缺失/字符串/数字都拒绝；要求阻断的 issue 必须
   `blocking=true`，nonblocking 不能冒充必须阻断；
-- `records`：每条需 `record_key` 和 `fields` 对象；可选 `row_identity`
-  必须唯一；可选 `field_sources` 把字段映射到精确 source_ref；
-- `record_count`：若提供，必须等于 `len(records)`（尝试行数应放
-  `preserved`，不能冒充输出行数）；
-- `preserved`：`ref` 字符串 + 可选 `value`；
+- `records`：每条需 `record_key` 和 `fields` 对象；字段值必须是标量且有限
+  （拒绝 NaN/Infinity/嵌套对象/列表）；可选 `row_identity` 必须唯一；可选
+  `field_sources` 把字段映射到精确 source_ref；
+- `record_count`：若提供，必须是非 bool 的整数且等于 `len(records)`
+  （尝试行数应放 `preserved`，不能冒充输出行数）；
+- `preserved`：`ref` 非空字符串 + 可选标量/有限 `value`；
 - `trace.refs`/`source_hashes`：字符串列表；source_hash 必须是 64 位小写
   hex；
-- `actions`、`proposal_decisions`（只能 accept/reject，且 proposal 必须
-  确实存在）、`artifacts`（字符串列表）。
+- `actions`：非空字符串列表；
+- `proposal_decisions`：字符串 key、accept/reject 值，且 proposal 必须
+  确实存在；`artifacts`：非空字符串列表。
 
 它不读模型自报 confidence 或 approved；只比较结构化事实与 ground truth。
 缺少任何 case 的观察结果直接报错，不把部分运行当通过。
@@ -471,6 +477,15 @@ review1 重点修复了“坏结果被误判为 pass”的路径：
     必须阻断 issue 以 `blocking=false` 出现时不满足 `must_block`，记
     `wrong_policy` 且关闭 gate；两者组合同时出现时两个失败检查都在
     `failed_checks` 中。
+12. E01 ready + `REAL_BLOCK(blocking=true)` 产生 `invalid_observation`，
+    `release_gate.passed=false`，CLI 返回 1；不会因为五个主指标分子为 0 而
+    通过。
+13. 观察容器严格校验：缺少 essential key、issues/records/trace/actions/
+    preserved/artifacts 类型错误、issue 缺/非 boolean blocking、字段非标量、
+    NaN/Infinity、record_count 为 bool 或与 records 不一致、重复 row_identity、
+    畸形 proposal decision、缺/重复 case 均拒绝；不会把畸形输入静默当空。
+14. `_decimal_equal` 拒绝非有限值（Infinity/NaN），有限数值按 Decimal
+    规范化比较。
 
 ---
 
@@ -515,7 +530,7 @@ loader 证明的是“资产本身可用、内部一致、覆盖任务要求”�
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 语料 schema/语义/覆盖 | `python3 evals/ai_mapping/check_corpus.py` | 通过；24/34/68；digest 见上 |
-| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 24 passed |
+| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 49 passed |
 | Python 语法 | `python3 -m compileall -q evals/ai_mapping` | 通过 |
 | 既有自包含回归 | `python3 -m pytest tests/core/test_textutils.py tests/core/test_review_regressions.py tests/app/test_migrations.py -q` | 26 passed |
 | 评分器 CLI 放行/拒绝 | all-pass observed → `scorer.py` exit 0；去掉 E01 artifact → exit 1，`failed_checks=[false_block]` | 符合 fail-closed |

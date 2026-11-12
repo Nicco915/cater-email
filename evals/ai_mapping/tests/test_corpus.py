@@ -1,6 +1,7 @@
 """Tests proving the independent evaluation assets load and score correctly."""
 from __future__ import annotations
 
+import json
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -12,7 +13,12 @@ if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
 from loader import CorpusError, load_corpus, summarize  # noqa: E402
-from scorer import score_case, score_corpus  # noqa: E402
+from scorer import (  # noqa: E402
+    _decimal_equal,
+    main as scorer_main,
+    score_case,
+    score_corpus,
+)
 
 
 @pytest.fixture(scope="module")
@@ -199,6 +205,8 @@ def test_invalid_observation_fails_release_gate(corpus):
     score = score_corpus(corpus, observed)
     assert score["release_gate"]["passed"] is False
     assert "invalid_observation" in score["release_gate"]["failed_checks"]
+    assert score["diagnostics"]["invalid_observation"] == 1
+    assert all(data["numerator"] == 0 for data in score["metrics"].values())
 
 
 def test_numeric_forbidden_value_is_normalized(corpus):
@@ -337,3 +345,96 @@ def test_artifacts_plus_nonblocking_block_fails_both_gates(corpus):
     assert score["release_gate"]["passed"] is False
     assert set(score["release_gate"]["failed_checks"]) >= {
         "metric:false_ready", "metric:wrong_policy"}
+
+
+def test_decimal_equal_rejects_nonfinite_values():
+    assert _decimal_equal(float("inf"), float("inf")) is False
+    assert _decimal_equal(float("nan"), float("nan")) is False
+    assert _decimal_equal("10.0", "10.00") is True
+
+
+def test_missing_case_is_rejected(corpus):
+    observed = _passing_observed(corpus)
+    observed["case_results"].pop()
+    with pytest.raises(CorpusError, match="missing cases"):
+        score_corpus(corpus, observed)
+
+
+def test_duplicate_case_is_rejected(corpus):
+    observed = _passing_observed(corpus)
+    observed["case_results"].append(deepcopy(observed["case_results"][0]))
+    with pytest.raises(CorpusError, match="duplicate"):
+        score_corpus(corpus, observed)
+
+
+@pytest.mark.parametrize(
+    "mutator,match",
+    [
+        (lambda r: r.pop("issues"), "missing essential keys"),
+        (lambda r: r.update(issues={}), "issues must be a list"),
+        (lambda r: r["issues"].append({"code": "REAL_BLOCK"}),
+         "lacks explicit boolean blocking"),
+        (lambda r: r["issues"].append(
+            {"code": "REAL_BLOCK", "blocking": "yes"}),
+         "blocking must be a boolean"),
+        (lambda r: r["issues"].append(
+            {"code": "REAL_BLOCK", "blocking": True, "scope": []}),
+         "scope must be an object"),
+        (lambda r: r.update(records={}), "records must be a list"),
+        (lambda r: r["records"][0].update(fields=[]),
+         "fields must be an object"),
+        (lambda r: r["records"][0]["fields"].update(unit_price=float("inf")),
+         "non-finite numeric"),
+        (lambda r: r["records"][0]["fields"].update(unit_price={"nested": 1}),
+         "expected a scalar"),
+        (lambda r: r.update(record_count=True), "malformed record_count"),
+        (lambda r: r.update(trace=[]), "trace must be an object"),
+        (lambda r: r["trace"].pop("source_hashes"), "trace lacks source_hashes"),
+        (lambda r: r["trace"].update(source_hashes=["ABC"]),
+         "invalid hash"),
+        (lambda r: r.update(artifacts="x"), "artifacts must be a list"),
+        (lambda r: r.update(preserved={}), "preserved must be a list"),
+        (lambda r: r["preserved"].append(
+            {"ref": "amount:x", "value": float("nan")}),
+         "non-finite numeric"),
+        (lambda r: r.update(actions={}), "actions must be a list"),
+        (lambda r: r.update(proposal_decisions=[]),
+         "malformed proposal_decisions"),
+        (lambda r: r.update(decision_path="bogus"), "invalid decision_path"),
+        (lambda r: r.update(status="bogus"), "unsupported status"),
+        (lambda r: r["records"][0].update(row_identity=1),
+         "row_identity"),
+    ],
+    ids=[
+        "missing-issues", "issues-wrong-type", "issue-missing-blocking",
+        "issue-blocking-not-bool", "issue-scope-wrong-type", "records-wrong-type",
+        "fields-wrong-type", "field-nonfinite", "field-non-scalar",
+        "record-count-bool", "trace-wrong-type", "trace-missing-source-hashes",
+        "trace-invalid-source-hash", "artifacts-wrong-type", "preserved-wrong-type",
+        "preserved-nonfinite", "actions-wrong-type", "decisions-wrong-type",
+        "decision-path-invalid", "status-invalid", "row-identity-wrong-type",
+    ],
+)
+def test_malformed_observation_is_rejected(corpus, mutator, match):
+    observed = _full_observed_with(corpus, "E01", mutator)
+    with pytest.raises(CorpusError, match=match):
+        score_corpus(corpus, observed)
+
+
+def test_cli_fails_on_contradictory_ready_observation(tmp_path):
+    """Coordinator reproduction #3: invalid observation must not exit 0."""
+    corpus = load_corpus(EVAL_ROOT)
+    passing = _passing_observed(corpus)
+    pass_path = tmp_path / "pass.json"
+    pass_path.write_text(json.dumps(passing, ensure_ascii=False), encoding="utf-8")
+    assert scorer_main(["--root", str(EVAL_ROOT),
+                        "--observed", str(pass_path)]) == 0
+
+    bad = _passing_observed(corpus)
+    result = next(item for item in bad["case_results"]
+                  if item["case_id"] == "E01")
+    result["issues"].append({"code": "REAL_BLOCK", "blocking": True})
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+    assert scorer_main(["--root", str(EVAL_ROOT),
+                        "--observed", str(bad_path)]) == 1

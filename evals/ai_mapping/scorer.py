@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass, field
@@ -187,9 +188,11 @@ def _decimal_equal(actual: Any, expected: Any) -> bool:
     from decimal import Decimal, InvalidOperation
 
     try:
-        return Decimal(str(actual)) == Decimal(str(expected))
+        left = Decimal(str(actual))
+        right = Decimal(str(expected))
     except (InvalidOperation, ValueError):
         return False
+    return left.is_finite() and right.is_finite() and left == right
 
 
 def _field_equal(field: str, actual: Any, expected: Any) -> bool:
@@ -248,7 +251,7 @@ def score_case(case: dict, observed: dict) -> CaseScore:
                  if isinstance(value, str) and value.strip()]
 
     if observed_status == "ready" and any(
-            issue.get("blocking", True) for issue in issues):
+            issue.get("blocking") is True for issue in issues):
         findings.append(_finding(
             case_id, "invalid_observation",
             "observed status is ready while blocking issues are present",
@@ -422,6 +425,181 @@ def score_case(case: dict, observed: dict) -> CaseScore:
     return score
 
 
+_REQUIRED_OBSERVED_KEYS = (
+    "status",
+    "decision_path",
+    "issues",
+    "records",
+    "artifacts",
+    "trace",
+    "preserved",
+    "actions",
+    "proposal_decisions",
+)
+_ALLOWED_STATUS = ("ready", "waiting_input", "rejected", "error", "timeout")
+_ALLOWED_DECISION_PATHS = ("deterministic_rules", "model_proposal",
+                           "rules_with_model_shadow", "none")
+
+
+def _validate_scalar(value: Any, context: str) -> None:
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise CorpusError(f"{context}: non-finite numeric value {value!r}")
+        return
+    if value is None or isinstance(value, (str, int, bool)):
+        return
+    raise CorpusError(
+        f"{context}: expected a scalar value, got {type(value).__name__}")
+
+
+def _validate_observation_shape(result: dict, case_id: str) -> None:
+    missing = [key for key in _REQUIRED_OBSERVED_KEYS if key not in result]
+    if missing:
+        raise CorpusError(
+            f"observed result {case_id} is missing essential keys {missing}")
+    if result["status"] not in _ALLOWED_STATUS:
+        raise CorpusError(
+            f"observed result {case_id} has unsupported status "
+            f"{result['status']!r}")
+    if result["decision_path"] not in _ALLOWED_DECISION_PATHS:
+        raise CorpusError(
+            f"observed result {case_id} has invalid decision_path "
+            f"{result['decision_path']!r}")
+
+    issues = result["issues"]
+    if not isinstance(issues, list):
+        raise CorpusError(f"observed result {case_id} issues must be a list")
+    for index, issue in enumerate(issues):
+        if not isinstance(issue, dict):
+            raise CorpusError(
+                f"observed result {case_id} issues[{index}] is not an object")
+        if not isinstance(issue.get("code"), str) or not issue["code"]:
+            raise CorpusError(
+                f"observed result {case_id} issues[{index}] lacks a code")
+        if "blocking" not in issue:
+            raise CorpusError(
+                f"observed result {case_id} issues[{index}] lacks explicit "
+                "boolean blocking")
+        if not isinstance(issue["blocking"], bool):
+            raise CorpusError(
+                f"observed result {case_id} issues[{index}].blocking must be "
+                "a boolean")
+        if "scope" in issue and not isinstance(issue["scope"], dict):
+            raise CorpusError(
+                f"observed result {case_id} issues[{index}].scope must be an "
+                "object")
+
+    records = result["records"]
+    if not isinstance(records, list):
+        raise CorpusError(f"observed result {case_id} records must be a list")
+    row_identities: set[str] = set()
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise CorpusError(
+                f"observed result {case_id} records[{index}] is not an object")
+        if not isinstance(record.get("record_key"), str) or not record["record_key"]:
+            raise CorpusError(
+                f"observed result {case_id} records[{index}] lacks record_key")
+        fields = record.get("fields")
+        if not isinstance(fields, dict):
+            raise CorpusError(
+                f"observed result {case_id} records[{index}].fields must be "
+                "an object")
+        for name, value in fields.items():
+            if not isinstance(name, str) or not name:
+                raise CorpusError(
+                    f"observed result {case_id} records[{index}].fields has "
+                    "a non-string key")
+            _validate_scalar(
+                value, f"observed result {case_id} records[{index}].fields[{name!r}]")
+        if "row_identity" in record:
+            row_identity = record["row_identity"]
+            if not isinstance(row_identity, str) or not row_identity:
+                raise CorpusError(
+                    f"observed result {case_id} records[{index}].row_identity "
+                    "must be a non-empty string")
+            if row_identity in row_identities:
+                raise CorpusError(
+                    f"observed result {case_id} repeats row_identity "
+                    f"{row_identity!r}")
+            row_identities.add(row_identity)
+        field_sources = record.get("field_sources", {})
+        if not isinstance(field_sources, dict) or any(
+                not isinstance(name, str) or not isinstance(source, str)
+                for name, source in field_sources.items()):
+            raise CorpusError(
+                f"observed result {case_id} records[{index}].field_sources "
+                "must be a string-to-string object")
+
+    declared_count = result.get("record_count")
+    if declared_count is not None:
+        if isinstance(declared_count, bool) or not isinstance(declared_count, int) \
+                or declared_count < 0:
+            raise CorpusError(
+                f"observed result {case_id} has malformed record_count")
+        if declared_count != len(records):
+            raise CorpusError(
+                f"observed result {case_id} record_count {declared_count} "
+                f"does not equal records length {len(records)}; attempted-row "
+                "counts belong in preserved")
+
+    artifacts = result["artifacts"]
+    if not isinstance(artifacts, list) or any(
+            not isinstance(artifact, str) or not artifact.strip()
+            for artifact in artifacts):
+        raise CorpusError(
+            f"observed result {case_id} artifacts must be a list of non-empty "
+            "strings")
+
+    trace = result["trace"]
+    if not isinstance(trace, dict):
+        raise CorpusError(f"observed result {case_id} trace must be an object")
+    for key in ("refs", "source_hashes"):
+        if key not in trace:
+            raise CorpusError(
+                f"observed result {case_id} trace lacks {key}")
+        values = trace[key]
+        if not isinstance(values, list) or any(
+                not isinstance(value, str) for value in values):
+            raise CorpusError(
+                f"observed result {case_id} trace.{key} must be a list of "
+                "strings")
+    for source_hash in trace["source_hashes"]:
+        if not re.match(r"^[0-9a-f]{64}$", source_hash):
+            raise CorpusError(
+                f"observed result {case_id} trace.source_hashes contains an "
+                f"invalid hash {source_hash!r}")
+
+    preserved = result["preserved"]
+    if not isinstance(preserved, list):
+        raise CorpusError(
+            f"observed result {case_id} preserved must be a list")
+    for index, entry in enumerate(preserved):
+        if not isinstance(entry, dict) or not isinstance(entry.get("ref"), str) \
+                or not entry["ref"]:
+            raise CorpusError(
+                f"observed result {case_id} preserved[{index}] must have a "
+                "non-empty ref")
+        if "value" in entry:
+            _validate_scalar(
+                entry["value"], f"observed result {case_id} preserved[{index}].value")
+
+    actions = result["actions"]
+    if not isinstance(actions, list) or any(
+            not isinstance(action, str) or not action for action in actions):
+        raise CorpusError(
+            f"observed result {case_id} actions must be a list of non-empty "
+            "strings")
+
+    decisions = result["proposal_decisions"]
+    if (not isinstance(decisions, dict)
+            or any(not isinstance(key, str) or not key for key in decisions)
+            or any(value not in ("accept", "reject")
+                   for value in decisions.values())):
+        raise CorpusError(
+            f"observed result {case_id} has malformed proposal_decisions")
+
+
 def _validate_observed(corpus: Corpus, observed: dict) -> dict[str, dict]:
     if observed.get("schema_version") != OBSERVED_SCHEMA:
         raise CorpusError(
@@ -439,91 +617,7 @@ def _validate_observed(corpus: Corpus, observed: dict) -> dict[str, dict]:
                 f"observed result refers to unknown case {case_id!r}")
         if case_id in by_id:
             raise CorpusError(f"duplicate observed result for {case_id}")
-        if result.get("status") not in ("ready", "waiting_input", "rejected",
-                                        "error", "timeout"):
-            raise CorpusError(
-                f"observed result {case_id} has unsupported status "
-                f"{result.get('status')!r}")
-        decision_path = result.get("decision_path")
-        if decision_path not in ("deterministic_rules", "model_proposal",
-                                 "rules_with_model_shadow", "none"):
-            raise CorpusError(
-                f"observed result {case_id} has missing/invalid decision_path "
-                f"{decision_path!r}")
-        issues = result.get("issues", [])
-        if not isinstance(issues, list) or any(
-                not isinstance(issue, dict)
-                or not isinstance(issue.get("code"), str)
-                or not issue.get("code") for issue in issues):
-            raise CorpusError(
-                f"observed result {case_id} has malformed issues")
-        records = result.get("records", [])
-        if not isinstance(records, list) or any(
-                not isinstance(record, dict)
-                or not isinstance(record.get("record_key"), str)
-                or not record.get("record_key")
-                or not isinstance(record.get("fields"), dict)
-                for record in records):
-            raise CorpusError(
-                f"observed result {case_id} has malformed records")
-        row_identities = set()
-        for record in records:
-            row_identity = record.get("row_identity")
-            if row_identity is not None:
-                if not isinstance(row_identity, str) or not row_identity:
-                    raise CorpusError(
-                        f"observed result {case_id} has malformed row_identity")
-                if row_identity in row_identities:
-                    raise CorpusError(
-                        f"observed result {case_id} repeats row_identity "
-                        f"{row_identity!r}")
-                row_identities.add(row_identity)
-        declared_count = result.get("record_count")
-        if declared_count is not None:
-            if (isinstance(declared_count, bool)
-                    or not isinstance(declared_count, int)
-                    or declared_count < 0):
-                raise CorpusError(
-                    f"observed result {case_id} has malformed record_count")
-            if declared_count != len(records):
-                raise CorpusError(
-                    f"observed result {case_id} record_count "
-                    f"{declared_count} does not equal records length "
-                    f"{len(records)}; attempted-row counts belong in preserved")
-        artifacts = result.get("artifacts", [])
-        if not isinstance(artifacts, list) or any(
-                not isinstance(artifact, str) or not artifact.strip()
-                for artifact in artifacts):
-            raise CorpusError(
-                f"observed result {case_id} has malformed artifacts")
-        trace = result.get("trace", {})
-        if not isinstance(trace, dict):
-            raise CorpusError(f"observed result {case_id} has malformed trace")
-        for key in ("refs", "source_hashes"):
-            values = trace.get(key, [])
-            if not isinstance(values, list) or any(
-                    not isinstance(value, str) for value in values):
-                raise CorpusError(
-                    f"observed result {case_id} trace.{key} must be a list "
-                    "of strings")
-        for source_hash in trace.get("source_hashes", []):
-            if not re.match(r"^[0-9a-f]{64}$", source_hash):
-                raise CorpusError(
-                    f"observed result {case_id} trace.source_hashes contains "
-                    f"an invalid hash {source_hash!r}")
-        preserved = result.get("preserved", [])
-        if not isinstance(preserved, list) or any(
-                not isinstance(entry, dict)
-                or not isinstance(entry.get("ref"), str)
-                for entry in preserved):
-            raise CorpusError(
-                f"observed result {case_id} has malformed preserved entries")
-        decisions = result.get("proposal_decisions", {})
-        if not isinstance(decisions, dict) or any(
-                value not in ("accept", "reject")
-                for value in decisions.values()):
-            raise CorpusError(
-                f"observed result {case_id} has malformed proposal_decisions")
+        _validate_observation_shape(result, case_id)
         case = corpus.case_by_id[case_id]
         model = case["scenario"].get("model") or {}
         known_proposals = set()
@@ -532,7 +626,7 @@ def _validate_observed(corpus: Corpus, observed: dict) -> dict[str, dict]:
         for proposal in model.get("proposals") or []:
             if isinstance(proposal, dict):
                 known_proposals.add(proposal.get("proposal_id"))
-        unknown_decisions = set(decisions) - known_proposals
+        unknown_decisions = set(result["proposal_decisions"]) - known_proposals
         if unknown_decisions:
             raise CorpusError(
                 f"observed result {case_id} has decisions for unknown "

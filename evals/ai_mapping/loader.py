@@ -613,11 +613,15 @@ def _validate_expected_values(case: dict) -> None:
         if field["field"] in {"qty", "unit_price", "net_weight", "gross_weight",
                               "packages", "total_price"}:
             try:
-                Decimal(field["value"])
+                number = Decimal(field["value"])
             except InvalidOperation as exc:
                 raise CorpusError(
                     f"{case['case_id']}: non-numeric expected value "
                     f"{field['value']!r} for {field['field']}") from exc
+            if not number.is_finite():
+                raise CorpusError(
+                    f"{case['case_id']}: non-finite expected value "
+                    f"{field['value']!r} for {field['field']}")
         if field.get("source_ref"):
             match = SOURCE_REF_RE.match(field["source_ref"])
             if not match:
@@ -678,6 +682,16 @@ def _validate_expected_values(case: dict) -> None:
             if "value" not in item:
                 raise CorpusError(
                     f"{case['case_id']}: must_preserve amount {ref!r} needs value")
+            try:
+                number = Decimal(str(item["value"]))
+            except InvalidOperation as exc:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve amount {ref!r} has a "
+                    "non-numeric value") from exc
+            if not number.is_finite():
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve amount {ref!r} has a "
+                    "non-finite value")
         elif kind == "policy":
             if not ref.startswith("policy:"):
                 raise CorpusError(
