@@ -34,3 +34,17 @@ E二审恢复任务ctx_52e0db1da754已成功回报c43d37b。三审及主树验�
 P1三审返工task_cb580086a4e5 / dispatch ctx_13e1c32f4dd3已交付cfdfca8并最终审核通过。主树集成终点765f309，完整回归1010 passed/3 skipped。worker-release ctx_13e1c32f4dd3已返回released/closed_agent_terminal，输出transcript已归档；原P1worktree保留。P2新阶段的具体handoff已提交0e09678，要求从已审核主树新建worktree。
 
 P2已启动：task_23168d9d4bd8 / dispatch ctx_79b0c74f6128 / terminal term_e245ffec-f0c6-4b91-9310-d1eb04660499。新worktree `/Users/nz/orca/workspaces/cater/cater-ai-p2`，branch `Nicco915/cater-ai-p2`，base6e3bef4；原生worker-start new-child/setup skip，不复制凭据或商业夹具。已通过mailbox告知读取已更新完整任务书，先回报规则/审批/快照API契约。模型外联Gate A仍待用户选择，不影响P2离线实现。
+
+## 用户断网暂停后续接与分工调整
+
+旧P2 dispatch ctx_79b0c74f6128已按用户暂停指令stop，原terminal关闭且ptyKilled=true；原树8个tracked改动和10个新文件保留，尚未验收。随后用户明确恢复：同一Task task_23168d9d4bd8，以retry-of旧dispatch在原cater-ai-p2 worktree启动Claude；新dispatch ctx_89a7a648808a / terminal term_8f114ab0-7e54-4cd0-bec5-6de6f0714370，state ready。完整任务/设计修订已通过树内忽略的runtime/coordinator-resume-p2.md交接，并明确先安全checkpoint commit，不reset/clean。
+
+用户新分工覆盖原90/10：P2未完成工作继续Claude，后续所有新任务用DeepSeek。旧P3/P4/P5尚未启动，登记failed/result=superseded（分工变更，不是执行失败），保留历史；新依赖链：
+
+|阶段|新负责人|新Task|依赖|
+|---|---|---|---|
+|P3|DeepSeek|task_1b016bc6db07|task_23168d9d4bd8|
+|P4|DeepSeek|task_792bb88357fa|task_1b016bc6db07|
+|P5|DeepSeek|task_9544a0cc7e63|task_792bb88357fa、task_bce9a58da476|
+
+新P3-P5均pending，使用tasks/p3-deepseek.md等完整任务书；不得在P2审核前启动。独立worktree、commit、协调者审核、外联Gate等要求不变。
