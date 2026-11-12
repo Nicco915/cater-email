@@ -5,7 +5,7 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 Claude25%|开发中|新独立worktree cater-ai-p2，基准6e3bef4；任务及handoff已派发|
+|P2 Claude25%|审核返工|源8999e88/1643f97未集成；独立复现映射消费、规则条件、审批证据、源hash及公式证据缺口；未完成阶段仍Claude|
 |P3 DeepSeek|依赖P2|模型建议服务、fake和后台任务；真实外联另有Gate A|
 |P4 DeepSeek|依赖P3|审核和逐字段追溯界面|
 |E DeepSeek10%|E.1–E.3已验收集成|最终83165fe；主树103项评测工具测试通过、5项反例拒绝；E.4独立集成抽查待P1/P2实现|

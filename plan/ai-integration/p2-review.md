@@ -1,0 +1,3 @@
+# P2初审：未通过，等待返工
+
+源8999e88+1643f97，42个新增测试。未改主树、未集成。协调者在临时合成服务独立复现：缺少规则必需条件仍match1；parts mapping可stage进machine候选；伪造单条pass checks能adopt proposal；篡改资产后残留审批仍写新plan；常数最终价和任意显式fee可启用要求公式证明的allocated profile。代码审核还发现验证mapping记录未驱动实际输出、无标题公式布局无法识别、confirm原始块输入未绑定stage及CLI/Web确认闭环缺失。完整要求见tasks/p2-review1.md。
