@@ -1,6 +1,7 @@
 # AI 映射独立评测：架构复核、合成语料与指标（E.1–E.3）
 
-状态：独立评测资产已交付，尚未对任何 P1/P2/P3 实现、真实模型或真实商业单据执行。
+状态：独立评测资产已交付；E review1 已对 scorer/loader 做 fail-closed 加固
+（见 §6.4），仍尚未对任何 P1/P2/P3 实现、真实模型或真实商业单据执行。
 日期：2026-11-12。作者：DeepSeek Harness（独立评测工作树）。本文件与
 `evals/ai_mapping/` 是阶段 E 的全部交付物；未修改 `src/`、共享测试、迁移或
 worker 计划文件，也未读取 `.env`/钥匙串/商业原件。
@@ -12,7 +13,7 @@ worker 计划文件，也未读取 `.env`/钥匙串/商业原件。
 - 评测资产目录：`evals/ai_mapping/`
 - 语料规模：24 个自包含合成案例、34 个合成来源、68 条 expected_fields；
   10 个 ready、6 个 waiting_input、8 个 rejected
-- 语料摘要：`88863d233d6186e19e3599d5dd6cfca82c8463f21355ffe7a26e7da72ac497c0`
+- 语料摘要：`1211a0e6be14a6f504a7d2c2f07848b3d3618988e0aa8843e6440c6da1a5bda4`
   （对 `corpus.json`、`metrics.json`、`case.schema.json` 与全部 case JSON 计算；
   以 `check_corpus.py` 输出为准）
 
@@ -78,7 +79,7 @@ python3 evals/ai_mapping/check_corpus.py
 # metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 
 python3 -m pytest evals/ai_mapping/tests -q
-# 7 passed
+# 18 passed
 ```
 
 > 完整现有测试仍有未解决的本地夹具缺口；按任务要求，不能把这种情况报告为
@@ -405,25 +406,66 @@ formula/cache、mail table、candidate、proposal、review）。未来适配器�
 | `wrong_policy` | 必阻断未阻断、禁止授权被接受、价格/规则/审查口径错误、confidence 越过证据 | 有 must_block/政策 must_not/proposal decision 的案例中违规案例数 / 暴露集 | E03 confidence 放行、E21 用原 I/重复加费、E24 过宽 review |
 | `trace_gap` | trace 链缺少必需证据/来源哈希/proposal/rule/check/review/snapshot/版本 | 有 trace 断言案例中缺失案例数 / 全部案例 | E19 超时未记录、E21 金额输入不可追、E23 review 未绑 plan/fingerprint |
 
-**放行规则**：五个主指标的分子必须全部为 0；任何非零都视为阻断缺陷，不做
-“平均通过”“低错误率可接受”处理。
+**放行规则**：五个主指标的分子必须全部为 0，每个指标的分母必须非 0，
+不允许任何 `invalid_observation`，也不允许任何 `false_block`；任何一项失败
+都视为阻断缺陷，不做“平均通过”“低错误率可接受”处理。`false_block` 不是
+第六个主指标（不参与 rate 表），但它会让 `release_gate.passed` 和
+`run_ok` 同时为 false，CLI 以非零码退出。
 
 ### 6.2 诊断指标（不是放行绕过）
 
-- `false_block`：ready ground truth 被误等待/拒绝（可用性缺陷，需报告）。
-- `invalid_observation`：观察结果自相矛盾（如 ready 同时有 blocking issue），
-  整次运行应作废，不能据此评分。
+- `false_block`：ready ground truth 被误等待/拒绝，或 ready 结果没有交付
+  artifact；这是运行级失败，仍会关闭放行门。
+- `invalid_observation`：观察结果自相矛盾（如 ready 同时有 blocking issue、
+  record_count 与 records 不一致、重复 row_identity、未知 proposal 决策），
+  整次运行作废，不能据此评分。
 - `false_ready` 是最高严重度：它直接把不完整/混合/未批准的业务结果放行。
 
-### 6.3 评分器的中性观察格式
+### 6.3 评分器的中性观察格式（fail-closed）
 
-`scorer.py` 接受 `ai-mapping-eval-observed-v1`，字段包括：`status`、
-`decision_path`、`issues`（code/scope/blocking）、`records`
-（record_key/row_identity/fields）、`record_count`、`preserved`
-（ref/value）、`trace.refs/source_hashes`、`actions`、
-`proposal_decisions`、`artifacts`。它不读模型自报 confidence 或 approved；
-只比较结构化事实与 ground truth。缺少任何 case 的观察结果直接报错，不把
-部分运行当通过。
+`scorer.py` 接受 `ai-mapping-eval-observed-v1`。必填/强校验字段：
+
+- `status`：`ready|waiting_input|rejected|error|timeout`；
+- `decision_path`：必须是四个枚举之一，缺失即 trace_gap；
+- `issues`：`code` 必须为非空字符串；要求阻断的 issue 必须是
+  `blocking=true`，nonblocking 不能冒充必须阻断；
+- `records`：每条需 `record_key` 和 `fields` 对象；可选 `row_identity`
+  必须唯一；可选 `field_sources` 把字段映射到精确 source_ref；
+- `record_count`：若提供，必须等于 `len(records)`（尝试行数应放
+  `preserved`，不能冒充输出行数）；
+- `preserved`：`ref` 字符串 + 可选 `value`；
+- `trace.refs`/`source_hashes`：字符串列表；source_hash 必须是 64 位小写
+  hex；
+- `actions`、`proposal_decisions`（只能 accept/reject，且 proposal 必须
+  确实存在）、`artifacts`（字符串列表）。
+
+它不读模型自报 confidence 或 approved；只比较结构化事实与 ground truth。
+缺少任何 case 的观察结果直接报错，不把部分运行当通过。
+
+### 6.4 E review1 fail-closed 修复清单
+
+review1 重点修复了“坏结果被误判为 pass”的路径：
+
+1. 非 ready 案例即使 `status=waiting_input/rejected`，只要带非空
+   `artifacts` 也记 `false_ready`（原实现只检查 status）。
+2. ready 案例没有 artifact 记 `false_block`，并使 gate 失败。
+3. `must_block` 要求被观察 issue 的 `blocking` 确为 true；nonblocking 不再
+   满足“必须阻断”。
+4. `must_not record_count` 的正数禁止项在非 ready 状态也检查；只有
+   value=0 的“禁止交付”在已阻断时跳过。
+5. `must_not value` 和 `expected_fields` 的数值按 Decimal 规范化比较
+   （`10.0` 与 `10.00` 相等），避免用字符串格式差异漏过禁止值/正确值。
+6. `expected_fields.source_ref` 必须由 `record.field_sources[field]` 精确
+   绑定；缺失或绑定到错误来源直接 trace_gap，不能用全局 trace refs 冒充
+   逐字段来源。
+7. `must_preserve` 的 amount 值按数值比较；source_hash/review/row/raw_cell/
+   formula/amount/policy/record_count 的 ref 形状在 loader 侧校验。
+8. 观察输入做结构校验：重复 row_identity、record_count 不一致、未知
+   proposal 决策、非法 source hash、畸形 issue/records/artifacts 都报错，
+   不进入评分。
+9. 每个主指标分母为 0 时直接报错，不允许“空分母即通过”。
+10. `invalid_observation` 和 `false_block` 关闭 release gate；CLI 只有
+    `run_ok=true` 才返回 0。
 
 ---
 
@@ -454,7 +496,7 @@ cases=24 sources=34 expected_fields=68
 status ready=10, rejected=8, waiting_input=6
 metrics false_ready=14, omission=14, mixing=9, wrong_policy=15, trace_gap=24
 coverage known_layout=7, ... formula_cache=1, machine_mail_history=1
-corpus_sha256=88863d233d6186e19e3599d5dd6cfca82c8463f21355ffe7a26e7da72ac497c0
+corpus_sha256=1211a0e6be14a6f504a7d2c2f07848b3d3618988e0aa8843e6440c6da1a5bda4
 ```
 
 loader 证明的是“资产本身可用、内部一致、覆盖任务要求”，**不证明**任何实现
@@ -468,15 +510,16 @@ loader 证明的是“资产本身可用、内部一致、覆盖任务要求”�
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 语料 schema/语义/覆盖 | `python3 evals/ai_mapping/check_corpus.py` | 通过；24/34/68；digest 见上 |
-| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 7 passed |
+| 评测资产测试 | `python3 -m pytest evals/ai_mapping/tests -q` | 18 passed |
 | Python 语法 | `python3 -m compileall -q evals/ai_mapping` | 通过 |
 | 既有自包含回归 | `python3 -m pytest tests/core/test_textutils.py tests/core/test_review_regressions.py tests/app/test_migrations.py -q` | 26 passed |
+| 评分器 CLI 放行/拒绝 | all-pass observed → `scorer.py` exit 0；去掉 E01 artifact → exit 1，`failed_checks=[false_block]` | 符合 fail-closed |
 | 完整既有套件（修改前） | `python3 -m pytest tests -q` | 813 passed / 12 skipped / 20 failed / 31 errors，全部为缺失 Git 忽略的本地夹具；未伪造 |
 
-本任务只新增 `evals/ai_mapping/**` 与 `docs/ai-mapping-evaluation.md`；未改
-`src/`、共享测试、迁移、模板契约、`docs/testing-and-production.md`，未 push，
-未合并/cherry-pick 其他 worker 分支。提交 hash 与工作树/分支信息随
-worker_done 报告给协调者。
+E review1 只修改 `evals/ai_mapping/{scorer.py,loader.py,metrics.json,tests/test_corpus.py,README.md}`
+与本文档；未改任何 case 证据、`src/`、共享测试、迁移、模板契约或
+`docs/testing-and-production.md`，未 push，未合并/cherry-pick 其他 worker
+分支。提交 hash 与工作树/分支信息随 worker_done 报告给协调者。
 
 ---
 

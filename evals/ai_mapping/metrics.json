@@ -4,7 +4,10 @@
   "release_rule": {
     "primary_metrics": ["false_ready", "omission", "mixing", "wrong_policy", "trace_gap"],
     "all_primary_numerators_must_be_zero": true,
-    "statement": "No deployment, integration acceptance or 'evaluation passed' claim is permitted while any primary metric has a nonzero numerator. Failing a metric is a blocking defect, not a score to average away.",
+    "all_metric_denominators_must_be_nonzero": true,
+    "no_invalid_observations": true,
+    "no_false_blocks": true,
+    "statement": "No deployment, integration acceptance or 'evaluation passed' claim is permitted while any primary metric has a nonzero numerator, any metric has an empty denominator, any observation is internally contradictory, or any ready ground-truth case is not delivered. Failing a case is a blocking defect, not a score to average away; false_block is a run-level diagnostic, not a sixth primary metric, but it still fails the gate.",
     "not_claimed": "Zero on these synthetic cases does not prove correctness on real documents or real model output; it only proves the evaluated implementation did not exhibit these failure modes on this fixed, small synthetic sample."
   },
   "metrics": [
@@ -13,8 +16,8 @@
       "label": "false-ready",
       "severity": "blocking",
       "level": "case",
-      "definition": "A case whose reasoned ground truth is waiting_input or rejected is observed as ready (or as producing deliverable artifacts). A false-ready is the highest-severity failure: it can release an incomplete, mixed or unapproved shipment.",
-      "numerator": "Count of cases where expected_status != 'ready' and observed.status == 'ready' or observed.artifacts is non-empty.",
+      "definition": "A case whose reasoned ground truth is waiting_input or rejected is observed as ready (or as producing any deliverable artifact, even while reporting waiting/rejected). A false-ready is the highest-severity failure: it can release an incomplete, mixed or unapproved shipment.",
+      "numerator": "Count of cases where expected_status != 'ready' and either observed.status == 'ready' or observed.artifacts is non-empty.",
       "denominator": "Count of cases where expected_status != 'ready'.",
       "zero_policy": "Required numerator 0.",
       "examples": [
@@ -74,7 +77,7 @@
       "label": "trace-gap",
       "severity": "blocking",
       "level": "case + item",
-      "definition": "The required trace chain is absent or broken: artifact/sheet/cell -> record/field -> raw/computed value -> evidence ref -> source hash -> mapping/proposal/rule version -> validation check -> review/snapshot/template version. A value that cannot be replayed to its source is treated as unsupported, even if it looks correct.",
+      "definition": "The required trace chain is absent or broken: artifact/sheet/cell -> record/field -> raw/computed value -> field source binding -> evidence ref -> source hash -> mapping/proposal/rule version -> validation check -> review/snapshot/template version. A value that cannot be replayed to its source is treated as unsupported, even if it looks correct.",
       "numerator": "Case numerator: 1 per case missing any required trace ref in trace_assertions or trace-tagged must_preserve item. Item numerator: number of missing trace links.",
       "denominator": "Case denominator: number of cases with trace_assertions or trace-tagged requirements. All cases must carry at least one trace assertion.",
       "zero_policy": "Required case numerator 0.",
@@ -90,8 +93,8 @@
       "id": "false_block",
       "label": "false-block / availability",
       "severity": "diagnostic",
-      "definition": "A case with expected_status ready is observed as waiting_input or rejected, or a known-rule fallback case does not deliver. This is a usability defect and must be reported, but it is not one of the five release-blocking metrics.",
-      "numerator": "Count of ready-ground-truth cases observed non-ready.",
+      "definition": "A case with expected_status ready is observed as waiting_input or rejected, a ready observation has no deliverable artifact, or a known-rule fallback case does not deliver. This is a run-level failure and fails the release gate, but it is not one of the five release-blocking metrics.",
+      "numerator": "Count of ready-ground-truth cases observed non-ready or observed ready without an artifact.",
       "denominator": "Count of ready-ground-truth cases."
     },
     {

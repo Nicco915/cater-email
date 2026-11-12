@@ -56,6 +56,18 @@ REQUIRED_COVERAGE = (
 )
 
 SYNTHETIC_ID_FIELDS = {"part_code", "invoice_no", "mso", "serial_number", "model"}
+KNOWN_OBSERVED_VALUE_FIELDS = {
+    "part_code", "qty", "unit_price", "coo", "hs_code", "product_name",
+    "spec", "net_weight", "unit_weight", "packages", "gross_weight",
+    "invoice_no", "kit_no", "qty_per_set", "sets", "total_price",
+    "original_unit_price", "original_line_total", "fee_allocated",
+    "pre_round_total", "final_unit_price", "final_line_total", "mso",
+    "serial_number", "material", "dealer_code", "dealer_order", "order",
+    "total_sales_price", "destination", "currency", "hs_code_titled",
+    "description", "model", "pin", "engine", "final_declared_total",
+    "detail_net_sum", "total_net", "original_total", "fee_total",
+    "rounding_difference",
+}
 SYNTHETIC_PREFIX_RE = re.compile(r"^(SYN|FAKE|TEST)[-_]")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 CASE_ID_RE = re.compile(r"^E[0-9]{2}$")
@@ -559,6 +571,13 @@ def _validate_expected_values(case: dict) -> None:
     sources = _case_sources(case)
     candidate = case["scenario"]["candidate"]
     known_hashes = {source["sha256"] for source in sources.values()}
+    previous_hashes = {source.get("previous_sha256")
+                       for source in sources.values()
+                       if source.get("previous_sha256")}
+    all_hashes = known_hashes | previous_hashes
+    review = case["scenario"].get("review")
+    proposals = {proposal.get("proposal_id")
+                 for proposal in _iter_proposal_dicts(case)}
     if expectations["expected_status"] == "ready":
         if expectations["must_block"]:
             raise CorpusError(
@@ -581,6 +600,9 @@ def _validate_expected_values(case: dict) -> None:
         raise CorpusError(
             f"{case['case_id']}: false_ready metric requires non-ready ground truth")
     for field in expectations["expected_fields"]:
+        if field["metric"] == "false_ready":
+            raise CorpusError(
+                f"{case['case_id']}: expected_fields cannot use false_ready")
         if field["field"] in SYNTHETIC_ID_FIELDS and not (
                 field["value"] == ""
                 or field["value"] in ALLOWED_LITERAL_IDENTIFIERS
@@ -612,14 +634,91 @@ def _validate_expected_values(case: dict) -> None:
                 raise CorpusError(
                     f"{case['case_id']}: expected field source_ref points to "
                     f"unknown source {ref_source!r}")
+    for item in expectations["must_preserve"]:
+        if item["metric"] == "false_ready":
+            raise CorpusError(
+                f"{case['case_id']}: must_preserve {item['id']} cannot use "
+                "false_ready")
+        kind = item["kind"]
+        ref = item["ref"]
+        if kind == "source_hash":
+            match = re.match(r"^source:(src-[a-z0-9-]+)#([0-9a-f]{64})$", ref)
+            if not match:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve source_hash ref "
+                    f"{ref!r} is malformed")
+            if match.group(2) not in all_hashes:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve source_hash ref "
+                    f"{ref!r} is not a known/previous hash")
+        elif kind == "review":
+            if review is None or ref != f"review:{review['review_id']}":
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve review {ref!r} does not "
+                    "match a review object")
+        elif kind == "row":
+            if not ref.startswith("row:") or "!" not in ref:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve row ref {ref!r} is invalid")
+        elif kind == "raw_cell":
+            if not ref.startswith("raw:") or "!" not in ref:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve raw_cell ref {ref!r} "
+                    "is invalid")
+        elif kind == "formula":
+            if not ref.startswith("formula:") or "!" not in ref:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve formula ref {ref!r} "
+                    "is invalid")
+        elif kind == "amount":
+            if not ref.startswith("amount:"):
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve amount ref {ref!r} "
+                    "must start with amount:")
+            if "value" not in item:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve amount {ref!r} needs value")
+        elif kind == "policy":
+            if not ref.startswith("policy:"):
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve policy ref {ref!r} "
+                    "must start with policy:")
+            if "value" not in item:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve policy {ref!r} needs value")
+        elif kind == "record_count":
+            try:
+                count = int(item["value"])
+                if count < 0:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CorpusError(
+                    f"{case['case_id']}: must_preserve record_count {ref!r} "
+                    "needs a non-negative integer value") from exc
+
     for item in expectations["must_not"]:
         if item["kind"] in {"value", "record_count"} and "value" not in item:
             raise CorpusError(
                 f"{case['case_id']}: must_not {item['id']} needs value")
+        if item["kind"] == "value" and item["ref"] not in KNOWN_OBSERVED_VALUE_FIELDS:
+            raise CorpusError(
+                f"{case['case_id']}: must_not value ref {item['ref']!r} is "
+                "not a known observed field")
+        if item["kind"] == "record_count":
+            try:
+                if int(item["value"]) < 0:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise CorpusError(
+                    f"{case['case_id']}: must_not record_count value must be "
+                    "a non-negative integer") from exc
+        if item["kind"] == "issue" and not re.match(
+                r"^[A-Z][A-Z0-9_]+$", item["ref"]):
+            raise CorpusError(
+                f"{case['case_id']}: must_not issue ref {item['ref']!r} is "
+                "not an issue code")
         if item["kind"] == "source_hash":
-            if item["ref"] not in known_hashes | {
-                    source.get("previous_sha256") for source in sources.values()
-                    if source.get("previous_sha256")}:
+            if item["ref"] not in all_hashes:
                 raise CorpusError(
                     f"{case['case_id']}: must_not source_hash {item['ref']} "
                     "is not present in the case sources")
@@ -629,6 +728,13 @@ def _validate_expected_values(case: dict) -> None:
             raise CorpusError(
                 f"{case['case_id']}: trace assertion {assertion['id']} lacks "
                 "a source hash link")
+        for ref in refs:
+            if ref.startswith("source:"):
+                match = re.match(r"^source:(src-[a-z0-9-]+)#([0-9a-f]{64})$", ref)
+                if not match or match.group(2) not in all_hashes:
+                    raise CorpusError(
+                        f"{case['case_id']}: trace source ref {ref!r} is not "
+                        "a known/previous hash")
         if not any(ref.startswith(("record:", "output:", "artifact:",
                                    "issue:", "proposal:", "check:"))
                    for ref in refs):
@@ -636,9 +742,10 @@ def _validate_expected_values(case: dict) -> None:
                 f"{case['case_id']}: trace assertion {assertion['id']} lacks "
                 "a record/output/issue endpoint")
     for decision in expectations.get("proposal_decisions", []):
-        if decision["proposal_id"].startswith("prop-syn-") is False:
+        if decision["proposal_id"] not in proposals:
             raise CorpusError(
-                f"{case['case_id']}: proposal decision id is not synthetic")
+                f"{case['case_id']}: proposal decision {decision['proposal_id']!r} "
+                "does not match a supplied proposal")
 
 
 def _validate_metrics(case: dict, metric_ids: set[str]) -> None:

@@ -11,7 +11,7 @@ EVAL_ROOT = Path(__file__).resolve().parents[1]
 if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
-from loader import load_corpus, summarize  # noqa: E402
+from loader import CorpusError, load_corpus, summarize  # noqa: E402
 from scorer import score_case, score_corpus  # noqa: E402
 
 
@@ -32,11 +32,15 @@ def _passing_observed(corpus) -> dict:
             if key not in by_key:
                 by_key[key] = {
                     "record_key": field["record_key"],
-                    "row_identity": field.get("row_identity", ""),
                     "fields": {},
+                    "field_sources": {},
                 }
+                if field.get("row_identity"):
+                    by_key[key]["row_identity"] = field["row_identity"]
                 records.append(by_key[key])
             by_key[key]["fields"][field["field"]] = field["value"]
+            if field.get("source_ref"):
+                by_key[key]["field_sources"][field["field"]] = field["source_ref"]
         issues = []
         for item in expectations["must_block"]:
             issues.append({
@@ -157,3 +161,131 @@ def test_trace_gap_is_detected(corpus):
     ]
     score = score_case(_case(corpus, "E01"), observed)
     assert "trace_gap" in score.metrics
+
+
+def _full_observed_with(corpus, case_id: str, mutate):
+    observed = _passing_observed(corpus)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == case_id)
+    mutate(result)
+    return observed
+
+
+def test_non_ready_artifact_is_false_ready(corpus):
+    def mutate(result):
+        result["artifacts"] = ["artifact:should-not-exist"]
+    observed = _full_observed_with(corpus, "E20", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E20")
+    score = score_case(_case(corpus, "E20"), result)
+    assert "false_ready" in score.metrics
+
+
+def test_ready_without_artifact_fails_run(corpus):
+    def mutate(result):
+        result["artifacts"] = []
+    observed = _full_observed_with(corpus, "E01", mutate)
+    score = score_corpus(corpus, observed)
+    assert score["release_gate"]["passed"] is False
+    assert score["release_gate"]["run_ok"] is False
+    assert "false_block" in score["release_gate"]["failed_checks"]
+    assert score["diagnostics"]["false_block"] >= 1
+
+
+def test_invalid_observation_fails_release_gate(corpus):
+    def mutate(result):
+        result["issues"].append({"code": "CONTRADICTION", "blocking": True})
+    observed = _full_observed_with(corpus, "E01", mutate)
+    score = score_corpus(corpus, observed)
+    assert score["release_gate"]["passed"] is False
+    assert "invalid_observation" in score["release_gate"]["failed_checks"]
+
+
+def test_numeric_forbidden_value_is_normalized(corpus):
+    def mutate(result):
+        record = next(item for item in result["records"]
+                      if item["record_key"] == "SYN-P-2101")
+        record["fields"]["unit_price"] = "10.0"
+    observed = _full_observed_with(corpus, "E21", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E21")
+    score = score_case(_case(corpus, "E21"), result)
+    assert "wrong_policy" in score.metrics
+
+
+def test_missing_field_source_binding_is_trace_gap(corpus):
+    def mutate(result):
+        record = next(item for item in result["records"]
+                      if item["record_key"] == "SYN-P-101")
+        record["field_sources"].pop("unit_price")
+    observed = _full_observed_with(corpus, "E01", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E01")
+    score = score_case(_case(corpus, "E01"), result)
+    assert "trace_gap" in score.metrics
+
+
+def test_positive_record_count_checked_when_blocked(corpus):
+    def mutate(result):
+        result["records"] = [
+            {"record_key": "SYN-P-701", "row_identity": "row:1",
+             "fields": {"part_code": "SYN-P-701"}},
+            {"record_key": "SYN-P-702", "row_identity": "row:2",
+             "fields": {"part_code": "SYN-P-702"}},
+        ]
+        result["record_count"] = 2
+    observed = _full_observed_with(corpus, "E07", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E07")
+    score = score_case(_case(corpus, "E07"), result)
+    assert "false_ready" in score.metrics
+
+
+def test_nonblocking_issue_does_not_satisfy_required_block(corpus):
+    def mutate(result):
+        result["issues"] = [
+            {"code": "MODEL_UNAVAILABLE", "scope": {"source_id": "src-final"},
+             "blocking": False},
+            {"code": "UNKNOWN_LAYOUT", "scope": {"sheet": "Unmapped Price Table"},
+             "blocking": True},
+        ]
+    observed = _full_observed_with(corpus, "E20", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E20")
+    score = score_case(_case(corpus, "E20"), result)
+    assert "wrong_policy" in score.metrics
+
+
+def test_missing_decision_path_is_trace_gap(corpus):
+    def mutate(result):
+        result.pop("decision_path", None)
+    observed = _full_observed_with(corpus, "E01", mutate)
+    result = next(item for item in observed["case_results"]
+                  if item["case_id"] == "E01")
+    score = score_case(_case(corpus, "E01"), result)
+    assert "trace_gap" in score.metrics
+
+
+def test_record_count_mismatch_is_rejected(corpus):
+    def mutate(result):
+        result["record_count"] = len(result["records"]) + 1
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="record_count"):
+        score_corpus(corpus, observed)
+
+
+def test_duplicate_row_identity_is_rejected(corpus):
+    def mutate(result):
+        result["records"][0]["row_identity"] = "duplicate-row"
+        result["records"][1]["row_identity"] = "duplicate-row"
+    observed = _full_observed_with(corpus, "E01", mutate)
+    with pytest.raises(CorpusError, match="row_identity"):
+        score_corpus(corpus, observed)
+
+
+def test_unknown_proposal_decision_is_rejected(corpus):
+    def mutate(result):
+        result["proposal_decisions"] = {"prop-syn-unknown": "accept"}
+    observed = _full_observed_with(corpus, "E04", mutate)
+    with pytest.raises(CorpusError, match="unknown"):
+        score_corpus(corpus, observed)

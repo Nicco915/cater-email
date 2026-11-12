@@ -41,8 +41,13 @@ To score a future implementation run, produce a neutral observed document
 python3 evals/ai_mapping/scorer.py --observed /tmp/observed.json
 ```
 
-The scorer exits 0 only when all five primary metric numerators are zero and
-refuses partial observation documents.
+The scorer is fail-closed: it refuses partial/unknown/malformed observation
+documents; requires `decision_path`, per-record `field_sources` for any
+`expected_fields.source_ref`, non-empty `artifacts` for ready cases, blocking
+flags on required-block issues, numeric normalization for prices/quantities,
+and `record_count == len(records)`. It exits 0 only when all five primary
+numerators are zero, every metric denominator is nonzero, no observation is
+invalid and no ready case is false-blocked (`release_gate.run_ok`).
 
 ## Case families
 
