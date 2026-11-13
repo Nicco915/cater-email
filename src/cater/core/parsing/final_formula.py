@@ -15,6 +15,12 @@
 检查，超限即拒绝；代数展开不做约分，恒零除数在翻译期显式拒绝，绝不
 让约分掩盖原表达式的零分母。两组数值抽样不构成等价证明，已移除。
 
+恒等之外还须**在实际可信输入上有定义**：定位器对受限 AST 用实际缓存
+值做有预算的确定求值（中间结果位长受限），逐个原表达式分母检查非零，
+并把求值结果与该公式单元格自身的缓存按申报金额精度比较。引用值缺失/
+非有限、实际零分母（如 =(J+M)*(J-10)/(J-10) 在 J=10 时）、缓存伪造/
+不一致都显式阻断——约分后的规范式等价不构成证据；缺值绝不补 0。
+
 受限文法（以外一律拒绝）：数字字面量（位数/指数先界后解析）、A1 引用
 （允许 $ 绝对/混合引用）、+ - * /、括号、一元正负号、ROUND(expr, 整数)。
 跨表引用（!）、区域、其它函数、字符串、定义名称一律拒绝；ROUND 只允许
@@ -460,13 +466,20 @@ def _canonical_rational(role: str, var_index: dict[str, int],
 
 
 def _match_role(ast, *, role: str, row: int,
-                slots_for_row) -> tuple[bool, str]:
-    """单个公式单元格是否匹配角色（结构 + 精确证明两层）。
+                slots_for_row, lookup=None,
+                cached: Optional[Any] = None) -> tuple[bool, str]:
+    """单个公式单元格是否匹配角色（结构 + 精确证明 + 实际求值三层）。
 
     slots_for_row(role, ref_col, ref_row, current_row) -> 槽名或 None；
     row 槽必须绑定当前物理行（由调用方在 slots_for_row 内强制）。
     判等为确定性的有理多项式恒等证明（交叉相乘比较，预算在展开前
     检查），不是数值抽样；无法证明即拒绝。
+
+    lookup(col, row) -> Decimal 提供**实际可信来源值**（绝不为 None 补
+    0）：恒等通过后再对原 AST（不是约分后的规范式）做位长受限的确定
+    求值，逐个原表达式分母检查非零，并把结果与 cached（本公式单元格的
+    实际缓存值）按申报金额精度比较。缺值/非有限/实际零分母/缓存不一致
+    全部显式拒绝。
     """
     slots: dict[tuple[int, int], str] = {}
     for ref_col, ref_row in formula_refs(ast):
@@ -500,6 +513,47 @@ def _match_role(ast, *, role: str, row: int,
         return False, str(exc)
     if left != right:
         return False, "函数形式与角色规范式精确判等失败"
+    if lookup is not None:
+        ok, why = _eval_against_cache(ast, lookup, cached, row)
+        if not ok:
+            return False, why
+    return True, ""
+
+
+def _lookup_fraction(lookup, col: int, row: int) -> Fraction:
+    """实际可信来源值 → Fraction；缺失/非有限显式拒绝（绝不补 0）。"""
+    from ..numbertext import to_decimal
+    value = lookup(col, row)
+    decimal = to_decimal(value)
+    if decimal is None or not decimal.is_finite():
+        raise FormulaError(f"引用单元格 ({col},{row}) 实际值缺失或非有限，"
+                           "拒绝求值（缺值绝不补 0）")
+    return Fraction(decimal)
+
+
+def _eval_against_cache(ast, lookup, cached, row: int) -> tuple[bool, str]:
+    """原 AST 在实际可信输入上求值：逐个原表达式分母非零，结果与缓存
+    按金额相等规则比较（缓存伪造/不一致显式拒绝）。金额相等与
+    reconcile._price_equal 同一规则：完全相同或差异小于相对 1e-9
+    （Excel 二进制尾差量级），绝不用精度容差掩盖真实差额。"""
+    from ..numbertext import to_decimal
+    try:
+        actual = _eval_fraction(ast, lambda c, r: _lookup_fraction(lookup, c, r))
+    except FormulaError as exc:
+        return False, f"实际求值失败（原表达式在当前输入未定义）：{exc}"
+    except Exception:
+        return False, "实际求值发生未检异常（受控拒绝）"
+    cached_dec = to_decimal(cached)
+    if cached_dec is None or not cached_dec.is_finite():
+        return False, "公式单元格缓存缺失/不可解析，无法与实际求值核对"
+    actual_dec = Decimal(actual.numerator) / Decimal(actual.denominator)
+    equal = actual_dec == cached_dec
+    if not equal and actual_dec != 0 and cached_dec != 0:
+        limit = max(abs(actual_dec), abs(cached_dec)) * Decimal("1e-9")
+        equal = abs(actual_dec - cached_dec) <= limit
+    if not equal:
+        return False, (f"实际求值 {actual_dec} 与公式缓存 {cached_dec} "
+                       "不一致（缓存伪造或公式与值不符）")
     return True, ""
 
 
@@ -555,6 +609,10 @@ def locate_final_chain(*, ws_v, ws_f, detail_rows: list[int],
                         "final_line_total": "P_row"}[other_role]
         return None
 
+    def _value_lookup(col: int, row: int):
+        """实际可信来源值（公式单元格的缓存值网格，绝不补 0）。"""
+        return ws_v.cell(row, col).value
+
     for role in ROLES:
         matches: list[int] = []
         role_reasons: list[str] = []
@@ -572,7 +630,8 @@ def locate_final_chain(*, ws_v, ws_f, detail_rows: list[int],
                         f"{_coord(col, row)}: 非公式单元格（常数不构成"
                         "公式证据）")
                     break
-                if ws_v.cell(row, col).value is None:
+                cached_value = ws_v.cell(row, col).value
+                if cached_value is None:
                     all_rows_match = False
                     role_reasons.append(
                         f"{_coord(col, row)}: 公式缓存缺失")
@@ -584,7 +643,9 @@ def locate_final_chain(*, ws_v, ws_f, detail_rows: list[int],
                     role_reasons.append(f"{_coord(col, row)}: {exc}")
                     break
                 ok, why = _match_role(ast, role=role, row=row,
-                                      slots_for_row=_slots)
+                                      slots_for_row=_slots,
+                                      lookup=_value_lookup,
+                                      cached=cached_value)
                 if not ok:
                     all_rows_match = False
                     role_reasons.append(f"{_coord(col, row)}: {why}")

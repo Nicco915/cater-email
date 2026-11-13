@@ -1110,9 +1110,16 @@ def _process_parts(task_id, destination, sources, country_index,
 
 
 def _finish_parts(task_id, destination, parsed, country_index,
-                  output_dir, overrides, issues, raw_aliases=None) -> dict:
+                  output_dir, overrides, issues, raw_aliases=None,
+                  verify_effective: bool = False) -> dict:
     """配件处理公共尾段（旧单票与已确认路径共用）：正式核对、修正、
-    行构建、状态判定、模板输出与布局/溯源响应。"""
+    行构建、状态判定、模板输出与布局/溯源响应。
+
+    verify_effective 仅由携带冻结映射的已确认路径置真（P2 三审）：人工
+    修正（override）在下方应用后、writer 之前，对**最终生效记录集**重新
+    执行全部业务核对；同一记录集随后驱动 build_parts_rows、provenance
+    与 Excel，绝不允许“核对全 pass 但交付值已被改写”。旧单票路径默认
+    False，v1 处理语义不变。"""
     issues.extend(parsed.issues)
 
     if destination is None:
@@ -1134,6 +1141,17 @@ def _finish_parts(task_id, destination, parsed, country_index,
         else:
             record_map[r.part_code] = r.fields
     _apply_overrides(record_map, overrides, issues, ambiguous_keys)
+
+    if verify_effective:
+        # 最终核对位于全部变更之后（映射覆盖→人工修正），writer 之前：
+        # 合法修正仍须完整通过金额/数量/净重/合计/箱单/策略核对；改价等
+        # 于豁免核对的形态在此被阻断（绝不残留“全 pass 对应交付值”）。
+        mapping_conf = parsed.layout.get("mapping_confirmation")
+        if not isinstance(mapping_conf, dict):
+            mapping_conf = {}
+            parsed.layout["mapping_confirmation"] = mapping_conf
+        mapping_conf["effective_checks"] = _verify_effective_parts_records(
+            parsed, issues)
 
     rows, json_records, provenance, normalizations = build_parts_rows(
         parsed.records, country_index, destination,
@@ -1430,12 +1448,11 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
         if mapping_verification is not None:
             # 冻结映射的消费点（P2 返工）：重放标准记录实际驱动配件明细
             # 输出（映射字段赢，未映射字段回退已确认解析；物理行一一配对、
-            # 身份逐行核对）。覆盖生效后**立即**对生效值重新执行业务核对
-            # （旧解析核对只覆盖映射前列值，绝不能当新值已核对的证明）：
-            # 任一失败登记阻断问题，不得 ready、不产生交付文件。
+            # 身份逐行核对）。生效核对不在此执行：人工修正（override）与
+            # 后续规范化仍可能改变业务值，最终核对必须位于**全部变更之后**
+            # writer 之前（见 _finish_parts 的 verify_effective 接线，P2 三审），
+            # 同一最终记录集同时驱动 checks/摘要/provenance/Excel。
             _consume_mapped_parts_records(parsed, mapping_verification)
-            effective_checks = _verify_effective_parts_records(
-                parsed, issues)
             consumed = {
                 key: value for key, value in mapping_verification.items()
                 if key not in ("records", "adapter_issues")
@@ -1443,7 +1460,6 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
             consumed["records_consumed"] = mapping_verification["record_count"]
             consumed["fields_consumed"] = mapping_verification["fields"]
             consumed["residue_reviews_cleared"] = cleared
-            consumed["effective_checks"] = effective_checks
             parsed.layout["mapping_confirmation"] = consumed
         elif cleared:
             parsed.layout["mapping_confirmation"] = {
@@ -1451,7 +1467,8 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
                 "residue_reviews_cleared": cleared,
             }
         return _finish_parts(task_id, destination, parsed, country_index,
-                             output_dir, overrides, issues, raw_aliases)
+                             output_dir, overrides, issues, raw_aliases,
+                             verify_effective=mapping_verification is not None)
 
     parse_confirmed = _load_confirmed_machine_parser()
     filename = next((str(s.get("filename")) for s in sources

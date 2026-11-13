@@ -988,7 +988,8 @@ def _confirm_and_payload(service, batch_id, plan, key, staged):
     return task_id, snap_dir, payload
 
 
-def _run_confirmed(service, tmp_path, *, staged, batch_id, plan, key):
+def _run_confirmed(service, tmp_path, *, staged, batch_id, plan, key,
+                   overrides=None):
     task_id, snap_dir, payload = _confirm_and_payload(
         service, batch_id, plan, key, staged)
     out_dir = tmp_path / "outputs"
@@ -996,6 +997,8 @@ def _run_confirmed(service, tmp_path, *, staged, batch_id, plan, key):
         payload, snapshot_path=str(snap_dir), task_id=task_id,
         destination=DESTINATION, references=_machine_references(),
         output_dir=out_dir)
+    for override in overrides or []:
+        request["overrides"].append(dict(override))
     return process_job(request), out_dir
 
 
@@ -1245,3 +1248,99 @@ def test_machine_candidate_with_mapping_rejected(service, staged_batch,
         output_dir=tmp_path / "outputs")
     with pytest.raises(ConfirmedInputError, match="整机候选携带冻结映射"):
         process_job(request)
+
+
+# ---------------------------------------------------------------------------
+# P2 三审 A：最终生效值核对必须位于全部变更之后（映射覆盖 → 人工修正
+# override → writer 之前），同一最终记录集驱动 checks 与 Excel
+# ---------------------------------------------------------------------------
+
+def test_mapped_override_unit_price_blocks(service, tmp_path):
+    """协调者复现：公开 staging/confirm/process_job 链上给 SYN-P001
+    加 unit_price override=999 → 最终核对（行算术/合计锚点）必须失败：
+    阻断、无交付文件，绝不残留“effective_checks 全 pass 但台账 H=999"。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_ov_price_v1",
+        mail=kit_mail())
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key, overrides=[{"record_key": "SYN-P001",
+                             "field": "unit_price", "value": "999"}])
+    assert response["status"] != "ready"
+    assert "MAPPED_RECORD_CHECK_FAILED" in [i["code"]
+                                            for i in response["issues"]]
+    marker = response["layout"]["mapping_confirmation"]
+    failed_rules = {c["rule"] for c in marker["effective_checks"]
+                    if c["result"] == "fail"}
+    # 999×数量 ≠ 行金额，且 Σ 金额 ≠ TOTAL 锚点：核对针对的是最终值
+    # 行算术按最终单价重算失败（999×数量≠行金额）；Σ金额锚点未被
+    # 单价改动触碰仍成立——但行级阻断已足够拒绝交付。
+    assert "MAPPED_AMOUNT_ROW" in failed_rules
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_override_qty_amount_net_weight_block(service, tmp_path):
+    """数量/金额/净重 override 同样不能豁免核对：生效值错误即阻断。"""
+    cases = [
+        ({"record_key": "SYN-P001", "field": "qty", "value": "999"},
+         "MAPPED_QTY_ROW"),
+        ({"record_key": "SYN-P001", "field": "unit_price",
+          "value": "999"}, "MAPPED_AMOUNT_ROW"),
+        ({"record_key": "SYN-P001", "field": "net_weight",
+          "value": "999"}, "MAPPED_WEIGHT_ROW"),
+    ]
+    for override, rule in cases:
+        batch_id, plan, key, staged = _stage_alt_rule(
+            service, None, None, None,
+            rule_key=f"kit_ov_{override['field']}_v1", mail=kit_mail())
+        response, out_dir = _run_confirmed(
+            service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+            key=key, overrides=[override])
+        assert response["status"] != "ready", override
+        marker = response["layout"]["mapping_confirmation"]
+        failed_rules = {c["rule"] for c in marker["effective_checks"]
+                        if c["result"] == "fail"}
+        assert rule in failed_rules, (override, failed_rules)
+        assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_override_ambiguous_duplicate_part_code(service, tmp_path):
+    """重复料号行上的 override 无法唯一定位：OVERRIDE_AMBIGUOUS 阻断，
+    绝不 dict 静默覆盖其中一行。"""
+    parts = list(KIT_PARTS) + [KIT_PARTS[0]]
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_dup_ov_v1",
+        mail=kit_mail(parts=parts),
+        identity_strategy="row_keyed")
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key, overrides=[{"record_key": "SYN-P001",
+                             "field": "unit_price", "value": "9.99"}])
+    assert response["status"] != "ready"
+    assert "OVERRIDE_AMBIGUOUS" in [i["code"] for i in response["issues"]]
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_legit_override_still_ready(service, tmp_path):
+    """合法人工修正（品名文本，不改变任何数值关系）→ 最终核对仍全部
+    通过：ready、台账写修正后品名、effective_checks 全 pass（修正值
+    与被核值是同一最终记录集）。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_ov_name_v1",
+        mail=kit_mail())
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key, overrides=[{"record_key": "SYN-P001",
+                             "field": "product_name",
+                             "value": "SYN-CORRECTED NAME"}])
+    assert response["status"] == "ready", response["issues"]
+    marker = response["layout"]["mapping_confirmation"]
+    checks = marker["effective_checks"]
+    assert checks and all(c["result"] == "pass" for c in checks)
+    ledger = out_dir / "出口台账表体.xlsx"
+    assert ledger.is_file()
+    wb = openpyxl.load_workbook(ledger)
+    ws = wb["导入模板"]
+    names = {ws.cell(r, 21).value for r in range(6, 6 + len(KIT_PARTS))}
+    assert "SYN-CORRECTED NAME" in names
+    wb.close()

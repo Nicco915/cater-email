@@ -13,6 +13,7 @@ kit_confirmed 共用的同一可信定位器），合成最小工作簿：
 from __future__ import annotations
 
 import time
+from typing import Optional
 
 import openpyxl
 import pytest
@@ -43,17 +44,34 @@ def _canonical_formulas(row: int) -> dict[int, str]:
     }
 
 
-def _grids(cells: dict[tuple[int, int], str]):
-    """构造 (缓存值表, 公式表)：全部公式单元格给数值缓存 1.0。"""
+def _grids(cells: dict[tuple[int, int], str],
+           values: Optional[dict[tuple[int, int], float]] = None):
+    """构造 (缓存值表, 公式表)：公式单元格给数值缓存 1.0；业务单元格
+    （数量/金额/净重/费用/总计，含当前行与锚点行）同样给缓存——真实
+    Excel 缓存网格覆盖全部单元格，定位器的实际求值依赖这些值。
+
+    values 可覆盖任意 (row, col) 缓存以构造特定输入（如实际零分母）。"""
     wb_v = openpyxl.Workbook()
     ws_v = wb_v.active
     wb_f = openpyxl.Workbook()
     ws_f = wb_f.active
+    filled = set()
+    # 公式单元格缓存必须与全 1.0 业务网格的实际求值一致：M=L/L总×fee=1，
+    # N=J+M=2，O=ROUND(N/qty,2)=2，P=qty×O=2（定位器第三层会核对）。
+    col_cache = {13: 1.0, 14: 2.0, 15: 2.0, 16: 2.0}
     for (row, col), formula in cells.items():
         ws_f.cell(row, col, formula)
-        ws_v.cell(row, col, 1.0)
+        ws_v.cell(row, col, col_cache.get(col, 1.0))
+        filled.add((row, col))
+    # 业务网格全量缓存（1.0 缺省，可由 values 覆盖）。
+    for row in range(11, TOTAL_ROW + 1):
+        for col in range(1, 20):
+            if (row, col) not in filled:
+                ws_v.cell(row, col, 1.0)
     for row, col in (FEE_CELL, (TOTAL_ROW, NET_COL)):
         ws_v.cell(row, col, 1.0)
+    for (row, col), value in (values or {}).items():
+        ws_v.cell(row, col, value)
     return ws_v, ws_f
 
 
@@ -276,3 +294,102 @@ def test_match_role_rejects_without_sampling():
     ok, why = _match_role(ast, role="amended_line_total", row=12,
                           slots_for_row=slots)
     assert not ok and "精确判等失败" in why
+
+
+# ---------------------------------------------------------------------------
+# 三层证据：原 AST 在实际可信输入上必须有定义且与缓存一致（P2 三审）
+# ---------------------------------------------------------------------------
+
+def test_actual_zero_divisor_rejected():
+    """协调者复现结构：N=(J+M)*(J-10)/(J-10)，实际 J=10、缓存 N=11。
+
+    有理恒等证明约掉 J-10 后通过，但原表达式在实际输入未定义——定位器
+    必须按原 AST 求值并逐个分母检查非零，四角色全部无法定位。"""
+    cells: dict[tuple[int, int], str] = {}
+    for row in DETAIL_ROWS:
+        cells[(row, 13)] = f"=L{row}/$L$15*$J$14"
+        cells[(row, 14)] = f"=(J{row}+M{row})*(J{row}-10)/(J{row}-10)"
+        cells[(row, 15)] = f"=ROUND(N{row}/H{row},2)"
+        cells[(row, 16)] = f"=H{row}*O{row}"
+    values = {}
+    for row in DETAIL_ROWS:
+        values[(row, PRICE_COL)] = 10.0     # J_r = 10 → (J-10) 实际为 0
+        values[(row, COL_OF["M"])] = 1.0    # M_r = 1
+        values[(row, 14)] = 11.0            # 缓存 N=11（看似正确）
+    ws_v, ws_f = _grids(cells, values)
+    result = _locate(ws_v, ws_f)
+    assert result["columns"] is None
+    assert "amended_line_total" in result["missing"]
+    assert any("除零" in r or "实际求值" in r for r in result["reasons"])
+
+
+def test_cache_forgery_rejected():
+    """公式正确但单元格缓存被伪造（N 缓存 ≠ 实际求值）→ 显式阻断。"""
+    cells: dict[tuple[int, int], str] = {}
+    for row in DETAIL_ROWS:
+        cells[(row, 13)] = f"=L{row}/$L$15*$J$14"
+        cells[(row, 14)] = f"=J{row}+M{row}"
+        cells[(row, 15)] = f"=ROUND(N{row}/H{row},2)"
+        cells[(row, 16)] = f"=H{row}*O{row}"
+    values = {}
+    for row in DETAIL_ROWS:
+        values[(row, 14)] = 999.0           # N 缓存伪造（实际应为 2）
+    ws_v, ws_f = _grids(cells, values)
+    result = _locate(ws_v, ws_f)
+    assert result["columns"] is None
+    assert "amended_line_total" in result["missing"]
+    assert any("缓存" in r and "不一致" in r for r in result["reasons"])
+
+
+def test_missing_reference_value_rejected():
+    """引用单元格实际值缺失（缓存网格无该值）→ 绝不补 0，显式阻断。"""
+    cells: dict[tuple[int, int], str] = {}
+    for row in DETAIL_ROWS:
+        cells[(row, 13)] = f"=L{row}/$L$15*$J$14"
+        cells[(row, 14)] = f"=J{row}+M{row}"
+        cells[(row, 15)] = f"=ROUND(N{row}/H{row},2)"
+        cells[(row, 16)] = f"=H{row}*O{row}"
+    ws_v, ws_f = _grids(cells)
+    ws_v.cell(DETAIL_ROWS[0], PRICE_COL).value = None  # J12 实际值缺失
+    result = _locate(ws_v, ws_f)
+    assert result["columns"] is None
+    assert "amended_line_total" in result["missing"]
+    assert any("缺失" in r for r in result["reasons"])
+
+
+def test_varied_actual_values_still_locate():
+    """正例：非平凡实际值（净重/费用/数量/金额各不相同）下规范链
+    的第三层实际求值与缓存一致，仍精确定位四角色。"""
+    from decimal import Decimal as D, ROUND_HALF_UP
+    nets = {12: D("2"), 13: D("3")}
+    net_total = D("5")
+    fee = D("20")
+    qtys = {12: D("4"), 13: D("8")}
+    prices = {12: D("100"), 13: D("200")}
+    ms, ns, os_, ps = {}, {}, {}, {}
+    for row in DETAIL_ROWS:
+        m = fee * nets[row] / net_total
+        n = prices[row] + m
+        o = (n / qtys[row]).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+        ms[row], ns[row] = m, n
+        os_[row], ps[row] = o, qtys[row] * o
+    cells: dict[tuple[int, int], str] = {}
+    for row in DETAIL_ROWS:
+        cells[(row, 13)] = f"=L{row}/$L$15*$J$14"
+        cells[(row, 14)] = f"=J{row}+M{row}"
+        cells[(row, 15)] = f"=ROUND(N{row}/H{row},2)"
+        cells[(row, 16)] = f"=H{row}*O{row}"
+    values = {(15, NET_COL): float(net_total), FEE_CELL: float(fee)}
+    for row in DETAIL_ROWS:
+        values[(row, NET_COL)] = float(nets[row])
+        values[(row, QTY_COL)] = float(qtys[row])
+        values[(row, PRICE_COL)] = float(prices[row])
+        values[(row, 13)] = float(ms[row])
+        values[(row, 14)] = float(ns[row])
+        values[(row, 15)] = float(os_[row])
+        values[(row, 16)] = float(ps[row])
+    ws_v, ws_f = _grids(cells, values)
+    result = _locate(ws_v, ws_f)
+    assert result["columns"] == {
+        "fee_allocated": 13, "amended_line_total": 14,
+        "final_unit_price": 15, "final_line_total": 16}, result["reasons"]
