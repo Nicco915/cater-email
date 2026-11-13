@@ -8,7 +8,7 @@
 |P2 Claude|已验收集成；独审后续缺陷修复中|主树55dc5f0完整1138 passed/3 skipped；E.4发现伪TOTAL吞行但末端阻断，ctx_fbff6ebec865原树修前置校验，见p2-review.md|
 |P3 白天Claude|开发中|ctx_f5a4149bddad、base30f669e；a7371cb provider checkpoint未集成；修订scope+本票stage契约已批准，真实provider仍待Gate A|
 |P4 白天Claude|依赖P3|审核和逐字段追溯界面|
-|E 独立评测|E.4报告已交付，审核工具补强中|db9447f：1正例/5负例阻断/1伪TOTAL保真度发现；ctx_95375de7a77b补环境隔离和修复后断言，未集成审核资产|
+|E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|
 |P5 白天Claude|依赖P4和E|整合回归、旁路与实单验收|
 
 旧stage5任务均已停止，不重复启动。所有“待启动/依赖”不代表已经完成。真实模型供应商、数据外发范围与预算待Gate A确认；暂无真实模型调用。

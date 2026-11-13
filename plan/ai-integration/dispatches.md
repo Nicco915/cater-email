@@ -99,3 +99,5 @@ E.4 ctx_438d0660a81e交付db9447f（原base30f669e，1正例+6负例）；发现
 E.4工具ctx_95375de7a77b交付8146ec9（代码）/be04c79（历史重跑报告）；协调者独立ENV-SENTINEL通过，但NEG-2错误交付判定、默认退出码、运行版本说明及probe时间范围需再补强，任务书3389a30。原生follow-up task_0d925d6fc876 / ctx_15cb73e43102，沿用term_5e579dcd-abd4-4445-9de1-f888fb5d1bb0及独立审核树；只改审核资产，无新业务修复任务/重复实现树。P2 ctx_fbff6ebec865和P3 ctx_f5a4149bddad继续原分工；未收到新交付前不轮询其终端。
 
 bd4054d交付后，协调者独立复现矩阵把未知执行状态当成已证明阻断；d5241e2追加具体反例/修复要求到同任务书。原生follow-up task_ca1cebbdce5c / ctx_303635ebf901继续同审核树/同terminal，只补明确执行观测与判定小检查，不再重跑慢全套。业务修复和P3保持既有任务，审核资产仍未集成，历史发现不改写为PASS。
+
+ctx_303635ebf901最终交付c0eda2f；协调者复核通过，将db9447f/8146ec9/be04c79/bd4054d/c0eda2f依序集成，主树终点bda6e4c。主树隔离selfcheck环境哨兵PASS、矩阵16/16，已验收审核工具，完整8例待P2业务修复后执行。worker-release返回released/closed_agent_terminal/transcript captured，审核worktree保留，未新开窗口；P2 ctx_fbff6ebec865与P3 ctx_f5a4149bddad继续原任务。
