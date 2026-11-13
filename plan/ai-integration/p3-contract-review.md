@@ -36,3 +36,15 @@ provider协议不携带路径、文件句柄、凭据/配置dump或可执行工�
 ## 验收补充
 
 在公开CLI/AppService接线证明：off切换后排队作业零provider调用；幂等同key不同payload拒绝；多进程有效lease不被startup夺走；取消/超时/旧plan/source变动/late token零采用且留痕；跨票region不外发也不通过；模型结果不能自批；shadow无业务变化；显式本票采用成功而registry保持未启用/未新增通用规则；旧rule快照可重放。仍全部fake/离线，不扩大Gate A。
+
+## 修订契约通过（msg_ee1188db9400）
+
+批准 region_ids 兼容扩展、stage_proposal、本票 proposal origin 的 mapping block v3、migration18 与既有 batch-confirm --staged 接线方向，可实施。原 mapping block schema2（不是顶层 snapshot schema2）保留rule路径；新块不能同时具有rule/proposal两种来源。以下具体约束一起执行，无需等待另一次批准：
+
+1. 票域按**每个资产sha与其对应sheet/region**的成对关系推导，不能把多资产的sheet名称汇总后做笛卡尔积。授权region_ids缺失保留旧探索/旧rule语义；明确传空集合必须拒绝全部访问，不能当成未限制。覆盖所有引用路径（region_refs、field op、identity link、exclusion、直接evidence_refs、问题引用/派生闭包），不只是touched_regions中的字段操作。未知归属/incomplete不自动扩大到整个文件。
+2. proposal一经服务端登记不可改原payload/digest；stage ID一经发布，其frozen block/context也不可被restage覆盖。若继续用proposal_id作为stage ID，只允许首次原子写入后同一上下文幂等返回**完全相同块**；漂移要新ID/新revision并保留lineage，或明确拒绝要求重分析，不原地重签。并发首次stage/confirm/cancel/reject要有DB条件与rowcount防护。actor/reason取自显式人工动作，不借model recorded_by冒充确认人。
+3. confirm事务逐项绑定proposal/job当前状态、pending决定、stage/context digest、当前batch/plan/fingerprint、真实source manifest/授权scope、profile/validator/adapter版本、可采纳验证与新origin。坏提案/未stage/其他票/旧plan/过期scope均零业务写；保留拒绝审计。旧已确认rule/proposal执行不得依赖当前registry或当前ai.mode。
+4. 明确shadow升级边界：默认只有assisted来源和显式人工stage/confirm才可进入本票采用，shadow结果不能静默转成辅助审批。off/shadow切换后的新stage/confirm必须按模式策略拒绝模型采用，既有已确认任务仍可离线重放。若需要从shadow采用，必须另一个可审计的显式升级版本，不能改旧job.mode或旧提案。
+5. v2兼容必须以P3之前生成的合成冻结块/源及摘要验证，不只在新代码中动态生成“旧块”再重放。新增region支持/检查或版本号不能无意改变旧rule块摘要/验证结果；如需新的validator语义，设计明确兼容分发，不偷偷跳过pin。保留现有P2安全反例。
+
+独立E.4发现伪TOTAL末行可被staging吞掉但末端仍阻断；协调者将交原P2树修复。P3不自行另修此缺陷，继续自己的票域/提案/队列范围；待协调者给出已审核修复后统一衔接。它不要求修改商业规则或真实外联。
