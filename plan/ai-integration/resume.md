@@ -12,3 +12,7 @@
 - 用户恢复后：先核对进程、git状态、最新提交/报告，再在同一P2返工Task、同一worktree，以显式retry-of ctx_c3c54cc5faa9续接Claude；不reset/clean、不丢提交、不新建重复实现树。
 - 原分工90/10已被覆盖：未完成P2仍Claude，后续新任务/阶段DeepSeek。P3 task_1b016bc6db07、P4 task_792bb88357fa、P5 task_9544a0cc7e63仍不得提前启动。
 - 真实外部模型Gate A、真实业务歧义Gate B及实单上传验收仍有效；未发生新模型/邮件外联。
+
+## 2026-11-13用户已授权恢复
+
+“继续任务，白天任务全部分配给claude”撤销当前暂停。使用同Task task_bfb117733304、retry-of ctx_c3c54cc5faa9、原cater-ai-p2 worktree恢复Claude。4777d58/080d1b3仍需审核；继续原P2-review1全部要求；后续本轮白天任务也Claude。历史暂停记录保留，不再将“不得恢复”当当前状态。

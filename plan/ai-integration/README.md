@@ -121,3 +121,7 @@ contracts.md定义公共数据和边界；tasks/*.md定义单次派发；progres
 ## 分工调整与续接记录
 
 用户因断网要求暂停时，P2 dispatch ctx_79b0c74f6128已通过guarded stop确认closed_agent_terminal/ptyKilled；原worktree中的8个已跟踪改动和10个新文件完整保留，未删除未重置，尚未验收。随后用户立即授权续接：同一P2 Task、原worktree由Claude继续；P3/P4/P5及新任务改交DeepSeek。所有阶段仍需协调者审核、独立worktree、commit、不push；代码质量/隐私/真实模型外联Gate不变。P2重启使用显式同Task retry，不重建任务来隐藏历史。
+
+## 最新调度：2026-11-13白天续接
+
+用户明确“继续任务，白天任务全部分配给claude”。本轮白天P2续接、返工以及后续就绪阶段全部由Claude Code承担，覆盖此前夜间后续DeepSeek分工；历史Task与任务书保留。协调者继续审核、监控、集成commit。时段边界未由用户定义，不设隐含定时迁移，不在正在运行任务中途自动换引擎。独立worktree、真实外联Gate及用户介入规则不变。
