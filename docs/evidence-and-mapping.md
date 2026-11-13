@@ -314,6 +314,26 @@ E 树相同的已记录基线限制）；最终全套由协调者在主机核验
    费用事实按 sheet/行/label/金额四项绑定（映射不可篡改费用归属），
    参与 ΣJ+费用=TOTAL 与 fee-once 核对，绝不产出为商品；旧 profile
    行为不变，adapter schema v1→v2（旧 staged 块显式重 stage）。
+   **P2 三审契约补强（8cc25a2，3D）**：(1) kit profile 显式 pin
+   `price_policy = kit_allocated_final_v1 v1`（含策略版本），执行期
+   `_enforce_kit_profile_contract` 对本票策略事实复核（allocated 布局
+   缺失/策略名或版本漂移/费用非恰好一个完整角色一律 ConfirmedInputError
+   ——无效费用角色**绝不降级**为“策略未启用”按原价交付；kit profile
+   落在无策略票上同样执行期拒绝）；(2) `profile_definition_digest` 改为
+   对 profile 字典**全键**规范化摘要，fee_row_role/price_policy 及将来
+   任何执行语义键无一可漏——定义变化即 pin 变化，旧 stage/confirm 显式
+   拒绝并要求重新 stage，绝不静默重签；(3) 费用原 qty/price/amount 取
+   结构锚定位：以金额列为锚 qty=amount_col−2、unit_price=amount_col−1，
+   并用**明细行** qty×unit_price≈amount 逐行验证该结构，费用行自身亦须
+   qty×price≈amount——原 I/J 与最终 O/P 语义分别由结构关系证明，绝不
+   用映射到的最终 O 列解释费用原单价（测试 fixture 已恢复费用行原 I
+   非空，不再删源单元格迁就分类器）；(4) 执行期费用绑定升级为真实资产
+   source_id + sha256（与事务 confirmed sources 逐位相等）+ sheet +
+   物理行 + label + amount/qty/unit_price 实际值，同名异资产/替换费用/
+   伪造来源一律拒绝。
+   **兼容性范围**：上述 pin/digest 演进只影响**未发布 P2 开发期**的旧
+   stage/确认载荷（显式拒绝 + 重新 stage 提示）；**正式旧单票 v1 快照**
+   （无 mapping 块）按原路径验证，完全不受影响。
    allocated 票 + 冻结映射的公开 e2e 已恢复（staging→confirm→
    process_job→台账 H 写最终申报单价/I 留空/舍入差留痕）。
 5. 本票窄范围审查只覆盖 `STALE_BL_INVOICE` 与
