@@ -76,3 +76,11 @@ ctx_f92a8be7276b 已报告 checkpoint 843b852/4817cda/5cc63af；其原生 follow
 ctx_5b17a85ad82c交付479eb2c/1cdea1c，协调者77项定向、独立公开链与主树完整1138 passed/3 skipped均通过，15个源checkpoint已集成main终点55dc5f0。详细证据与局限见p2-review.md。P2现在通过，不再按历史“未验收”记录阻止离线P3；真实模型Gate A与实单/用户上传验收仍有效。
 
 P3沿用既有白天Task task_78d8dca79fb4，从本次验收后主树新建独立Claude树，追加交接tasks/p3-handoff.md。并行E.4使用新的独立Claude审核树和tasks/e4-p2-audit.md；只提交审核脚本/报告，不碰P3/业务代码。两者都不复制商业数据/凭据，不push，不启动真实外联。
+
+### 已启动回执
+
+- P3：task_78d8dca79fb4 / ctx_f5a4149bddad，terminal term_54aa6be3-3e4d-4fdc-9206-bd966110df87；`/Users/nz/orca/workspaces/cater/cater-ai-p3`，base30f669e。原生worker-start new-child/Claude/setup skip，state ready，keptOpen。msg_43af9615456a已补齐最新handoff/基线/先报契约要求；P3只做离线fake，不默认供应商/外联。
+- E.4：task_efb10925b2f6 / ctx_438d0660a81e，terminal term_5e579dcd-abd4-4445-9de1-f888fb5d1bb0；`/Users/nz/orca/workspaces/cater/cater-ai-p2-audit`，base30f669e。原生独立new-child/Claude/setup skip，state ready，keptOpen；任务书完整由spec-file投递，只提交独立审核报告/合成复现。
+- P2最后worker ctx_5b17a85ad82c已worker-release返回already_released/transcript captured，原树与commit保留；没有启动重复P2开发窗口。后续发现缺陷按具体报告再派发，不预先关闭其他窗口。
+
+两个独立任务已派发，协调者结束当前轮，等待Orca正式回报；不循环check或轮询终端。P4/P5仍pending。
