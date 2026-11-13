@@ -62,3 +62,9 @@ P2已启动：task_23168d9d4bd8 / dispatch ctx_79b0c74f6128 / terminal term_e245
 ctx_f92a8be7276b 已报告 checkpoint 843b852/4817cda/5cc63af；其原生 follow-up 为 task_96fc2199a9b2 / ctx_c651eee3c8bc，仍使用同 worktree 与 terminal term_546956d8-6d4c-4b4c-afc8-a24e2528b40b。协调者二审未通过：实际映射覆盖后缺少业务复核、公式判等/跨行绑定/资源限制、重复物理行消费待修。完整任务书提交 c0f5e80，已通过 mailbox msg_2d752fb29bba 和 msg_e06dbefa8d24 交给当前 Claude。未新建重复实现树，所有源提交保留。
 
 原 task_bfb117733304 的 worker_done 只代表一次交付结束，不代表 P2 已验收。P3 的任务依赖状态不能代替协调者门禁：本轮二审修复经复测、审核并集成前，task_78d8dca79fb4 继续 pending，P4/P5 同样不启动。无模型/邮件外联，无 push，当前无需用户业务裁决。
+
+## P2 三审续接
+
+二审 worker_done 交付至 fb92fa6；协调者从 /tmp 清除 CATER_* 后独立运行 test_final_formula.py、test_mapped_execution_checks.py、test_mapping_freeze.py：50 passed/2.40s。另独立公开链反例证明最终 override 可写出999且全 pass，实际零分母公式仍完整匹配，allocated 费用行无法 staging。因此不验收、不 cherry-pick。
+
+三审任务书已提交80ee8ca，通过 send 给 ctx_c651eee3c8bc 原生续接：delivery=reopened，followUpOf=ctx_c651eee3c8bc，新 task_bfe9717bde44 / ctx_120ed6868ca1，agent Claude，terminal term_3e33b3d1d5ade4ab4c9b41ca252e621a，同 cater-ai-p2 worktree。先回报费用角色最小契约，继续修复最终值校验及实际公式求值，全部 checkpoint commit。P3-P5 仍需协调者验收集成门禁，不因早期 Task completed 提前开始。
