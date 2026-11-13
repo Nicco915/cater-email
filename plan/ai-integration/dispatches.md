@@ -95,3 +95,5 @@ E.4 ctx_438d0660a81e交付db9447f（原base30f669e，1正例+6负例）；发现
 - E.4审核工具补强：send原ctx_438d0660a81e原生follow-up为task_baf7966a452a / ctx_95375de7a77b，terminal term_5e579dcd-abd4-4445-9de1-f888fb5d1bb0；同cater-ai-p2-audit树，仅改reviews/p2-independent，不改业务代码。
 
 三个并行任务全部Claude、独立工作树，各自commit不push。P3不私下合并P2返工；协调者审核并集成，P4/P5仍受全部相关审核门禁，不因旧Task completed忽略新发现。当前不涉及商业授权新歧义，无需用户介入。
+
+E.4工具ctx_95375de7a77b交付8146ec9（代码）/be04c79（历史重跑报告）；协调者独立ENV-SENTINEL通过，但NEG-2错误交付判定、默认退出码、运行版本说明及probe时间范围需再补强，任务书3389a30。原生follow-up task_0d925d6fc876 / ctx_15cb73e43102，沿用term_5e579dcd-abd4-4445-9de1-f888fb5d1bb0及独立审核树；只改审核资产，无新业务修复任务/重复实现树。P2 ctx_fbff6ebec865和P3 ctx_f5a4149bddad继续原分工；未收到新交付前不轮询其终端。
