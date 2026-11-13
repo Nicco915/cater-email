@@ -100,3 +100,25 @@ def test_ai_route_and_stage_proposal_guard(tmp_path, capsys,
                       "prop-missing", batch_id, "--plan", str(plan["id"]),
                       "--candidate", key, "--reason", "x")
     assert code == 1
+
+
+def test_ai_job_output_redacts_stored_secrets(tmp_path, capsys,
+                                              service_factory, config):
+    """§6：CLI 出口第二道脱敏——即使历史行 input_json 含哨兵秘密，
+    `ai job` 输出也必须已脱敏（入库防线之外的出口防线）。"""
+    svc = service_factory(config, model_provider=None)
+    runtime = config.paths.runtime_dir
+    batch_id, plan, key = _import_kit(svc)
+    svc.settings.update({"ai.mode": "assisted"}, actor="t", reason="t")
+    code, payload, _ = _run(capsys, runtime, "ai", "suggest-mapping",
+                            batch_id, "--candidate", key)
+    assert code == 0, payload
+    job_id = payload["id"]
+    # 模拟历史未脱敏行（出口防线必须兜住）
+    svc.db.execute(
+        "UPDATE model_jobs SET input_json = ? WHERE id = ?",
+        ('{"legacy":"note: api_token=sk-testsecret1234567890abcdef end"}',
+         job_id))
+    code, payload, out = _run(capsys, runtime, "ai", "job", job_id)
+    assert code == 0 and payload["job"]["id"] == job_id
+    assert "sk-testsecret" not in out

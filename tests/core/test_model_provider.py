@@ -7,6 +7,7 @@ schema）、证据闭包假引用、秘密哨兵扫描、证据最小化（授�
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import openpyxl
@@ -335,3 +336,48 @@ def test_minimize_bad_allowlist_rejected(bundle):
         minimize_bundle(bundle, allowed_source_ids=["src_x"])  # type: ignore
     with pytest.raises(MinimizerError):
         minimize_bundle(bundle, allowed_region_ids=["reg_x"])  # type: ignore
+
+
+# ---------------------------------------------------------------------------
+# ADV-2：授权范围完整性语义（scope_exclusion 与 incomplete 的区分）
+# ---------------------------------------------------------------------------
+
+
+def test_minimize_scope_exclusion_is_versioned_and_not_incomplete(tmp_path):
+    """授权集之外的区域排除 = 可程序证明的授权裁剪：带版本审计事实
+    （scope_exclusion），不破坏 complete；授权内丢失才是 incomplete。"""
+    book = openpyxl.Workbook()
+    sheet1 = book.active
+    sheet1.title = "TicketA"
+    sheet1.append(["Part Code", "Qty", "Unit Price"])
+    sheet1.append(["SYN-P001", 2, 10.5])
+    sheet2 = book.create_sheet("OtherTicket")
+    sheet2.append(["Part Code", "Qty", "Unit Price"])
+    sheet2.append(["OOS-SENTINEL-1", 1, 99.0])
+    path = tmp_path / "two_tickets.xlsx"
+    book.save(str(path))
+    bundle = extract_workbook(str(path), filename=path.name)
+    assert len(bundle.regions) == 2
+
+    packet = minimize_bundle(
+        bundle, allowed_region_ids={bundle.regions[0].region_id})
+    # 授权裁剪：本票区域完整 → complete；排除事实版本化留痕
+    assert packet["complete"] is True
+    assert packet["incomplete_reasons"] == []
+    exclusion = packet["scope_exclusion"]
+    assert exclusion["version"] == 1
+    assert exclusion["definition"] == "authorized_scope_completeness"
+    assert exclusion["excluded_region_ids"] == [bundle.regions[1].region_id]
+    assert "OOS-SENTINEL-1" not in json.dumps(packet, ensure_ascii=False)
+    # 授权内丢失（值截断）仍 incomplete——两事实绝不混淆
+    trimmed = minimize_bundle(
+        bundle, allowed_region_ids={bundle.regions[0].region_id},
+        max_chars_per_value=4)
+    assert trimmed["complete"] is False
+    assert any(r.startswith("value_trimmed:")
+               for r in trimmed["incomplete_reasons"])
+    # 空授权 = 拒绝全部访问：无授权区域 → incomplete（提交侧另拒）
+    empty = minimize_bundle(bundle, allowed_region_ids=set())
+    assert empty["complete"] is False
+    assert "no_authorized_regions" in empty["incomplete_reasons"]
+    assert len(empty["regions"]) == 0
