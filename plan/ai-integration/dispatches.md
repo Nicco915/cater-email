@@ -101,3 +101,5 @@ E.4工具ctx_95375de7a77b交付8146ec9（代码）/be04c79（历史重跑报告�
 bd4054d交付后，协调者独立复现矩阵把未知执行状态当成已证明阻断；d5241e2追加具体反例/修复要求到同任务书。原生follow-up task_ca1cebbdce5c / ctx_303635ebf901继续同审核树/同terminal，只补明确执行观测与判定小检查，不再重跑慢全套。业务修复和P3保持既有任务，审核资产仍未集成，历史发现不改写为PASS。
 
 ctx_303635ebf901最终交付c0eda2f；协调者复核通过，将db9447f/8146ec9/be04c79/bd4054d/c0eda2f依序集成，主树终点bda6e4c。主树隔离selfcheck环境哨兵PASS、矩阵16/16，已验收审核工具，完整8例待P2业务修复后执行。worker-release返回released/closed_agent_terminal/transcript captured，审核worktree保留，未新开窗口；P2 ctx_fbff6ebec865与P3 ctx_f5a4149bddad继续原任务。
+
+P2 ctx_fbff6ebec865交付2c3f27e，协调者独立复现两个相邻吞行变体，不集成；0f408f2追加任务书。同树Claude原生reopened为task_bb76de39b671 / ctx_50da9c20fb82，terminal term_ddab1a0cc6d9acde86044ca07f247e79。普通parts/allocated kit旧schema2合成冻结档案已由协调者在旧main生成，独立目录runtime/ai-orchestration/legacy-v2-synthetic-xvxfj7fb；只读复制此目录的授权已明确给P2及P3（P3消息msg_c5110a4dccea），不授权商业runtime。P3仍原任务，TOTAL判据不重复修，协调者最终衔接。
