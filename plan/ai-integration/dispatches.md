@@ -119,3 +119,7 @@ P3独立审ctx_1d754d8dc78d交付eb02f9f（固定9b8c576），ADV-1A/B/2/3/4四�
 协调者实际复核4179a04发现Factor=1×Price Copy让Unit Price获得聚合权，非法qty仍吞行全pass，故不验收、不集成。d18de99追加精确六列表格及删除数值拟合、受控语义定位要求。P2原生reopened task_62e196e925fb / ctx_8b023acf3607，terminal term_10fd8bc2f8e706e43ddb118412ddcda6，同cater-ai-p2树。三个独立Claude任务继续原分工；P4/P5仍受全部审核门禁，未因交付状态提前启动。
 
 P3审核工具ctx_76c52293ab27交付d2fe5e1；协调者独立4例证实判定仍将RuntimeError/TypeError/缺观测或拒绝后越权写误报PASS。618365c追加统一原始观测schema、坏状态优先及真实业务拒绝证据要求，原生follow-up task_ab344e5d7298 / ctx_09aa2d62a87d继续同cater-ai-p3-audit树、term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e。审计资产尚未合入，不用其自检通过替代业务门禁；P2语义锚修复与P3原树返工继续既有任务。
+
+P3 ctx_92e28b283b7f正式交付c92613b/e7c8121/1763ad0，协调者独立复核原4项已拦住，但新增3项实证：handler切off仍recorded提案且恢复assisted可stage；2作业回调推进时钟后第二过期作业仍被调用；catalog版本变化后旧结果可重签新stage。fb6150c保存二审完整要求；原生follow-up task_6fbf9d3d3fbb / ctx_d1728bc797b5，同cater-ai-p3树/term_54aa6be3-3e4d-4fdc-9206-bd966110df87，继续原子发布/模式与请求版本/时间线补强。P3仍未集成，P4不启动。
+
+期间P2 ctx_8b023acf3607交付5b3b3ed（报告删除因式搜索、受控alias、旧档一致）；be0ccff的最后语义约束由原生follow-up task_0a27fc294f37 / ctx_11477b107a7d继续，同树/term_10fd8bc2f8e706e43ddb118412ddcda6。worker-show确认ready/live/working，未重复启动；当前只收到报告，未将5b3b3ed当协调者验收，完整8例/主树回归仍待补丁最终审查。
