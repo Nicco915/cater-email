@@ -56,3 +56,9 @@ P2已启动：task_23168d9d4bd8 / dispatch ctx_79b0c74f6128 / terminal term_e245
 用户明确继续且白天任务全部Claude。停止的旧ctx_c3c54cc5faa9已worker-release归档（原进程已exited）；同一Task task_bfb117733304、原cater-ai-p2树重启Claude，retry-of旧dispatch，新ctx_f92a8be7276b / terminal term_546956d8-6d4c-4b4c-afc8-a24e2528b40b，state ready。完整恢复要求在树内忽略的runtime/coordinator-resume-p2-day.md，通过mailbox明确读取；不丢4777d58/080d1b3。
 
 旧夜间DeepSeek未启动P3/P4/P5任务标记superseded（不是执行失败），保留历史。新白天队列：P3 task_78d8dca79fb4 依赖当前P2返工task_bfb117733304；P4 task_dd57d3f2ffa8 依赖新P3；P5 task_f97cb6249b87 依赖新P4和已验收E资产task_bce9a58da476。全部仍pending，不在P2审核集成前启动；独立worktree/commit/审核要求不变。
+
+## P2 二审续接（2026-11-13）
+
+ctx_f92a8be7276b 已报告 checkpoint 843b852/4817cda/5cc63af；其原生 follow-up 为 task_96fc2199a9b2 / ctx_c651eee3c8bc，仍使用同 worktree 与 terminal term_546956d8-6d4c-4b4c-afc8-a24e2528b40b。协调者二审未通过：实际映射覆盖后缺少业务复核、公式判等/跨行绑定/资源限制、重复物理行消费待修。完整任务书提交 c0f5e80，已通过 mailbox msg_2d752fb29bba 和 msg_e06dbefa8d24 交给当前 Claude。未新建重复实现树，所有源提交保留。
+
+原 task_bfb117733304 的 worker_done 只代表一次交付结束，不代表 P2 已验收。P3 的任务依赖状态不能代替协调者门禁：本轮二审修复经复测、审核并集成前，task_78d8dca79fb4 继续 pending，P4/P5 同样不启动。无模型/邮件外联，无 push，当前无需用户业务裁决。
