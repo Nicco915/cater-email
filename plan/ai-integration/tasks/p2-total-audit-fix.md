@@ -17,3 +17,18 @@ E.4审核db9447f位于 `/Users/nz/orca/workspaces/cater/cater-ai-p2-audit/review
 版本和兼容如实处理：有效旧rule冻结块应可重放；曾依赖此吞行bug的提案/stage应拒绝而不是保持错误行为。不能无意改变全部旧验证结果/摘要、或悄悄跳过pin；必要的新语义版本先报告兼容办法。本次尚无已交付生产模型快照，不伪造自动迁移。
 
 用E.4 NEG-2公开staging链证明修复后拒绝且无提案/任务/交付越权写；附原合法POS-1回归。无需改独立审计报告历史记录，业务代码与回归tests由你修、checkpoint commit并报告；非零新增失败表示未完成。协调者审核后集成，P3由协调者另行告知衔接，worker不得私下merge/cherry-pick P3。
+
+## 2c3f27e 复核：原例修复，两个相邻吞行变体仍未通过
+
+协调者使用你新增的 `_write_invoice/_proposal` 合成builder独立运行，前两行固定为SYN-A101(qty6,price10.5,amount63)、SYN-A102(qty3,price4.25,amount12.75)，第三行如下，均无真实合计：
+
+1. `(part_code=9（数值型单元格）, description='TOTAL SYNTHETIC SEAL KIT', qty='ON REQUEST', price=5, amount=15)`：validation无blocking且全pass，3行仍变2条。代码只保护str身份；数值9又与上两行qty之和碰巧相等，被跨列累计判为合计。
+2. `(part_code='Total Seal Kit', description='SYNTHETIC DESCRIPTION', qty=9, price=None, amount=45)`：同样全pass、3变2。TOTAL前缀SKU因单价缺失不满足“完整明细形状”，qty恰等上两行和，于是被当合计吞掉，必填单价错误消失。
+
+**继续修复，不集成2c3f27e。** 身份保护必须覆盖数值型等实际非空身份，不仅str；TOTAL开头的料号/品名缺失或非法qty/price时仍是商品/歧义行，不能把“不完整商品”当“已证明合计”。对真正落在身份列的合计数量等已支持版式，应以独立的合计标签位置/受控语义与缺少商品身份/字段形状证明，不能再次靠模型范围或数据异常自证。
+
+`amount_col`等语义锚应真正参与依据：禁止“任何单元格=任意一列累计”作为合计证明（料号、HS、单价、sets等数字凑和不是合计授权）。只用已明确的业务聚合角色/结构锚；真实合计数值错误应可被TOTAL_CONSISTENCY或其他明确检查阻断，不能为了兼容未证明的跨列格式扩大弱判据。合计标签在商品描述列、TOTAL前缀SKU、数值SKU与误差/空值等组合都应保留明细或显式阻断。支持原已证明的合法数量/words合计；其余歧义明确hold，不猜测。
+
+补上述两个精确反例及数值ID/Total前缀ID×qty/price缺失或非法的关键组合，核对保留完整行或阻断而非截断后全pass；保留所有既有正反例和公开staging零写断言。
+
+为真实证明兼容，协调者已在**尚未应用2c3f27e的已验收main**生成两份纯合成schema2规则冻结块（普通parts与allocated kit），源字节/adapter结果一起只读保存于 `/Users/nz/Downloads/cater/runtime/ai-orchestration/legacy-v2-synthetic-xvxfj7fb/`。本次明确授权你只读取/复制这个独立合成目录到本树测试runtime（不涉及任何商业或凭据）；相对sources.path可改为测试路径，块与源字节本身不改，检查新代码重放摘要/结果与旧档一致。README说明源代码提交。不要只用新代码重新stage后宣称旧块兼容。

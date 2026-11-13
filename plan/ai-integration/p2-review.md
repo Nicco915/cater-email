@@ -22,6 +22,8 @@ bd4054d已修上述工具问题，但矩阵将not exec_ready直接视为业务�
 
 E.4工具最终c0eda2f通过代码复核与独立selfcheck；5个源提交已集成至主树bda6e4c，主树从/tmp运行环境哨兵PASS、矩阵16/16、exit0，证据runtime/ai-orchestration/e4-tool-main-selfcheck.json。此前未知2/3条状态现在FAIL；错误交付优先FAIL，默认门禁仅全PASS退出0，结果版本动态记录。该结论只验收审核工具；原NEG-2业务发现仍未修复/复测，不以selfcheck代替完整8例或业务回归。审计历史report/results均保留。
 
+P2返工2c3f27e修复原NEG-2，但协调者独立复现数值料号9+TOTAL描述+非法qty，以及Total Seal Kit料号+qty9+缺price，两者仍3行变2且全pass；不验收、不集成。具体反例与禁止任意跨列数字凑和的判据要求已追加同任务书。已在旧main生成两套纯合成v2冻结块/原始源/adapter结果（runtime/ai-orchestration/legacy-v2-synthetic-xvxfj7fb）供P2/P3做真正旧块兼容验证，明确不含商业/凭据。
+
 ## 初审：未通过
 
 源8999e88+1643f97，42个新增测试。未改主树、未集成。协调者在临时合成服务独立复现：缺少规则必需条件仍match1；parts mapping可stage进machine候选；伪造单条pass checks能adopt proposal；篡改资产后残留审批仍写新plan；常数最终价和任意显式fee可启用要求公式证明的allocated profile。代码审核还发现验证mapping记录未驱动实际输出、无标题公式布局无法识别、confirm原始块输入未绑定stage及CLI/Web确认闭环缺失。完整要求见tasks/p2-review1.md。
