@@ -11,6 +11,11 @@ proposal_id 都不能绕过复核）。
 统一拒绝），标识符经 normalize_identifier 保留前导零，每个字段带来源
 定位；reconcile 检查（数量×单件重≈总净重）复用既有 tolerance 规则。
 
+受控费用行角色（parts_invoice_kit_v1，adapter schema v2）：验证器在
+可信边界内逐行判定的费用行以 ``fee_rows`` 输出（row/label/amount/
+来源证据）——费用行有归属、参与合计与 fee-once 核对，但绝不产出为
+商品记录；未声明 fee_row_role 的 profile 该列表恒为空。
+
 行身份（E 防线）：
 - 同一区域的字段按完整物理行身份 ``(region_id, row)`` 结合，绝不允许
   跨 sheet/region 只按行号拼接；
@@ -32,7 +37,7 @@ from .engine import (NUMERIC_MAX_ABS, Resolver, ValidationResult,
 from .profiles import PROFILE_UNKNOWN, get_profile
 from .proposal import parse_proposal
 
-ADAPTER_SCHEMA_VERSION = 1
+ADAPTER_SCHEMA_VERSION = 2  # v2: 受控费用行角色 fee_rows 输出
 
 
 class MappingRejectedError(ValueError):
@@ -358,5 +363,8 @@ def build_standard_records(bundle: Any, proposal_data: dict, *,
         "result_id": validation.result_id,
         "trusted_scope_enforced": trusted_scope is not None,
         "records": records,
+        # 受控费用行（仅 fee_row_role profile 非空）：验证器在可信边界内
+        # 的判定结果随行输出，执行期绑定本票已确认费用事实逐项核对。
+        "fee_rows": list(validation.fee_rows or []),
         "issues": issues,
     }

@@ -54,5 +54,50 @@ PROFILES = {
 }
 
 
+# kit 发票受控费用行角色（P2 三审架构决定）：费用行是**版本化、代码实现
+# 的业务角色**，不是通用 exclusion/skip。仅本 profile 启用费用行核算；
+# parts_invoice_v1 行为保持不变（新 profile 新 pin，旧 pin 不受影响）。
+#
+# 判费是结构 + 语义双重确认，绝不“无料号即费用”或“label 含 charge
+# 即费用”：身份列必须为空（有料号一律是商品行）；恰好一个受控词表
+# label；金额列（与明细同列）存在、有限且为正；除 label 与
+# {qty, unit_price, amount} 业务列外不得有任何其它内容（商品字段/
+# 未知内容/额外文本一律 FEE_ROW_INVALID 阻断）。多费用候选先阻断不猜。
+PARTS_INVOICE_KIT_V1 = {
+    "name": "parts_invoice_kit_v1",
+    "version": 1,
+    # 身份字段：商品明细行按此定位；重复值需 row_keyed 策略
+    "identity_field": "part_code",
+    "required": ["part_code", "qty", "unit_price"],
+    "numeric": ["qty", "unit_price", "amount", "net_weight", "unit_weight"],
+    "text": ["hs_code", "product_name", "coo", "spec"],
+    "header_aliases": dict(PARTS_INVOICE_V1["header_aliases"]),
+    "params_allowed": [],
+    # 受控费用行角色定义（整体纳入 profile_definition_digest；任何语义
+    # 变化都会改变冻结 pin，旧 stage 不得静默迁移）。
+    "fee_row_role": {
+        "version": 1,
+        # 受控 label 词表（版本化；归一后全词匹配，词表外 label 不构成
+        # 费用证据——该行走既有 ROW_COVERAGE 阻断而非猜费用）。
+        "label_vocab": [
+            "apply to customs charge",
+            "apply to cutoms charge",  # 历史版式常见拼写，词表受控保留
+            "customs charge",
+            "bank charge",
+            "handling charge",
+            "service charge",
+        ],
+        # 费用金额所在语义列（与明细金额同列，由映射引用确定具体列）。
+        "amount_field": "amount",
+        # 费用行上允许出现数值的业务列（除 label/金额外）：
+        "value_fields": ["qty", "unit_price"],
+        # 每个身份区域至多一条费用行；更多先阻断（不猜哪一条）。
+        "max_rows": 1,
+    },
+}
+
+PROFILES["parts_invoice_kit_v1"] = PARTS_INVOICE_KIT_V1
+
+
 def get_profile(name: str) -> dict:
     return PROFILES.get(name, PROFILE_UNKNOWN)

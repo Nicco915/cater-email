@@ -14,6 +14,11 @@ evidence_refs/reason/action），不以置信度阈值代替检查。
 - 关联不符：identity_links 两端规范化身份集合不一致；
 - 类型/必填：profile 要求的字段缺失或数值不可解析；
 - 多候选冲突：表头文本命中多列（禁止猜测取一）。
+- 受控费用行角色（仅声明 fee_row_role 的 profile，如 parts_invoice_kit_v1）：
+  费用行是版本化代码实现的业务角色——身份列空 + 恰好一个受控词表
+  label + 金额列有限正值 + 无其它内容才归属；词表 label 混杂未知内容、
+  金额缺失/非正、多费用候选一律 FEE_ROW_INVALID 阻断；无词表 label 的
+  行仍走 ROW_COVERAGE，绝不猜费用、绝不做通用 exclusion。
 """
 from __future__ import annotations
 
@@ -151,6 +156,106 @@ def _classify_subheader_row(row_cells, consumed_ids: set,
 
 
 # ----------------------------------------------------------------------
+# 受控费用行角色（parts_invoice_kit_v1，P2 三审架构决定）
+# ----------------------------------------------------------------------
+
+def fee_row_plan(profile: dict, resolved: dict, region_id: str) -> Optional[dict]:
+    """由 profile 的 fee_row_role + 已解析字段列构造该身份区域的费用行
+    判定计划；profile 未声明费用角色返回 None。"""
+    fee_role = (profile or {}).get("fee_row_role")
+    if not fee_role:
+        return None
+
+    def _col_of(field: str) -> Optional[int]:
+        for item in resolved.get(field) or []:
+            if item and item.region_id == region_id \
+                    and item.raw not in (None, ""):
+                return _column_index(item.locator)
+        return None
+
+    amount_field = fee_role.get("amount_field") or "amount"
+    value_cols = {_col_of(f) for f in (fee_role.get("value_fields") or [])}
+    value_cols.discard(None)
+    max_rows = fee_role.get("max_rows", 1)
+    try:
+        max_rows = int(max_rows)
+    except (TypeError, ValueError):
+        max_rows = 1
+    return {
+        "vocab": {_norm_header_alias(t)
+                  for t in (fee_role.get("label_vocab") or [])},
+        "amount_field": amount_field,
+        "amount_col": _col_of(amount_field),
+        "value_cols": value_cols,
+        "max_rows": max(1, max_rows),
+    }
+
+
+def classify_fee_row(row_cells, plan: dict, *, region_id: str,
+                     row: int) -> tuple[str, Optional[dict]]:
+    """单条内容行的费用角色判定（结构 + 语义双重确认，绝不猜测）。
+
+    返回 (verdict, info)：verdict ∈ {"fee", "invalid", "not_fee"}。
+    - fee：身份列必空（调用方只把未归属行送入）、恰好一个受控词表
+      label、金额列有限且为正、除 label 与受控业务列外无任何内容；
+    - invalid：命中词表 label 但结构不成立（多 label、label 外还有
+      未知内容、金额缺失/非正、业务列数值不可解析、金额列未映射）——
+      显式阻断，绝不降级成普通未归属行绕过费用审计；
+    - not_fee：无任何词表 label → 维持普通未归属行（ROW_COVERAGE）。
+    """
+    non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
+    biz_cols = {plan["amount_col"]} | set(plan["value_cols"])
+    biz_cols.discard(None)
+    extras = [c for c in non_empty
+              if _column_index(c.locator) not in biz_cols]
+    label_hits = [c for c in extras
+                  if isinstance(c.raw_value, str)
+                  and _norm_header_alias(c.raw_value) in plan["vocab"]]
+    if not label_hits:
+        return "not_fee", None
+
+    def _problem(reason: str) -> tuple[str, dict]:
+        return "invalid", {"region": region_id, "row": row, "reason": reason,
+                           "label": str(label_hits[0].raw_value)[:80]}
+
+    if len(label_hits) > 1:
+        return _problem("费用行命中多个受控 label（歧义，不猜哪一个）")
+    label_cell = label_hits[0]
+    others = [c for c in extras if c is not label_cell]
+    if others:
+        cols = sorted({str(c.locator.get("cell") or c.locator.get("col"))
+                       for c in others})[:5]
+        return _problem(f"费用行除受控 label 外还有未知内容（列 {cols}），"
+                        "不得隐藏商品/业务字段为费用")
+    if plan["amount_col"] is None:
+        return _problem(f"费用角色需要映射金额列（{plan['amount_field']}），"
+                        "否则费用数值无来源可核对")
+    amount_cell = _cell_at_col(row_cells, plan["amount_col"])
+    amount = parse_finite_decimal(amount_cell.raw_value) \
+        if amount_cell is not None else None
+    if amount is None or amount <= 0:
+        return _problem("费用行金额缺失、不可解析或非正（费用数值必须有"
+                        "可信来源）")
+    for cell in non_empty:
+        if _column_index(cell.locator) in plan["value_cols"] \
+                and parse_finite_decimal(cell.raw_value) is None:
+            return _problem("费用行受控业务列数值不可解析（NaN/Infinity/"
+                            "极端量级一律拒绝）")
+    info = {
+        "region": region_id, "row": row,
+        "label": str(label_cell.raw_value),
+        "amount": format(amount, "f"),
+        "sources": [
+            {**dict(label_cell.locator), "evidence_id": label_cell.evidence_id,
+             "region_id": region_id},
+            {**dict(amount_cell.locator), "evidence_id": amount_cell.evidence_id,
+             "region_id": region_id},
+        ],
+    }
+    return "fee", info
+
+
+# ----------------------------------------------------------------------
 # ValidationResult
 # ----------------------------------------------------------------------
 
@@ -182,6 +287,9 @@ class ValidationResult:
     proposal_id: str
     checks: list = field(default_factory=list)    # list[Check]
     schema_version: int = RESULT_SCHEMA_VERSION
+    # 受控费用行归属（仅声明 fee_row_role 的 profile；由验证器在可信
+    # 边界内逐行判定，适配器直接采用——同一次验证的事实，不重判）。
+    fee_rows: list = field(default_factory=list)
 
     @property
     def blocking(self) -> bool:
@@ -692,6 +800,8 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     unexplained: dict[str, list] = {}
     boundary_problems: list = []
     total_mismatches: list = []
+    fee_problems: list = []
+    fee_attributed: list = []
     if identity_field and identity_field in resolved and \
             not resolve_errors.get(identity_field):
         identity_values = resolved[identity_field]
@@ -803,6 +913,33 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                     continue
                 content_rows.add(r)
             missing = sorted(content_rows - consumed - excluded)
+            # 受控费用行角色（仅声明 fee_row_role 的 profile）：在未归属
+            # 行中按结构+语义双重确认判费。归属行计入覆盖（有来源证据、
+            # 参与合计/fee-once 审计）；形态可疑的“伪费用”显式阻断；无
+            # 受控 label 的行维持未归属（绝不猜费用、绝不通用排除）。
+            plan = fee_row_plan(profile, resolved, region_id)
+            if plan and missing:
+                remaining: list[int] = []
+                found: list[dict] = []
+                for r in missing:
+                    verdict, info = classify_fee_row(
+                        rows_map[r], plan, region_id=region_id, row=r)
+                    if verdict == "fee":
+                        found.append(info)
+                    elif verdict == "invalid":
+                        fee_problems.append(info)
+                    else:
+                        remaining.append(r)
+                if len(found) > plan["max_rows"]:
+                    fee_problems.append({
+                        "region": region_id,
+                        "rows": [f["row"] for f in found],
+                        "reason": f"费用候选 {len(found)} 条超过受控上限 "
+                                  f"{plan['max_rows']}（多费用歧义先阻断，"
+                                  "绝不猜配）"})
+                else:
+                    fee_attributed.extend(found)
+                missing = sorted(remaining)
             if missing:
                 unexplained[region_id] = missing
             # TOTAL 行独立核对：映射了 qty 时，TOTAL 行同列数值应
@@ -851,6 +988,20 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                    "第二个业务区域首版显式拒绝",
                    action="" if not unexplained else
                    "扩展映射覆盖该行，或由审核人按可信边界声明排除（P2 review）"))
+    _norm(v, Check(rule_id="FEE_ROW_ROLE",
+                   status="pass" if not fee_problems else "fail",
+                   blocking=True,
+                   observed=None if not fee_problems else
+                   fee_problems[:MAX_OBSERVED],
+                   reason="" if not fee_problems else
+                   "受控费用行角色校验失败：费用行必须由代码白名单语义与"
+                   "结构确定（身份列空 + 唯一受控 label + 金额列有限正值"
+                   " + 无其它内容），模型/客户端不得携带 approved/ignore"
+                   "批准；多费用候选/混入未知内容/金额缺失一律阻断",
+                   action="" if not fee_problems else
+                   "核对费用行版式与词表；真实版式变化须经 profile 版本"
+                   "升级与重新 staging，不得在旧 pin 下静默迁移"))
+    v.fee_rows = fee_attributed
     _norm(v, Check(rule_id="TOTAL_CONSISTENCY",
                    status="pass" if not total_mismatches else "fail",
                    blocking=True,

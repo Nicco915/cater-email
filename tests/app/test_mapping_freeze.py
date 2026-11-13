@@ -147,7 +147,6 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False,
         fee_row = row
         ws.cell(row, 1, "APPLY TO CUTOMS CHARGE")
         ws.cell(row, 8, 1)
-        ws.cell(row, 9, float(KIT_FEE))
         ws.cell(row, 10, float(KIT_FEE))
         amount_total += Decimal(KIT_FEE)
         row += 1
@@ -355,7 +354,8 @@ def _index_op(index: int) -> dict:
 
 def _rule_from_mappings(header_map: dict[str, str],
                         index_map: dict[str, int], *,
-                        identity_strategy: str | None = None) -> dict:
+                        identity_strategy: str | None = None,
+                        profile: str = "parts_invoice_v1") -> dict:
     """按 字段→表头文本 / 字段→列索引 构造规则模板（合成测试用）。"""
     field_mappings = []
     for field in ("part_code", "qty", "unit_price", "amount", "net_weight",
@@ -370,7 +370,7 @@ def _rule_from_mappings(header_map: dict[str, str],
     template = {
         "schema_version": 1,
         "candidate_scope_kind": "parts",
-        "profile_refs": ["parts_invoice_v1"],
+        "profile_refs": [profile],
         "field_mappings": field_mappings,
     }
     if identity_strategy:
@@ -383,7 +383,8 @@ def _rule_template(*, unit_price_text: str = "Unit Price",
                    part_code_text: str = "Part Code",
                    product_name_text: str | None = None,
                    index_mappings: dict[str, int] | None = None,
-                   identity_strategy: str | None = None):
+                   identity_strategy: str | None = None,
+                   profile: str = "parts_invoice_v1"):
     header_map = {"part_code": part_code_text, "qty": "Qty"}
     index_map = dict(index_mappings or {})
     if unit_price_index is not None:
@@ -393,7 +394,8 @@ def _rule_template(*, unit_price_text: str = "Unit Price",
     if product_name_text:
         header_map["product_name"] = product_name_text
     return _rule_from_mappings(header_map, index_map,
-                               identity_strategy=identity_strategy)
+                               identity_strategy=identity_strategy,
+                               profile=profile)
 
 
 @pytest.fixture
@@ -943,8 +945,10 @@ def test_rule_update_after_confirm_does_not_affect_replay(
 def _stage_alt_rule(service, batch_id, plan, key, *, rule_key,
                     unit_price_text="Unit Price", unit_price_index=None,
                     part_code_text="Part Code", product_name_text=None,
-                    index_mappings=None, identity_strategy=None, mail=None):
-    """导入合成票 + 启用规则 + staging（可指定映射到不同的合法列）。"""
+                    index_mappings=None, identity_strategy=None, mail=None,
+                    profile="parts_invoice_v1"):
+    """导入合成票 + 启用规则 + staging（可指定映射到不同的合法列）。
+    profile=parts_invoice_kit_v1 用于受控费用行（allocated）版式。"""
     if mail is not None:
         result = service.batches.import_eml_bytes(
             mail, filename="kit-alt.eml", actor="tester")
@@ -959,9 +963,10 @@ def _stage_alt_rule(service, batch_id, plan, key, *, rule_key,
             part_code_text=part_code_text,
             product_name_text=product_name_text,
             index_mappings=index_mappings,
-            identity_strategy=identity_strategy),
-        applies_to={"kind": "parts", "profile": "parts_invoice_v1"},
-        profile_pins=current_pins(["parts_invoice_v1"]),
+            identity_strategy=identity_strategy,
+            profile=profile),
+        applies_to={"kind": "parts", "profile": profile},
+        profile_pins=current_pins([profile]),
         test_source={"fixture": "tests/app/test_mapping_freeze.py"},
         actor="operator-1", role="operator", reason="执行消费反例登记")
     service.rule_registry.review_rule(
@@ -1191,11 +1196,83 @@ def test_mapped_duplicate_part_code_rows_preserved(service, tmp_path):
     assert {"I12", "I14"} <= cells
 
 
-# 注：allocated（费用行版式）+ 冻结映射的生效核对正/负例在
-# tests/core/test_mapped_execution_checks.py 覆盖（真实解析器驱动同一
-# _consume/_verify 边界）。app 级暂无法构造：stage 的 ROW_COVERAGE 将
-# 费用行判为未归属内容行且不接受排除，边界已报告协调者；kit_mail 的
-# allocated 版式装置保留待边界解决后恢复 e2e。
+# allocated（费用行版式）+ 冻结映射的公开 e2e：费用行经受控
+# parts_invoice_kit_v1 profile 的角色核算进入覆盖账本（P2 三审架构决定），
+# 不再被 ROW_COVERAGE 判为未归属行；生效核对反例另在
+# tests/core/test_mapped_execution_checks.py 覆盖同一消费/核对边界。
+
+
+def test_mapped_allocated_final_policy_rechecked(service, tmp_path):
+    """冻结映射 + 已批准最终价策略并存（公开 staging→confirm→process_job
+    →重开实际台账）：生效值核对按冻结策略重算 allocated 链（单价字段归
+    策略持有、J=N−M、O=ROUND(N/数量,2)、P=数量×O、行分摊 fee 一次、
+    费用行被覆盖账本归属并参与 ΣJ+费用=TOTAL 锚点），全部通过 → ready，
+    台账 H 写最终申报单价（非原价）、I 留空；授权舍入差保留，绝不强平。"""
+    from decimal import Decimal
+
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_alloc_map_v1",
+        unit_price_index=15,  # 映射最终申报单价列（O）——与策略口径一致
+        mail=kit_mail(allocated=True), profile="parts_invoice_kit_v1",
+        index_mappings={"amount": 10})
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] == "ready", response["issues"]
+    allocated = response["layout"]["kit_invoice"]["allocated_final"]
+    assert allocated and allocated["policy"] == "kit_allocated_final_v1"
+    marker = response["layout"]["mapping_confirmation"]
+    # 受控费用行被覆盖账本归属并有来源证据（fee_rows 随行输出）
+    assert len(marker.get("fee_rows") or []) == 1
+    assert marker["fee_rows"][0]["amount"]
+    checks = {(c["rule"], c["record_key"]): c["result"]
+              for c in marker["effective_checks"]}
+    for rule in ("MAPPED_ALLOCATED_PRICE", "MAPPED_ALLOCATED_J",
+                 "MAPPED_ALLOCATED_O", "MAPPED_ALLOCATED_P",
+                 "MAPPED_ALLOCATED_M", "MAPPED_ALLOCATED_FEE_ONCE",
+                 "MAPPED_INVOICE_AMOUNT_TOTAL"):
+        rows = [r for (rl, r) in checks if rl == rule]
+        assert rows, f"缺核对项 {rule}"
+        assert all(checks[(rule, r)] == "pass" for r in rows), \
+            f"{rule} 未全部通过"
+    # 授权舍入差留痕（ΣP ≠ ΣJ+费用 是策略事实，不被强平也不被否定）
+    assert allocated.get("rounding_difference") is not None
+
+    ledger = out_dir / "出口台账表体.xlsx"
+    assert ledger.is_file()
+    wb = openpyxl.load_workbook(ledger)
+    ws = wb["导入模板"]
+    # 台账单价列采用已批准最终申报单价（策略持有的口径），总价列留空
+    assert abs(Decimal(str(ws.cell(6, 8).value))
+               - Decimal(allocated["rows"][12]["final_unit_price"])) \
+        < Decimal("1e-9")
+    assert abs(Decimal(str(ws.cell(7, 8).value))
+               - Decimal(allocated["rows"][13]["final_unit_price"])) \
+        < Decimal("1e-9")
+    assert ws.cell(6, 9).value in (None, "")
+    wb.close()
+
+
+def test_mapped_allocated_price_override_blocks(service, tmp_path):
+    """禁止 overlay 回原价却保留 allocated 通过标记：最终价策略启用时
+    把 unit_price 映射回原单价列 → 生效单价 ≠ 已批准最终申报单价，必须
+    阻断且无交付文件（公开链，非私有模拟）。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_alloc_back_v1",
+        unit_price_index=9, mail=kit_mail(allocated=True),
+        profile="parts_invoice_kit_v1",
+        index_mappings={"amount": 10})
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] != "ready"
+    assert "MAPPED_RECORD_CHECK_FAILED" in [i["code"]
+                                            for i in response["issues"]]
+    marker = response["layout"]["mapping_confirmation"]
+    failed_rules = {c["rule"] for c in marker["effective_checks"]
+                    if c["result"] == "fail"}
+    assert "MAPPED_ALLOCATED_PRICE" in failed_rules
+    assert not (out_dir / "出口台账表体.xlsx").exists()
 
 
 def test_core_rejects_mapped_identity_divergence(service, tmp_path):

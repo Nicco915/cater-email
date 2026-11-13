@@ -1148,8 +1148,17 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
                 sheet=sheet, field_name="net_weight", record_key=None,
                 issues=issues, blank_issue=False)
             if amount is not None or net is not None:
+                # 真实源 label（行内首个文本单元格，原样留痕）：映射侧受控
+                # 费用行角色执行期按 label 逐行绑定核对（P2 三审）。
+                fee_label = ""
+                for cell_col in sorted(columns.values()):
+                    raw = ws.cell(row, cell_col).value
+                    if isinstance(raw, str) and raw.strip():
+                        fee_label = raw.strip()
+                        break
                 fee = {
                     "row": row,
+                    "label": fee_label,
                     "amount": _amount_text(amount),
                     "net_weight": _weight_text(net),
                     "source": _json_source(cell_src(columns["total_price"], row)),

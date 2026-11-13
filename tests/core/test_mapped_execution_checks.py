@@ -40,10 +40,11 @@ def _parsed(tmp_path, *, parts=None):
     return path, _parse(path, candidate)
 
 
-def _verification(parsed, path, *, mutate=None) -> dict:
+def _verification(parsed, path, *, mutate=None, fee_mutate=None) -> dict:
     """按解析记录构造同值重放记录（模拟冻结适配器重放输出）。
 
-    mutate(name, record, value) 可改写映射值以构造负例；part_code 来源
+    mutate(name, record, value) 可改写映射值以构造负例；fee_mutate(amount,
+    label) 可改写费用行以构造费用篡改负例；part_code 来源
     定位到真实身份单元格（D 列物理行），sheet/资产与已确认发票页严格一致，
     其余字段来源随行（仅 provenance）。
     """
@@ -69,9 +70,28 @@ def _verification(parsed, path, *, mutate=None) -> dict:
             "evidence_id": f"e-id-{rec.row_index}"}]
         records.append({"row_id": f"src1|reg1|{rec.row_index}",
                         "record_key": rec.part_code, "fields": fields})
+    # 受控费用行：与本票已确认费用事实同值重放（真实适配器的输出形态；
+    # fee 篡改反例用 fee_mutate 改写）。
+    fee_rows = []
+    for fee in (parsed.layout["kit_invoice"].get("sheets") or [{}])[0].get(
+            "fee_rows") or []:
+        amount = fee.get("amount")
+        label = fee.get("label")
+        if fee_mutate is not None:
+            amount, label = fee_mutate(amount, label)
+        fee_rows.append({
+            "region": "reg1", "row": fee["row"], "label": label,
+            "amount": amount,
+            "sources": [{"sheet": sheet,
+                         "cell": f"A{fee['row']}",
+                         "evidence_id": f"e-fee-{fee['row']}"},
+                        {"sheet": sheet,
+                         "cell": f"J{fee['row']}",
+                         "evidence_id": f"e-feea-{fee['row']}"}]})
     return {"records": records, "adapter_issues": [],
             "record_count": len(records),
             "fields": sorted(fields_consumed),
+            "fee_rows": fee_rows,
             "filename": Path(path).name}
 
 
@@ -223,4 +243,31 @@ def test_consumption_rejects_per_row_identity_divergence(tmp_path):
     bad = verification["records"][1]["fields"]["part_code"]
     bad["value"] = "SYN-P999"
     with pytest.raises(ConfirmedInputError, match="不一致，拒绝执行"):
+        _consume_mapped_parts_records(parsed, verification)
+
+
+def test_consumption_rejects_fee_amount_tampering(tmp_path):
+    """费用行金额被映射改写 → 与已确认费用事实不符，整体技术拒绝。"""
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(
+        parsed, path, fee_mutate=lambda amount, label: ("99", label))
+    with pytest.raises(ConfirmedInputError, match="费用"):
+        _consume_mapped_parts_records(parsed, verification)
+
+
+def test_consumption_rejects_fee_label_tampering(tmp_path):
+    """费用行 label 被映射改写 → 显式拒绝（费用角色不可被映射篡改）。"""
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(
+        parsed, path, fee_mutate=lambda amount, label: (amount, "FAKE"))
+    with pytest.raises(ConfirmedInputError, match="费用"):
+        _consume_mapped_parts_records(parsed, verification)
+
+
+def test_consumption_rejects_fee_row_claimed_as_goods(tmp_path):
+    """映射把费用行漏报（fee_rows 空）而本票确有费用行 → 拒绝执行。"""
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(parsed, path)
+    verification["fee_rows"] = []
+    with pytest.raises(ConfirmedInputError, match="费用行"):
         _consume_mapped_parts_records(parsed, verification)

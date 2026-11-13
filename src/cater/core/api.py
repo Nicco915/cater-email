@@ -267,6 +267,10 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
         "records": adapter_result["records"],
         "adapter_issues": list(adapter_result.get("issues") or []),
         "record_count": len(adapter_result["records"]),
+        # 受控费用行（仅 kit profile 非空）：执行期必须与已确认解析的
+        # 费用事实逐行绑定核对（sheet/row/label/金额），见
+        # _consume_mapped_parts_records。
+        "fee_rows": list(adapter_result.get("fee_rows") or []),
         "fields": sorted({name for r in adapter_result["records"]
                           for name in r["fields"]}),
         "filename": str(bundle.sources[0].filename or "") if
@@ -298,6 +302,21 @@ def _adapter_field_source(src_dict, filename: str) -> Source:
     )
 
 
+def _kit_layout_fee_rows(kit_invoice: dict) -> list:
+    """本票已确认发票页的费用行事实（真实源 label/金额/净重/来源），
+    按已确认解析绑定——冻结映射的费用角色必须与之逐行一致。"""
+    selected_sheet = kit_invoice.get("selected_sheet")
+    rows: list = []
+    for sheet_info in kit_invoice.get("sheets") or []:
+        if not isinstance(sheet_info, dict):
+            continue
+        if selected_sheet and sheet_info.get("sheet") != selected_sheet:
+            continue
+        rows.extend(sheet_info.get("fee_rows") or [])
+    rows.extend(kit_invoice.get("fee_rows") or [])
+    return rows
+
+
 def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
     """冻结映射重放记录实际驱动配件明细输出（P2 返工核心）。
 
@@ -314,6 +333,10 @@ def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
       仍由既有可信解析与核对负责）。覆盖生效后必须经
       ``_verify_effective_parts_records`` 重新执行业务核对（旧解析核对
       只覆盖映射前的解析列值）。
+    - 受控费用行（kit profile）：适配器重放的费用行必须与本票已确认
+      解析的费用事实逐行绑定（sheet + 物理行 + label + 金额四项一致），
+      费用参与原总额/fee-once 核对但绝不产出为商品；缺行/多行/数值或
+      label 分歧整体技术拒绝。
     """
     records = mapping_verification.get("records") or []
     if not records:
@@ -328,6 +351,9 @@ def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
     if filename and filename != selected_filename:
         _confirmed_fail(f"冻结映射重放资产 {filename!r} 与已确认发票页资产 "
                         f"{selected_filename!r} 不一致，拒绝执行")
+
+    _consume_mapped_fee_rows(parsed, mapping_verification, kit_invoice,
+                             selected_sheet, filename)
 
     mapped_by_row: dict[int, dict] = {}
     for rec in records:
@@ -393,6 +419,54 @@ def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
         merged.append(PartRecord(part_code=rec.part_code, fields=fields,
                                  row_index=rec.row_index))
     parsed.records = merged
+
+
+def _consume_mapped_fee_rows(parsed, mapping_verification, kit_invoice: dict,
+                             selected_sheet: str, filename: str) -> int:
+    """受控费用行绑定（P2 三审）：重放适配的费用行与本票已确认解析的
+    费用事实（layout fee_rows）逐项核对——sheet、物理行、label、金额
+    必须一致。费用行有明确归属并参与原总额/fee-once 核对，但绝不产出
+    为商品记录；任何分歧整体技术拒绝。"""
+    from .numbertext import to_decimal
+    adapter_fees = list(mapping_verification.get("fee_rows") or [])
+    layout_fees = _kit_layout_fee_rows(kit_invoice)
+    if len(adapter_fees) != len(layout_fees):
+        _confirmed_fail(
+            f"冻结映射费用行 {len(adapter_fees)} 条与本票已确认费用行 "
+            f"{len(layout_fees)} 条不一致：费用角色必须与本票费用事实一一"
+            "绑定，拒绝执行（绝不以映射重定义费用归属）")
+    layout_by_row = {int(f["row"]): f for f in layout_fees}
+    for fee in adapter_fees:
+        label = " ".join(str(fee.get("label") or "").lower().split())
+        amount = to_decimal(fee.get("amount"))
+        fee_sheet = None
+        fee_row = None
+        for src in fee.get("sources") or []:
+            if isinstance(src, dict) and src.get("cell"):
+                fee_sheet = src.get("sheet")
+                match = _CELL_REF_RE.match(str(src.get("cell")))
+                if match is not None:
+                    fee_row = int(match.group(1))
+                break
+        if fee_sheet != selected_sheet or fee_row is None:
+            _confirmed_fail(f"冻结映射费用行来源 sheet/行定位缺失或跨区域 "
+                            f"（{fee_sheet!r}），拒绝执行（费用绑定必须在已"
+                            "确认发票页内）")
+        expected = layout_by_row.get(fee_row)
+        if expected is None:
+            _confirmed_fail(f"冻结映射费用行位于第 {fee_row} 行，但该物理行"
+                            "不是本票已确认费用行：拒绝执行（禁止把非费用"
+                            "行认领为费用角色吞掉商品/内容）")
+        exp_label = " ".join(
+            str(expected.get("label") or "").lower().split())
+        exp_amount = to_decimal(expected.get("amount"))
+        if label != exp_label or amount is None or exp_amount is None \
+                or amount != exp_amount:
+            _confirmed_fail(
+                f"第 {fee_row} 行冻结映射费用角色与已确认费用事实不符："
+                f"label {label!r} vs {exp_label!r}，金额 {amount} vs "
+                f"{exp_amount}：费用角色不可被映射篡改，拒绝执行")
+    return len(adapter_fees)
 
 
 def _verify_effective_parts_records(parsed, issues: list) -> list[dict]:
@@ -544,20 +618,26 @@ def _verify_effective_parts_records(parsed, issues: list) -> list[dict]:
                     "（费用只计算一次）")
 
     # 合计锚点与解析器同一口径：费用行金额/净重计入 TOTAL 行核对，但不
-    # 属于任何明细记录。allocated 模式下 TOTAL 行 = ΣJ + 费用（原发票总额），
-    # 生效 ΣJ 必须加回 fee_total 再比对——绝不把最终 ΣP 强行比成原 TOTAL，
-    # 授权舍入差由策略层单独持有。
+    # 属于任何明细记录。TOTAL 行 = ΣJ + 费用（原发票总额，含 allocated），
+    # 生效 ΣJ 必须加回已确认费用行金额再比对——绝不把最终 ΣP 强行比成原
+    # TOTAL，授权舍入差由策略层单独持有。
     fee_net = Decimal("0")
-    for fee_row in kit_invoice.get("fee_rows") or []:
+    layout_fee_amount = Decimal("0")
+    for fee_row in _kit_layout_fee_rows(kit_invoice):
         fee_net += to_decimal(fee_row.get("net_weight")) or Decimal("0")
-    expected_amount = sum_amount + (fee_total or Decimal("0")) \
-        if allocated_rows else sum_amount
+        layout_fee_amount += to_decimal(fee_row.get("amount")) or Decimal("0")
+    if fee_total is not None and allocated_rows:
+        # allocated 策略 fee_total 与费用行金额合计必须同一（fee 一次）。
+        _record("MAPPED_ALLOCATED_FEE_ONCE", None,
+                _price_equal(fee_total, layout_fee_amount),
+                f"策略费用合计{fee_total} ≠ 费用行金额合计{layout_fee_amount}"
+                "（费用只能计算一次）")
+    expected_amount = sum_amount + layout_fee_amount
     if total_amount is not None:
         _record("MAPPED_INVOICE_AMOUNT_TOTAL", None,
                 _price_equal(expected_amount, total_amount),
-                f"生效行金额合计{sum_amount}"
-                + (f"+费用{fee_total}" if allocated_rows else "")
-                + f"={expected_amount} vs TOTAL 行{total_amount}")
+                f"生效行金额合计{sum_amount}+费用{layout_fee_amount}"
+                f"={expected_amount} vs TOTAL 行{total_amount}")
     if total_net is not None:
         _record("MAPPED_INVOICE_NET_TOTAL", None,
                 decimals_close(sum_net + fee_net, total_net, MAX_DP_WEIGHT),
@@ -1179,6 +1259,10 @@ def _finish_parts(task_id, destination, parsed, country_index,
                       if isinstance(t, dict) and t.get("sheet")],
         "parts_invoice": parsed.layout.get("parts_invoice", {}),
         "packing_total": parsed.layout.get("packing_total", {}),
+        # kit 版式发票/箱单的完整审计块：allocated_final 原/最终金额、
+        # 费用行与授权舍入差留痕（仅审计展示，不参与结构指纹）。
+        "kit_invoice": parsed.layout.get("kit_invoice"),
+        "kit_packing": parsed.layout.get("kit_packing"),
         "checks": parsed.layout.get("checks", []),
         # 冻结映射执行期复核留痕（与整机路径一致；未携带冻结映射的
         # 既有路径为 None，不影响 v1 兼容）。

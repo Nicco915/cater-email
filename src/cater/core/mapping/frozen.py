@@ -69,6 +69,9 @@ def profile_definition_digest(profile: dict) -> str:
         "text": profile.get("text"),
         "header_aliases": profile.get("header_aliases"),
         "params_allowed": profile.get("params_allowed"),
+        # 费用行角色等新增语义键必须纳入定义摘要：语义变化无法藏在
+        # pin 之外（P2 三审架构决定）。
+        "fee_row_role": profile.get("fee_row_role"),
     }
     return _sha256_text(_canonical(definition))
 
