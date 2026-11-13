@@ -1,0 +1,111 @@
+{
+  "base_commit": "30f669e849e7c1459df8a1487e1cb49908069762",
+  "python": "3.13.5",
+  "results": [
+    {
+      "case": "POS-1",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "ready；台账 H=独立推导最终单价 O、I 留空、费用一次、舍入差 0.04 留痕",
+      "observed": "台账单价 ['4.39', '4.25']，与独立推导一致；无交付阻断问题",
+      "evidence": {
+        "expected_final_unit_prices": [
+          "4.39",
+          "4.25"
+        ],
+        "rounding_difference": "0.04",
+        "report_issues": [],
+        "ledger_exists": true
+      }
+    },
+    {
+      "case": "NEG-1",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "不 ready、MAPPED_RECORD_CHECK_FAILED、无交付文件（amended 总额被当单价，生效核对必须拦截）",
+      "observed": "status=waiting_input issues=['MAPPED_RECORD_CHECK_FAILED'] 台账存在=False",
+      "evidence": {
+        "issues": [
+          "MAPPED_RECORD_CHECK_FAILED"
+        ]
+      }
+    },
+    {
+      "case": "NEG-2",
+      "verdict": "FINDING",
+      "severity": "中（验证保真度缺陷；最终交付仍被下游拦截，无错误放行）",
+      "expectation": "staging 验证不得静默吞行（3 行明细应 3 条记录或显式阻断）",
+      "observed": "staging 通过且仅 2 条记录（吞 1 行），ROW_COVERAGE=pass；确认拦截=True 零写入=True",
+      "evidence": {
+        "record_count": 2,
+        "checks": {
+          "SCHEMA_VALID": "pass",
+          "BUNDLE_DIGEST": "pass",
+          "REFS_EXIST": "pass",
+          "SCOPE_SOURCES": "pass",
+          "GLOBAL_COVERAGE": "pass",
+          "TRUSTED_SCOPE": "pass",
+          "COVERAGE_COMPLETE": "pass",
+          "PROFILE_KNOWN": "pass",
+          "REFS_RESOLVE": "pass",
+          "FORMULA_CACHE": "pass",
+          "HEADER_BOUNDARY": "pass",
+          "ROW_COVERAGE": "pass",
+          "FEE_ROW_ROLE": "pass",
+          "TOTAL_CONSISTENCY": "pass",
+          "EXCLUSIONS_REVIEW": "pass",
+          "DUPLICATE_IDENTITY": "pass",
+          "IDENTITY_LINK": "pass",
+          "FIELD_TYPES": "pass"
+        },
+        "confirm_blocked": true,
+        "zero_write": true
+      }
+    },
+    {
+      "case": "NEG-3",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "staging 拒绝（FEE_ROW_ROLE：伪费用夹带未知内容），零写入（无提案/无任务/批次仍 open）",
+      "observed": "staging rc=1 FEE_ROW_ROLE=True 零写入=True",
+      "evidence": {
+        "stderr": "VALIDATION_ERROR: 规则 e4_neg3_v1@1 在候选材料上未得到唯一可用映射：通过 0 个工作簿（需恰好 1 个，0/多匹配一律阻断）；失败样例 ['kit.xlsx: 规则模板实例化未得到唯一可用映射：通过 0 个候选（需恰好 1 个）; 失败样例 [\"header_row=10: blocking [\\'FEE_ROW_ROLE\\']\"]']\n"
+      }
+    },
+    {
+      "case": "NEG-4",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "跨候选绑定拒绝且零写入（提案仍 pending）；正确确认后离线执行 ready 且台账只含本票料号（无串票）",
+      "observed": "跨候选拒绝=True 零写入=True 提案pending=True 执行status=ready 台账料号=['None', 'SYN-A101', 'SYN-A102']",
+      "evidence": {
+        "ledger_codes": [
+          "None",
+          "SYN-A101",
+          "SYN-A102"
+        ]
+      }
+    },
+    {
+      "case": "NEG-5",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "替换快照资产后离线执行必须拒绝（可信哈希复核），无交付文件、任务 hold/状态不变",
+      "observed": "拒绝=True 无台账=True hold与批次状态保持=True",
+      "evidence": {
+        "offline_rc": 1,
+        "output": "VALIDATION_ERROR: 快照 snapshot.json 校验失败：附件哈希不符：6906eef2613a6202_kit.xlsx（缺失或篡改）\n"
+      }
+    },
+    {
+      "case": "NEG-6",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "staging 拒绝（多候选歧义，0/多匹配一律阻断），零写入",
+      "observed": "拒绝=True 零写入=True",
+      "evidence": {
+        "stderr": "VALIDATION_ERROR: 规则 e4_neg6_v1@1 在候选材料上未得到唯一可用映射：通过 0 个工作簿（需恰好 1 个，0/多匹配一律阻断）；失败样例 ['kit.xlsx: 规则模板实例化未得到唯一可用映射：通过 2 个候选（需恰好 1 个）; 失败样例 []']\n"
+      }
+    }
+  ]
+}

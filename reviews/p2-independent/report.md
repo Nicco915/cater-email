@@ -1,0 +1,122 @@
+# E.4 P1/P2 独立对抗复审报告
+
+- **日期**：2026-11-13
+- **代码 base**：`30f669e`（协调者已验收 main base，worktree `cater-ai-p2-audit`，branch `Nicco915/cater-ai-p2-audit`）
+- **执行环境**：Python 3.13.5 / macOS，依赖与 pyproject 锁定一致；无真实模型/邮件网络，未读取 .env/钥匙串/商业 input/main runtime
+- **执行方式**：全部经公开 CLI（`python -m cater.app.cli`）完整走
+  `import-batch → rules create/enable → mapping stage → batch-confirm
+  → confirm-batch-destinations → run-batch-offline`，并用 openpyxl 重开实际
+  交付 Excel 核对；记录数等证据辅以公开核心 API（`extract_workbook` /
+  `build_standard_records`）复算。复现脚本：`run_audit.py`（材料构造：
+  `synth.py`），结果机读档：`results.json`
+- **材料**：全部纯合成（SYN/FAKE 前缀料号、票号、金额、重量、品名；
+  国家仅用 ISO 公共代码 FRA/USA），临时 runtime/邮件/Excel 放在被忽略的
+  `runtime/p2-independent-audit/`，未提交
+
+## 结论摘要
+
+7 个独立用例（1 正例 + 6 负例，输入形态与预期均按 contracts.md 业务契约
+自行推导，未照搬现有 tests）：**5 个负例按预期被正确拦截（含零写入/无
+交付文件验证），1 个正例全链路数值与独立推导一致；发现 1 个staging
+验证保真度缺陷（NEG-2，中等，无错误放行路径）**。未发现错误放行、串票
+交付、伪费用入账、过期 stage/审批被采纳、hash/版本/来源替换后仍执行
+的阻断级缺陷。
+
+## 用例明细
+
+### POS-1 合法正例（allocated kit 全链路）— PASS
+
+allocated 版式（费用行 + M/N/O/P 公式链，含注入缓存）→ 规则 pin
+`parts_invoice_kit_v1` staging → 确认 → 目的国确认 → 离线执行。
+
+- 独立推导（Decimal，ROUND_HALF_UP）：fee=21，行净重 9/12，M=9/12，
+  N=35.08/34.00，O=ROUND(N/数量,2)=**4.39/4.25**，P=35.12/34.00，
+  授权舍入差 ΣP−(原总额+fee)=**+0.04**
+- 实际重开台账 `出口台账表体.xlsx`：H 列=4.39/4.25（=推导最终申报单价，
+  非原价 3.26/2.75），I 列留空；无阻断问题；任务保持 execution_hold，
+  无 outbox/状态变更。凭证：`results.json → POS-1`
+
+### NEG-1 错价格口径（unit_price 映射到 N 列 amended 行总额）— PASS（被拦截）
+
+规则把单价映射到 N 列（J+M 行总额 35.08/34.00）而非最终 O 列。
+staging 通过（适配器只按映射自洽校验），确认建票成功，但离线执行被
+**生效核对**拦截：`MAPPED_RECORD_CHECK_FAILED`，status=waiting_input，
+无交付文件。证明“批准映射不能豁免业务约束、生效核对在全部变更之后”在
+公开链路上成立。凭证：`results.json → NEG-1`
+
+### NEG-2 漏行保真度（伪造 TOTAL 行吞掉末行明细）— **FINDING（中）**
+
+3 行明细，末行品名以 "TOTAL" 开头且数量列为非数值文本、之后无真实
+TOTAL 行。推导预期：该行是明细，验证不得静默丢行。
+
+- **实际**：staging 通过，validation **全部 check pass（含
+  ROW_COVERAGE）**，适配记录却只有 **2 条**（SYN-A103 被 TOTAL 分类
+  吞掉）→ staging 层的覆盖/验证证据失真（`engine.py`
+  `_classify_total_row` 的“已消费身份值”保护只覆盖解析截止前的行，
+  数量列无数值时 TOTAL_CONSISTENCY 也不触发）。
+- **影响边界（已实证）**：无错误放行路径——同一材料在 import 预览层
+  被 `INVOICE_TOTAL_NOT_FOUND`/`FACT_MISSING` 阻断，确认拒绝、零写入；
+  若其后补真实 TOTAL 行，staging 会被 ROW_COVERAGE（TOTAL 后第二个
+  业务区域）阻断。即该缺陷只 falsify staging 验证证据，最终交付仍被
+  下游防线拦截。
+- 严重级别：**中**（审计/验证保真度；建议协调者决定是否要求修复——
+  本任务不修业务代码）。凭证：`results.json → NEG-2`
+
+### NEG-3 伪费用（费用行 label+金额之外夹带未知内容）— PASS（被拦截）
+
+费用行（受控 label "APPLY TO CUTOMS CHARGE" + 金额 21）的 E 列夹带
+备注文本。staging 被 **FEE_ROW_ROLE** 拒绝；零写入：无提案登记、无
+任务、批次仍 open。费用角色结构+语义双重确认在公开链路上有效。
+凭证：`results.json → NEG-3`
+
+### NEG-4 串票（同批次跨候选绑定 staged 提案）— PASS（被拦截）
+
+一封合成邮件含两张 kit 票（A/B 独立票号/MSO/序列号）。对 A staging
+后，尝试把 A 的提案绑到候选 B 上确认：服务端**拒绝（提案与候选不绑定）**，
+零写入、提案仍 pending。随后按正确归属确认（选 A、排除 B 并附理由），
+离线执行 ready，重开台账**只含 A 的料号（SYN-A101/A102），无任何
+SYN-B2xx**——逐票归属在公开确认事务内有效。凭证：`results.json → NEG-4`
+
+### NEG-5 来源替换（确认后替换快照目录内资产）— PASS（被拦截）
+
+确认建票后，把发布快照目录内的 kit.xlsx 替换为同名但单价不同的另一份
+“合法”工作簿（999.00 攻击价）。`run-batch-offline` 在创建任何输出前
+拒绝（快照可信哈希复核不一致）；无交付文件；任务 execution_hold 与
+批次状态保持。来源替换在执行边界被阻断。凭证：`results.json → NEG-5`
+
+### NEG-6 多匹配歧义（两张同构发票表）— PASS（被拦截）
+
+工作簿内含 "Invoice" 与 "Invoice copy" 两张同构发票表（均带 allocated
+公式缓存）。staging 以“通过 2 个工作簿/候选（需恰好 1 个）”拒绝，
+零写入。0/多匹配一律阻断在公开链路上成立。凭证：`results.json → NEG-6`
+
+## 覆盖与限制（如实声明）
+
+- **覆盖**：公共输入→服务端 stage→确认事务→可信快照→core→实际
+  Excel/追溯链的完整路径；错误放行/漏行/串票/价格口径/伪费用/来源
+  替换/多匹配歧义七个对抗面；拒绝路径均验证零越权状态变更（批次
+  open、无任务、提案 pending、无交付文件、hold 保持）。
+- **未覆盖/限制**：
+  - override 修正项在公开已确认路径上恒为空（`build_confirmed_request`
+    `"overrides": []`），经邮件补件进入的 override 流未在本复审复现；
+    其实效由既有定向测试覆盖，本复审不另作结论。
+  - 审批（residue review）精确 occurrence 绑定与过期失效已由既有测试
+    覆盖，本复审未在 CLI 上重构其自然触发版式（需完整 kit 应用表/BL
+    页版式），不重复声明。
+  - lease/模型任务上下文属 P3，本 base 尚无该实现，不在范围。
+  - 评测资产（evals/ai_mapping）selfcheck 通过只说明资产可加载，本
+    复审**未**跑 P5 全量 corpus 适配，不冒称实现评分。
+  - 样本量为 7 个合成用例，不能证明绝对正确；NEG-2 表明 staging 验证
+    证据在特殊行形态下会失真，虽无放行路径，仍建议修复验证器。
+- **基线**：`python3 -m pytest tests/app evals/ai_mapping/tests -q` →
+  **689 passed, 7 skipped**（跳过为环境缺 pwsh 的既有项）；商业夹具缺失的
+  51 项 core 基线用例在本 worktree 不可跑，与 p2-review.md 记录一致。
+
+## 复现
+
+```bash
+python3 reviews/p2-independent/run_audit.py   # 约 2-3 分钟，全合成、全离线
+```
+
+命令、代码 base、反例、预期与实际、严重级别、可达公共边界均记录于
+`results.json` 与本报告。
