@@ -1,0 +1,58 @@
+{
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p3-audit",
+  "checkout_head": "eb02f9f0d2abfd0ea60c4fcde3bb0cb696a8d5f0",
+  "business_code_commit": "acb42b2756c5a420a16b99f5e79d3237d9db5723",
+  "src_tree_dirty": false,
+  "src_matches_review_baseline": true,
+  "audit_assets_dirty": true,
+  "runner_sha256_16": "5707a8ef41114db9",
+  "dynamic_note": "业务代码（src/，最后变更 acb42b2）与首轮审核基线 9b8c576 逐字节一致",
+  "review_baseline": "9b8c57660d8f09c65e65640eedd9acf3c4027af0",
+  "mode": "regression-gate（回归门禁：仅全部预期 case PASS 退出 0）",
+  "python": "3.13.5",
+  "business_cases_run": false,
+  "expected_cases": [
+    "ADV-1A",
+    "ADV-1B",
+    "ADV-1C",
+    "ADV-2",
+    "ADV-3",
+    "ADV-4",
+    "COV-1A",
+    "COV-1B",
+    "COV-2A",
+    "COV-2B",
+    "PUB-1"
+  ],
+  "results": [
+    {
+      "case": "ENV-SENTINEL",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "父进程 CATER_* 毒值与 case 目录毒 .env 均不得进入子进程（ai status 离线可用；子进程 CATER_* 仅剩隔离指针）",
+      "observed": "ai_status rc=0 ai_mode=off 子进程回显=['CATER_ENV_FILE'] 泄露=False",
+      "evidence": {
+        "cli_rc": 0,
+        "child_env_echo": "['CATER_ENV_FILE']",
+        "poison_dotenv": "CATER_IMAP_PASSWORD=LOCAL_POISON",
+        "probe_run_under_pollution": true
+      }
+    },
+    {
+      "case": "MATRIX-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "判定矩阵 18 种观测事实结局按预期判定（漏洞复现=FINDING/FAIL 绝不 PASS；未知=ERROR；授权内丢失与授权外隐私排除区别正确）",
+      "observed": "18/18 命中",
+      "evidence": {}
+    },
+    {
+      "case": "TOOL-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "子进程 exit1无verdict/超时/坏JSON/重复case 一律 ERROR；缺/重/未知 case 清单核对生效；合法 verdict 不误伤",
+      "observed": "全部按 ERROR/检出处理",
+      "evidence": {}
+    }
+  ]
+}

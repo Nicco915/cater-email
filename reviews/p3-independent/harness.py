@@ -25,7 +25,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 TESTS_APP = REPO_ROOT / "tests" / "app"
 
-for _p in (str(SRC), str(TESTS_APP)):
+# 被测 checkout 选择（工具契约，run_audit.py 传入）：
+# 设置 P3_AUDIT_CHECKOUT=<checkout 根> 后，cater 源码与 tests 合成
+# builder 均从该 checkout 导入，head() 也记录该 checkout 的真实 HEAD——
+# 默认（未设置）= 本审核资产树，行为与首轮一致。
+CHECKOUT = Path(os.environ.get("P3_AUDIT_CHECKOUT") or REPO_ROOT).resolve()
+CHECKOUT_SRC = CHECKOUT / "src"
+CHECKOUT_TESTS_APP = CHECKOUT / "tests" / "app"
+
+for _p in (str(CHECKOUT_SRC), str(CHECKOUT_TESTS_APP)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -33,12 +41,12 @@ _HEAD: str | None = None
 
 
 def head() -> str:
-    """被审核实现的固定 commit（真实 HEAD，随 case 输出留证）。"""
+    """实际被执行代码的 commit（默认审核树；选中 checkout 时为其 HEAD）。"""
     global _HEAD
     if _HEAD is None:
         import subprocess
         _HEAD = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            ["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"],
             capture_output=True, text=True, check=True).stdout.strip()
     return _HEAD
 
@@ -71,9 +79,9 @@ def make_service(model_provider=None, **kwargs):
     """合成 AppService：Simulator 网关 + FakeEngine + 临时 runtime。"""
     from cater.app.application import AppService
     from cater.app.mail.simulator import SimulatorMailGateway
-    from helpers import FakeEngine, make_config
+    from helpers import FakeEngine, make_config as _make_config
 
-    config = make_config(Path.cwd())
+    config = _make_config(Path.cwd())
     kwargs.setdefault("engine", FakeEngine())
     kwargs.setdefault("gateway", SimulatorMailGateway())
     if model_provider is not None:
