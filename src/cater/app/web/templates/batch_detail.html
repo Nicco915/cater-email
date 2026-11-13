@@ -172,6 +172,38 @@
 </ul>
 {% endif %}
 
+{% if reviewable_issues and batch.status == 'open' and plan.id == batch.current_plan_id %}
+<h3>窄范围源审查（仅白名单残留类别；金额/身份冲突绝不能审查放行）</h3>
+<p class="muted">审查绑定确切 occurrence（候选 + 来源哈希 + sheet/cell），登记后生成新的不可变方案版本；
+服务端在确认锁内重算实际资产文件哈希，任何不符零写入。</p>
+<table class="grid">
+  <thead><tr><th>类别</th><th>定位</th><th>说明</th><th>审查</th></tr></thead>
+  <tbody>
+    {% for item in reviewable_issues %}
+    <tr>
+      <td><span class="badge warn">{{ item.code }}</span></td>
+      <td class="nowrap">{{ item.filename }} · {{ item.sheet }}!{{ item.cell }}
+        <div class="muted mono">{{ item.sha256[:16] }}…</div></td>
+      <td>{{ item.message }}</td>
+      <td>
+        <form method="post" action="/batches/{{ batch.id }}/reviews" class="inline">
+          {% include "_csrf.html" %}
+          <input type="hidden" name="base_plan_id" value="{{ plan.id }}">
+          <input type="hidden" name="code" value="{{ item.code }}">
+          <input type="hidden" name="candidate" value="{{ item.candidate_key }}">
+          <input type="hidden" name="sha256" value="{{ item.sha256 }}">
+          <input type="hidden" name="sheet" value="{{ item.sheet }}">
+          <input type="hidden" name="cell" value="{{ item.cell }}">
+          <input type="text" name="reason" placeholder="审查理由（必填）" maxlength="200">
+          <button type="submit">登记审查</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
 <h2>候选票（{{ preview.candidates | length }}）</h2>
 {% set decisions = {} %}
 {% for row in candidate_rows %}{% set _ = decisions.update({row.candidate_key: row}) %}{% endfor %}
@@ -245,6 +277,12 @@
       <label><input type="checkbox" name="selected" value="{{ cand.candidate_id }}"
         {% if cand.needs_confirmation %}disabled{% endif %}> 选入建票</label>
       {% if cand.needs_confirmation %}<span class="muted">（存在未解决问题，不能选入）</span>{% endif %}
+      {% set staged_id = staged_proposals.get(cand.candidate_id) %}
+      {% if staged_id %}
+        <label><input type="checkbox" name="staged_{{ cand.candidate_id }}" value="{{ staged_id }}">
+          采用服务端 staged 映射提案 <span class="mono">{{ staged_id[:20] }}…</span></label>
+        <span class="muted">（确认事务内复核批次/方案/候选/规则/pins/资产清单后原子采用）</span>
+      {% endif %}
       <input type="text" name="excl_{{ cand.candidate_id }}" placeholder="不选入时必填排除理由" maxlength="200">
     </td></tr>
     {% endif %}

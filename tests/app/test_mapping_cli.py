@@ -229,3 +229,64 @@ def test_mapping_stage_and_proposals_cli(service, config, tmp_path,
                 "--candidate", candidate_key,
                 "--rule-key", "synthetic_parts_v1", "--rule-version", "9",
                 "--reason", "版本不存在") == 1
+
+
+def test_batch_confirm_cli(service, config, tmp_path, capsys):
+    """公共确认入口：选票/排除理由/staged 提案绑定全部经 CLI 进入服务端，
+    stale plan/fingerprint 由服务端复核；幂等重复确认返回既有任务。"""
+    runtime = str(config.paths.runtime_dir)
+    eml = tmp_path / "kit.eml"
+    eml.write_bytes(kit_mail())
+    assert _cli("--runtime", runtime, "import-batch", "--eml", str(eml)) == 0
+    capsys.readouterr()
+    batch_id = service.batches.list_batches(limit=1)[0]["id"]
+    batch = service.batches.require_batch(batch_id)
+    plan = service.batches.require_plan(str(batch["current_plan_id"]))
+    preview = json.loads(str(plan["preview_json"]))
+    candidate_key = preview["candidates"][0]["candidate_id"]
+
+    _create_enabled_rule(runtime, tmp_path)
+    capsys.readouterr()
+    assert _cli("--runtime", runtime, "--json", "mapping", "stage", batch_id,
+                "--candidate", candidate_key,
+                "--rule-key", "synthetic_parts_v1", "--rule-version", "1",
+                "--reason", "staging 冻结映射") == 0
+    staged = json.loads(capsys.readouterr().out)
+
+    # stale fingerprint 拒绝（零写入）
+    assert _cli("--runtime", runtime, "batch-confirm", batch_id,
+                "--plan", str(plan["id"]), "--fingerprint", "0" * 64,
+                "--select", candidate_key) == 1
+    assert "指纹" in capsys.readouterr().err
+    assert service.batches.require_batch(batch_id)["status"] == "open"
+
+    # 排除理由为空值拒绝（客户端参数校验，未触碰服务端）
+    assert _cli("--runtime", runtime, "batch-confirm", batch_id,
+                "--plan", str(plan["id"]),
+                "--fingerprint", str(plan["source_fingerprint"]),
+                "--select", "cand_other",
+                "--exclude", f"{candidate_key}=") == 1
+    assert "非空" in capsys.readouterr().err
+    assert service.batches.require_batch(batch_id)["status"] == "open"
+
+    # 正式确认：staged 提案随确认原子采用
+    assert _cli("--runtime", runtime, "--json", "batch-confirm", batch_id,
+                "--plan", str(plan["id"]),
+                "--fingerprint", str(plan["source_fingerprint"]),
+                "--select", candidate_key,
+                "--staged", f"{candidate_key}={staged['proposal_id']}") == 0
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["batch"]["status"] == "materialized"
+    assert len(outcome["tasks"]) == 1
+    adopted = service.proposal_store.get_proposal(staged["proposal_id"])
+    assert adopted["status"] == "adopted"
+    assert adopted["decided_by"] == "cli"
+
+    # 幂等重复确认返回既有任务（不报错、不重复建票）
+    assert _cli("--runtime", runtime, "--json", "batch-confirm", batch_id,
+                "--plan", str(plan["id"]),
+                "--fingerprint", str(plan["source_fingerprint"]),
+                "--select", candidate_key) == 0
+    again = json.loads(capsys.readouterr().out)
+    assert again["idempotent"] is True
+    assert again["tasks"][0]["task_id"] == outcome["tasks"][0]["task_id"]

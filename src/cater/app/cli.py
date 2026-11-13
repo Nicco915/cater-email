@@ -1296,8 +1296,71 @@ def cmd_mapping(args: argparse.Namespace) -> int:
         print(f"提案: {staged['proposal_id']}（pending，待确认时采用/拒绝）")
         print(f"映射摘要: {block['mapping_digest']}")
         print(f"验证: {len(checks) - len(failed)}/{len(checks)} 项通过")
-        print("冻结块未写入快照；确认建票时经 BatchService.confirm_and_create"
-              " 的 mapping_blocks 随快照发布（schema=2）。")
+        print("冻结块未写入快照；确认建票时用 batch-confirm --staged "
+              f"{args.candidate}=<proposal_id> 随快照发布（schema=2），服务端"
+              " 在确认事务内复核全部绑定后原子采用。")
+    return 0
+
+
+def _kv_pairs(values: list[str], what: str) -> dict[str, str]:
+    """解析 repeatable 的 key=value 参数（如 --exclude CAND=理由）。
+
+    缺 '='、空键或空值即拒绝（排除理由/staged 绑定绝不允许空值混过）。
+    """
+    pairs: dict[str, str] = {}
+    for raw in values or []:
+        text = str(raw)
+        if "=" not in text:
+            raise ValidationError(
+                f"{what} 必须是 键=值 形式（收到 {text!r}）")
+        key, value = text.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key or not value:
+            raise ValidationError(f"{what} 的键与值都必须非空（收到 {text!r}）")
+        if key in pairs:
+            raise ValidationError(f"{what} 键重复：{key}")
+        pairs[key] = value
+    return pairs
+
+
+def cmd_batch_confirm(args: argparse.Namespace) -> int:
+    """确认批次方案并创建逐票任务（P2 公共确认入口）。
+
+    选票/排除理由/staged 映射提案绑定全部经本命令进入服务端
+    BatchService.confirm_and_create：stale plan/fingerprint 由服务端
+    复核，冻结映射只接受服务端 staged 提案 ID（绝不接受自制块），
+    排除理由必填可审计。重复/并发请求幂等返回既有任务。
+    """
+    excludes = _kv_pairs(list(args.exclude or []), "--exclude")
+    staged = _kv_pairs(list(args.staged or []), "--staged")
+    selected = sorted({str(key).strip()
+                       for key in (args.select or []) if str(key).strip()})
+    if not selected:
+        print("至少需要一个 --select 候选", file=sys.stderr)
+        return 1
+    with _service(args) as service:
+        try:
+            result = service.batches.confirm_and_create(
+                args.batch_id,
+                plan_id=str(args.plan),
+                fingerprint=str(args.fingerprint),
+                selected=selected,
+                exclusions=excludes,
+                actor="cli",
+                staged_proposals=staged or None,
+            )
+        except KeyError:
+            print("批次/方案不存在（未做任何写入）", file=sys.stderr)
+            return 1
+    if args.json:
+        _emit_json(result)
+    else:
+        batch = result["batch"]
+        print(f"批次 {batch['id']} 已确认（幂等={result['idempotent']}），"
+              f"任务 {len(result['tasks'])} 个（保持挂起，本阶段不执行）：")
+        for item in result["tasks"]:
+            print(f"- {item['task_id']} <- {item['candidate_key']}")
     return 0
 
 
@@ -1444,6 +1507,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Enabled country code or resolvable alias (e.g. FRA)")
     p.add_argument("--reason", required=True,
                    help="Auditable business reason (required, max 500 chars)")
+
+    p = command("batch-confirm", cmd_batch_confirm,
+                "Confirm a batch plan and create per-ticket tasks (explicit, audited)")
+    p.add_argument("batch_id")
+    p.add_argument("--plan", required=True, help="Current plan version id")
+    p.add_argument("--fingerprint", required=True,
+                   help="Plan source fingerprint (stale plans rejected server-side)")
+    p.add_argument("--select", action="append", required=True,
+                   help="Candidate key to include (repeatable)")
+    p.add_argument("--exclude", action="append", metavar="CAND=REASON",
+                   help="Exclude candidate with an auditable reason (repeatable)")
+    p.add_argument("--staged", action="append", metavar="CAND=PROPOSAL_ID",
+                   help="Adopt server-staged mapping proposal for the candidate "
+                        "(repeatable; server re-verifies all bindings in-transaction)")
 
     p = command("run-batch-offline", cmd_run_batch_offline,
                 "Run one confirmed batch task offline (explicit, isolated output)")
@@ -1624,8 +1701,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--reason", required=True)
     sub.set_defaults(handler=cmd_reviews)
 
-    # 阶段 P2：冻结映射 staging（走 AppService 公共服务；确认建票仍由
-    # BatchService.confirm_and_create 的 mapping_blocks 显式携带）。
+    # 阶段 P2：冻结映射 staging（走 AppService 公共服务；确认建票用
+    # batch-confirm --staged 绑定服务端 staged 提案 ID）。
     p = command("mapping", cmd_mapping,
                 "Frozen mapping confirmation staging")
     mapping_sub = p.add_subparsers(dest="mapping_command", required=True)

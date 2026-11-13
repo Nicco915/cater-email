@@ -1052,6 +1052,68 @@ def create_app(
             raise HTTPException(status_code=404, detail="Batch not found")
         return batch
 
+    def _pending_staged_proposals(batch_id: str, plan_id: Any) -> dict[str, str]:
+        """当前方案上 pending 的服务端 staged 提案：candidate_key -> id。
+
+        只列服务端已登记且绑定当前方案版本的提案；确认提交后由
+        confirm_and_create 在事务内做全量绑定复核（批次/方案/候选/规则
+        状态/pins/资产清单），页面展示不构成授权。
+        """
+        if getattr(service, "proposal_store", None) is None:
+            return {}
+        proposals = service.proposal_store.list_proposals(
+            batch_id=batch_id, status="pending")
+        return {
+            str(row["candidate_key"]): str(row["proposal_id"])
+            for row in proposals
+            if str(row.get("plan_id") or "") == str(plan_id or "")
+            and str(row.get("candidate_key") or "").strip()
+        }
+
+    def _reviewable_issues(batch_id: str,
+                           detail: dict[str, Any]) -> list[dict[str, Any]]:
+        """候选上仍可审查的白名单残留 occurrence（金额/身份冲突绝不出现）。
+
+        仅列仍阻断的 issue；sha256 由批次资产按文件名服务端解析，审查
+        提交后 apply_review 会在确认锁与事务内重算实际文件哈希并复核
+        plan/fingerprint/occurrence，任何不符零写入。
+        """
+        from ..batches import issue_effectively_blocking
+        from cater.core.residue import REVIEWABLE_CODES
+
+        preview = detail.get("preview") or {}
+        if not preview:
+            return []
+        sha_by_name = {
+            str(asset["filename"]): str(asset["sha256"])
+            for asset in service.batches.assets(batch_id)
+        }
+        items: list[dict[str, Any]] = []
+        for cand in preview.get("candidates") or []:
+            key = str(cand.get("candidate_id") or "")
+            for issue in cand.get("issues") or []:
+                if issue.get("code") not in REVIEWABLE_CODES:
+                    continue
+                if not issue_effectively_blocking(issue):
+                    continue  # 已有有效审查的 occurrence 不再阻断
+                for source in issue.get("sources") or []:
+                    filename = str(source.get("filename") or "").strip()
+                    sheet = str(source.get("sheet") or "").strip()
+                    cell = str(source.get("cell") or "").strip()
+                    sha = sha_by_name.get(filename, "")
+                    if not (filename and sheet and cell and sha):
+                        continue
+                    items.append({
+                        "code": str(issue["code"]),
+                        "candidate_key": key,
+                        "filename": filename,
+                        "sha256": sha,
+                        "sheet": sheet,
+                        "cell": cell,
+                        "message": str(issue.get("message") or ""),
+                    })
+        return items
+
     @app.get("/batches/{batch_id}", response_class=HTMLResponse)
     def batch_detail_page(request: Request, batch_id: str):
         plan_id = (request.query_params.get("plan") or "").strip() or None
@@ -1059,6 +1121,10 @@ def create_app(
             detail = service.batches.batch_detail(batch_id, plan_id=plan_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Batch not found")
+        plan = detail.get("plan") or {}
+        detail["staged_proposals"] = _pending_staged_proposals(
+            batch_id, plan.get("id"))
+        detail["reviewable_issues"] = _reviewable_issues(batch_id, detail)
         return render(request, "batch_detail.html", **detail)
 
     @app.post("/batches/{batch_id}/adjust")
@@ -1106,6 +1172,20 @@ def create_app(
                 candidate_key = name[len("excl_"):]
                 if candidate_key not in selected:
                     exclusions[candidate_key] = str(value).strip()
+        # 服务端 staged 映射提案绑定：只接受页面上呈现的 pending 提案 id，
+        # 确认事务内对批次/方案/候选/规则状态/pins/资产清单做全量复核，
+        # 绝不允许客户端自制冻结块或把未 staged 的提案封入可信根。
+        staged_proposals: dict[str, str] = {}
+        for candidate_key in selected:
+            values = [str(v).strip()
+                      for v in form.getlist(f"staged_{candidate_key}")
+                      if str(v).strip()]
+            if len(values) > 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"候选 {candidate_key} 的 staged 提案重复提交，已拒绝")
+            if values:
+                staged_proposals[candidate_key] = values[0]
         return run_action(
             request,
             f"/batches/{batch_id}",
@@ -1116,8 +1196,35 @@ def create_app(
                 selected=selected,
                 exclusions=exclusions,
                 actor="web-admin",
+                staged_proposals=staged_proposals or None,
             ),
             success="已确认方案并创建逐票任务（本阶段任务保持挂起，不执行）",
+        )
+
+    @app.post("/batches/{batch_id}/reviews")
+    async def batch_review_apply(request: Request, batch_id: str):
+        """窄范围源审查登记（仅白名单残留类别）：服务端复核 plan/
+        fingerprint/candidate/source hash/sheet/cell occurrence，并在
+        确认锁内重算实际资产文件哈希；任何不符零写入。生成新的不可变
+        方案版本（原 issue 保留 reviewed 元数据）。"""
+        form = await form_data(request)
+        verify_csrf(request, form)
+        _batch_or_404(batch_id)
+        return run_action(
+            request,
+            f"/batches/{batch_id}",
+            lambda: service.source_reviews.apply_review(
+                batch_id,
+                base_plan_id=text(form, "base_plan_id"),
+                code=text(form, "code"),
+                candidate_key=text(form, "candidate"),
+                source_sha256=text(form, "sha256"),
+                sheet=text(form, "sheet"),
+                cell=text(form, "cell"),
+                actor="web-admin",
+                reason=text(form, "reason"),
+            ),
+            success="已登记审查并生成新方案版本（金额/身份冲突绝不受影响）",
         )
 
     # ------------------------------------------------------------------
