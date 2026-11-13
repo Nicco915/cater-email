@@ -38,6 +38,18 @@ VALIDATOR_VERSION = 2
 RESULT_SCHEMA_VERSION = 1
 
 _TOTAL_RE = re.compile(r"^\s*total\b", re.IGNORECASE)
+# 纯合计标签（身份列/行首单元格里允许充当合计声明的受控文本）：total
+# 或 total + 受控聚合量词（含已支持的 words 合计前缀 "total amount
+# (in words) ..."）。TOTAL 前缀的商品名/描述（Total Seal Kit、
+# TOTAL SYNTHETIC SEAL KIT 等）不在其列——它们是身份/描述文本，不是
+# 合计声明（2c3f27e 复核变体 2 与协调者修订反馈）。
+_TOTAL_LABEL_RE = re.compile(
+    r"^\s*total\s*$|^\s*total\s+(?:amount|amounts|qty|quantity|quantities|"
+    r"weight|net\s+weight|value|sum)"
+    r"(?:\s*\(?in\s+words\)?)?[\s:].*$|"
+    r"^\s*total\s+(?:amount|amounts|qty|quantity|quantities|weight|"
+    r"net\s+weight|value|sum)\s*\(?in\s+words\)?\s*$",
+    re.IGNORECASE)
 _CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 
 # 数量/金额/重量“有限且合理”的统一边界（contracts/README 约束）：
@@ -86,7 +98,8 @@ def _num(row_cells, col: Optional[int]) -> Optional[Decimal]:
 
 def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
                      qty_col: Optional[int], amount_col: Optional[int],
-                     price_col: Optional[int]) -> dict:
+                     price_col: Optional[int],
+                     net_weight_col: Optional[int] = None) -> dict:
     """Resolver 行截断与验证器覆盖分类**共用**的合计行判据扫描。
 
     升序扫描，命中首条合计行即返回 ``{row: row_cells}``；合计角色必须由
@@ -95,22 +108,34 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     解析提前截止使该身份根本不在 consumed 集合内，旧判据据此吞行）。
 
     判据（对每行，升序扫描）：
-    - 身份列非空且文本不以 total 词边界开头 → **明细行**：在完整可信
-      原始范围内判断（逐格读证据网格，不经已截断的解析结果），逐列
-      累计其数值，绝不可能是合计行（未见过料号同理）；
-    - 身份列为空（或身份文本本身是 total 标签）且行内无 total 标签
-      → 不是合计行：按业务行累计（费用行等——真实合计行常含费用，
-      Σ明细+费用=合计总额）；
-    - total 标签 + 数量锚点与单价锚点齐全 → **明细形状**（合计行从不
-      同时带数量与单价），按明细累计，不得当合计终结；
-    - total 标签 + 数量锚点有数值 → **合计行**（数量形态即合计角色；
-      与明细合计是否一致交由 TOTAL_CONSISTENCY 独立核对，分类阶段
-      不做总额巧合放行，也不误杀版式差异）；
-    - total 标签 + 行内某数值等于上方明细/业务行的逐列累计（同列，
-      或跨列——合计数值落在标签列/身份列等非常规列的真实版式）→
-      **合计行**（独立数值依据）；
-    - 其余（无任何独立数值依据）→ 不是合计行：歧义保留给覆盖检查
-      阻断，绝不吞行。
+    - 身份列非空字符串且**不是纯合计标签** → **明细行**（真实料号与
+      Total Seal Kit 等 TOTAL 前缀 SKU 同等保护；完整可信范围判断，
+      不经已截断的解析结果）。缺字段/非法 qty 的 TOTAL 前缀 SKU 按
+      商品保留，由 FIELD_TYPES 等阻断，绝不因“不完整商品”被当
+      “已证明合计”吞掉；
+    - 合计标签必须在**受控标签位置**（行首首个非空单元格）且本身是
+      **纯合计标签**（``_TOTAL_LABEL_RE``：total / total amount / total
+      qty / total weight / ...）。行首位置只是结构条件，不单独构成
+      语义授权——TOTAL 开头的任意商品描述（即使在首列）不是合计声明；
+    - 数量锚点与（不同列的）单价锚点齐全 → **明细形状**（合计行从不
+      同时带数量与单价），按明细累计；
+    - 数量锚点有数值 → **合计行**——仅在已证明标签角色、且无商品身份
+      证据（上两条已排除真实/数值/TOTAL 前缀身份）之后；与明细合计
+      是否一致交由 TOTAL_CONSISTENCY 独立核对，分类阶段不做总额巧合
+      放行；
+    - 数量锚点无数值时，**受控业务聚合锚**（映射的 qty/amount/
+      net_weight 列，以及由明细行 qty×unit_price≈amount 结构关系
+      证明的金额聚合列）同列累计匹配 → **合计行**（如 words 合计行
+      金额=Σ明细+费用）；
+    - ``TOTAL | 5`` 已证明版式：身份格数值是行内唯一数值，且等于
+      **数量锚点**累计 → **合计行**；
+    - 其余（无独立结构/语义/数值依据）→ 不是合计行：歧义保留给覆盖
+      检查阻断，绝不吞行。
+
+    数值累计同样只限受控业务聚合锚：明细行在各锚点列累计；身份列为
+    空的业务行（如费用行）只在**金额型锚点**累计（费用金额属于合计
+    总额，费用数量/重量不属于商品数量/重量合计）。身份列、HS、单价、
+    sets 等数字列绝不参与累计或候选合计证明（禁止任意数字列凑和）。
 
     身份列不可定位（映射缺失/冲突）时不产出任何合计行——fail closed，
     绝不回退到“任意格含 total 即截断”的弱判据（该弱判据正是本缺陷
@@ -118,13 +143,66 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     """
     if identity_col is None:
         return {}
-    # 逐列累计“上方应被合计”的数值：身份非空的明细行 + 身份列为空但
-    # 无 total 标签的业务行（如费用行——真实合计行常含费用，Σ明细+费用
-    # =合计总额）。身份列为空且带 total 标签的行是合计候选，不累计。
-    col_sums: dict[int, Decimal] = {}
-    col_have: dict[int, int] = {}
+    price_shape_col = price_col if price_col not in (None, qty_col,
+                                                     amount_col) else None
+    # 金额型锚点：映射的 amount 列，加上由**全部身份非空明细行**结构证明
+    # 的业务聚合列——某列 c 在每一行都存在数值 a、b（a≠b≠c，均为该行
+    # 数值列）使 a×b≈c（如 kit 版式 Qty/SET×SET QTY=Qty、Qty×Unit
+    # Price=金额）。该证明不依赖映射（映射错列时结构锚仍诚实指明真实
+    # 金额列），且是强结构证据：任一行不成立即否决，绝不靠数字巧合。
+    detail_vals: list[dict] = []
+    for r in sorted(rows_map):
+        if r < first_row:
+            continue
+        row_cells = rows_map[r]
+        id_raw = (_cell_at_col(row_cells, identity_col).raw_value
+                  if _cell_at_col(row_cells, identity_col) is not None
+                  else None)
+        if not (isinstance(id_raw, str) and id_raw.strip()) \
+                or _TOTAL_LABEL_RE.match(id_raw):
+            continue
+        vals = {}
+        for c in row_cells:
+            n = parse_finite_decimal(c.raw_value)
+            if n is None:
+                continue
+            col = _column_index(c.locator)
+            if col is not None and col != identity_col:
+                vals[col] = n
+        if vals:
+            detail_vals.append(vals)
+    amount_anchors: set = set()
+    if amount_col is not None:
+        amount_anchors.add(amount_col)
+    if len(detail_vals) >= 1:
+        cols_union = set().union(*detail_vals)
+        for c in cols_union:
+            if c == identity_col or c in amount_anchors:
+                continue
+            factors = sorted(x for x in cols_union if x != c)
+            for i, a in enumerate(factors):
+                proved = False
+                for b in factors[i + 1:]:
+                    if all(a in v and b in v and c in v
+                           and _relation_ok(v[a], v[b], v[c])
+                           for v in detail_vals):
+                        amount_anchors.add(c)
+                        proved = True
+                        break
+                if proved:
+                    break
+    # 受控业务聚合锚：数量/金额（映射+结构证明）/已定位净重。
+    agg_anchors = {c for c in (qty_col, net_weight_col) if c is not None} \
+        | amount_anchors
+    if not agg_anchors:
+        return {}
+    sums: dict[int, Decimal] = {c: Decimal(0) for c in agg_anchors}
+    have: dict[int, int] = dict.fromkeys(agg_anchors, 0)
+    # 费用等业务行只累计“纯金额型”锚（费用金额属于合计总额；费用数量/
+    # 重量不属于商品数量/重量合计）。
+    fee_anchors = amount_anchors - {qty_col, net_weight_col}
 
-    def _accumulate(cells) -> None:
+    def _accumulate(cells, *, amount_only: bool) -> None:
         for c in cells:
             if c.raw_value in (None, ""):
                 continue
@@ -132,70 +210,66 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
             if n is None:
                 continue
             col = _column_index(c.locator)
-            if col is None:
+            if col not in sums:
                 continue
-            col_sums[col] = col_sums.get(col, Decimal(0)) + n
-            col_have[col] = col_have.get(col, 0) + 1
+            if amount_only and col not in fee_anchors:
+                continue
+            sums[col] += n
+            have[col] += 1
 
     for r in sorted(rows_map):
         if r < first_row:
             continue
         row_cells = rows_map[r]
-        if not any(c.raw_value not in (None, "") for c in row_cells):
+        non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
+        if not non_empty:
             continue
         id_cell = _cell_at_col(row_cells, identity_col)
         id_raw = id_cell.raw_value if id_cell is not None else None
-        has_label = any(isinstance(c.raw_value, str)
-                        and _TOTAL_RE.match(c.raw_value)
-                        for c in row_cells if c.raw_value not in (None, ""))
-        if isinstance(id_raw, str) and id_raw.strip() \
-                and not _TOTAL_RE.match(id_raw):
-            # 真实身份值（料号/品名身份列）：完整可信范围内的明细行。
-            _accumulate(row_cells)
+        if isinstance(id_raw, str) and id_raw.strip()                 and not _TOTAL_LABEL_RE.match(id_raw):
+            # 真实身份值与 TOTAL 前缀 SKU：完整可信范围内的明细行，
+            # 绝不可能是合计行。
+            _accumulate(row_cells, amount_only=False)
             continue
-        if not has_label:
-            _accumulate(row_cells)
+        # 可信标签位置（行首首个非空单元格）+ 纯合计标签语义。
+        first = min(non_empty, key=lambda c: (_column_index(c.locator) or 0))
+        if not (isinstance(first.raw_value, str)
+                and _TOTAL_LABEL_RE.match(first.raw_value)):
+            # 非合计声明行（商品描述、费用行、次表头等）：业务行只在
+            # 金额型锚点累计。
+            _accumulate(row_cells, amount_only=True)
             continue
         # 合计候选行：结构/语义/数值三重独立依据共同确认。
-        price_shape_col = price_col if price_col not in (None, qty_col,
-                                                         amount_col) \
-            else None
-        if _num(row_cells, price_shape_col) is not None \
-                and _num(row_cells, qty_col) is not None:
-            # 数量+单价齐全的行是完整明细形状，不得当合计终结（合计行
-            # 从不同时带数量与单价；单价锚与数量/金额锚同列时该形状判别
-            # 无意义，交由数值依据判断）。该行按明细累计。
-            _accumulate(row_cells)
+        if _num(row_cells, price_shape_col) is not None                 and _num(row_cells, qty_col) is not None:
+            # 数量+单价齐全的行是完整明细形状，不得当合计终结。
+            _accumulate(row_cells, amount_only=False)
             continue
+        id_occupied = id_raw not in (None, "")
         if _num(row_cells, qty_col) is not None:
-            # 数量锚点有数值即具备合计的数值形态；与明细合计是否一致
-            # 交由 TOTAL_CONSISTENCY 独立核对（不在分类阶段做总额巧合
-            # 放行，也不在分类阶段误杀版式差异）。
+            # 数量锚点有数值即具备合计的数值形态（标签角色已证明、无
+            # 商品身份证据）；与明细合计是否一致交由 TOTAL_CONSISTENCY
+            # 独立核对（不做总额巧合放行，也不误杀版式差异）。
             return {r: row_cells}
-        matched = False
-        for c in row_cells:
-            if c.raw_value in (None, ""):
-                continue
+        numerics = []
+        for c in non_empty:
             n = parse_finite_decimal(c.raw_value)
             if n is None:
                 continue
             col = _column_index(c.locator)
-            # 独立数值依据：该行某列数值等于上方明细（含费用等业务行）
-            # 的累计——同列匹配（如 words 合计行的金额=Σ明细金额+费用），
-            # 或跨列匹配（合计数值落在标签列/身份列等非常规列，但等于
-            # 某个业务列的合计，如数量合计写在 Part Code 列）。
-            if col_have.get(col, 0) >= 1 \
-                    and _decimals_close_sum(col_sums[col], n):
-                matched = True
-                break
-            if any(have >= 1 and _decimals_close_sum(total, n)
-                   for have, total in
-                   ((col_have[c2], col_sums[c2]) for c2 in col_sums
-                    if c2 != col)):
-                matched = True
-                break
-        if matched:
-            return {r: row_cells}
+            if col is None:
+                continue
+            numerics.append((col, n))
+        if id_occupied and len(numerics) == 1:
+            # TOTAL | 5 已证明版式：身份格数值是行内唯一数值，只允许
+            # 与**数量锚点**累计匹配（不跨任意列）。
+            col, n = numerics[0]
+            if col != qty_col and qty_col is not None                     and have.get(qty_col, 0) >= 1                     and _decimals_close_sum(sums[qty_col], n):
+                return {r: row_cells}
+        for col, n in numerics:
+            if col == identity_col and id_occupied:
+                continue  # 身份列数值不作合计证明（防数值 SKU 巧合）
+            if col in sums and have.get(col, 0) >= 1                     and _decimals_close_sum(sums[col], n):
+                return {r: row_cells}
     return {}
 
 
@@ -231,7 +305,8 @@ def _total_stop_contexts(proposal, resolver, identity_field: str
         col = _mapped_column_index(resolver, region_id, op)
         ctx = contexts.setdefault(region_id, {
             "identity_col": None, "qty_col": None,
-            "amount_col": None, "price_col": None})
+            "amount_col": None, "price_col": None,
+            "net_weight_col": None})
         if m["field"] == identity_field:
             ctx["identity_col"] = col
         elif m["field"] == "qty":
@@ -240,6 +315,8 @@ def _total_stop_contexts(proposal, resolver, identity_field: str
             ctx["amount_col"] = col
         elif m["field"] == "unit_price":
             ctx["price_col"] = col
+        elif m["field"] == "net_weight":
+            ctx["net_weight_col"] = col
     return contexts
 
 
@@ -657,14 +734,15 @@ class Resolver:
         ctx = stop_context or {}
         key = (region_id, first_row, ctx.get("identity_col"),
                ctx.get("qty_col"), ctx.get("amount_col"),
-               ctx.get("price_col"))
+               ctx.get("price_col"), ctx.get("net_weight_col"))
         if key not in self._total_scans:
             self._total_scans[key] = _scan_total_rows(
                 self._rows.get(region_id, {}), first_row=first_row,
                 identity_col=ctx.get("identity_col"),
                 qty_col=ctx.get("qty_col"),
                 amount_col=ctx.get("amount_col"),
-                price_col=ctx.get("price_col"))
+                price_col=ctx.get("price_col"),
+                net_weight_col=ctx.get("net_weight_col"))
         return self._total_scans[key]
 
     def resolve_column(self, region_id: str, op: dict, *,

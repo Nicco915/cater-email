@@ -308,3 +308,142 @@ def test_amount_only_total_matches_sum(tmp_path):
     assert not v.blocking, [c.rule_id for c in v.checks if c.status == "fail"]
     out = build_standard_records(bundle, p)
     assert len(out["records"]) == 2
+
+
+# ----------------------------------------------------------------------
+# 2c3f27e 复核变体：数值身份 / TOTAL 前缀 SKU（协调者精确反例）
+# ----------------------------------------------------------------------
+
+def test_numeric_id_fake_total_preserved_and_blocked(tmp_path):
+    """复核变体 1：part_code=9（数值型单元格）、description=TOTAL
+    SYNTHETIC SEAL KIT、qty=ON REQUEST、price=5、amount=15，无真实合计。
+    修复前 9 与上两行 qty 之和碰巧相等，被跨列累计判为合计（3 变 2、
+    全 pass）。现在数值身份同样受身份保护：标签在描述列（非受控标签
+    位置）且身份格非行内唯一数值，绝不判合计；3 行身份全部保留并由
+    FIELD_TYPES 对非法数量显式阻断。"""
+    path = tmp_path / "neg2_numeric_id.xlsx"
+    _write_invoice(path, [
+        _good_row("SYN-A101"),
+        _good_row("SYN-A102", qty=3, price=4.25, amount=12.75),
+        (9, "TOTAL SYNTHETIC SEAL KIT", "ON REQUEST", 5, 15),
+    ], words_total=False)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    assert v.check("ROW_COVERAGE").status == "pass"
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    assert any(o.get("row") == 14 for o in field_types.observed)
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+def test_total_prefix_sku_missing_price_preserved_and_blocked(tmp_path):
+    """复核变体 2：part_code=Total Seal Kit（TOTAL 前缀 SKU）、
+    description 普通、qty=9、price=None、amount=45，无真实合计。
+    修复前因单价缺失不满足“完整明细形状”，qty 恰等上两行之和被判
+    合计吞掉、必填单价错误消失。现在 TOTAL 前缀的非纯标签身份一律按
+    商品保留：3 行身份全保留，缺单价由 FIELD_TYPES 显式阻断。"""
+    path = tmp_path / "neg2_total_sku.xlsx"
+    _write_invoice(path, [
+        _good_row("SYN-A101"),
+        _good_row("SYN-A102", qty=3, price=4.25, amount=12.75),
+        ("Total Seal Kit", "SYNTHETIC DESCRIPTION", 9, None, 45),
+    ], words_total=False)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    assert v.check("ROW_COVERAGE").status == "pass"
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    assert any(o.get("row") == 14 for o in field_types.observed)
+    assert v.blocking
+
+
+def test_total_prefix_sku_invalid_qty_preserved_and_blocked(tmp_path):
+    """关键组合：TOTAL 前缀 SKU × 非法 qty × 无 price——三重“不完整”
+    也不得当合计：按商品保留并阻断（非法数量+缺单价）。"""
+    path = tmp_path / "neg2_total_sku_combo.xlsx"
+    _write_invoice(path, [
+        _good_row("SYN-A101"),
+        _good_row("SYN-A102", qty=3, price=4.25, amount=12.75),
+        ("Total Seal Kit", "SYNTHETIC DESCRIPTION", "ON REQUEST", None, 45),
+    ], words_total=False)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    assert v.check("ROW_COVERAGE").status == "pass"
+    assert v.check("FIELD_TYPES").status == "fail"
+    assert v.blocking
+
+
+def test_numeric_sku_is_legitimate_product(tmp_path):
+    """数值料号是合法商品：无 total 标签、qty/price 齐全时 3 条记录
+    照常产出（身份保护不得误伤数值 SKU 正例）。"""
+    path = tmp_path / "numeric_sku_ok.xlsx"
+    _write_invoice(path, [
+        _good_row("SYN-A101"),
+        _good_row("SYN-A102", qty=3, price=4.25, amount=12.75),
+        (9, "SYNTHETIC DESCRIPTION 9", 3, 5.0, 15.0),
+    ], words_total=True)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    assert not v.blocking, [c.rule_id for c in v.checks if c.status == "fail"]
+    out = build_standard_records(bundle, p)
+    assert sorted(r["record_key"] for r in out["records"]) == [
+        "9", "SYN-A101", "SYN-A102"]
+
+
+def test_first_column_total_description_is_not_a_label(tmp_path):
+    """首列 TOTAL 商品描述反例：身份列为空、首列文本 TOTAL SEAL KIT
+    SYNTHETIC（TOTAL 开头的商品描述，非受控纯合计标签）+ 完整明细数值。
+    即使描述处于首列也不自动晋升为合计声明——行首位置只是结构条件。
+    该行不得吞掉：身份列为空无法归属，ROW_COVERAGE 显式阻断。"""
+    path = tmp_path / "first_col_total_desc.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    for col, value in enumerate(_HEADERS, 1):
+        ws.cell(10, col, value)
+    ws["I11"] = "IN USD"
+    ws.cell(12, 1, "TOTAL SEAL KIT SYNTHETIC")
+    ws.cell(12, 5, "SYNTHETIC DESCRIPTION")
+    ws.cell(12, 8, 6)
+    ws.cell(12, 9, 10.5)
+    ws.cell(12, 10, 63.0)
+    ws.cell(13, 1, "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
+    ws.cell(13, 10, 63.0)
+    wb.save(path)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    coverage = v.check("ROW_COVERAGE")
+    assert coverage.status == "fail"
+    assert 12 in (coverage.observed or {}).get(
+        bundle.regions[0].region_id, [])
+    assert v.blocking
+
+
+def test_hs_price_coincidence_is_not_total_proof(tmp_path):
+    """HS/单价偶合数字反例：合计候选行（受控标签+身份空）携带 HS 格=
+    Σqty、单价格=Σunit_price 的偶合数字——HS/单价不是受控业务聚合锚，
+    任意数字列凑和不构成合计证明；数量锚点又无数值，故不判合计，该行
+    由 ROW_COVERAGE 显式阻断。"""
+    path = tmp_path / "hs_price_coincidence.xlsx"
+    _write_invoice(path, [_good_row("SYN-A101"),
+                          _good_row("SYN-A102", qty=3, price=4.25,
+                                    amount=12.75)],
+                   words_total=False,
+                   extras=[(14, 1, "TOTAL"),
+                           (14, 2, 9),          # HS 格 = Σqty(9) 偶合
+                           (14, 9, 14.75)])     # 单价格 = Σprice 偶合
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0])
+    v = validate_mapping(bundle, p)
+    coverage = v.check("ROW_COVERAGE")
+    assert coverage.status == "fail"
+    assert 14 in (coverage.observed or {}).get(
+        bundle.regions[0].region_id, [])
+    assert v.blocking
