@@ -27,8 +27,12 @@ PRODUCTION_KEY = "allowlist.production"
 DRY_RUN_KEY = "sending.dry_run"
 ENABLED_KEY = "sending.enabled"
 POLL_KEY = "scan.poll_interval_seconds"
+AI_MODE_KEY = "ai.mode"
 
-SETTING_KEYS = (MODE_KEY, TEST_KEY, PRODUCTION_KEY, DRY_RUN_KEY, ENABLED_KEY, POLL_KEY)
+AI_MODES = ("off", "shadow", "assisted")
+
+SETTING_KEYS = (MODE_KEY, TEST_KEY, PRODUCTION_KEY, DRY_RUN_KEY, ENABLED_KEY,
+                POLL_KEY, AI_MODE_KEY)
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,7 @@ class EffectiveSettings:
     allowlist: AllowlistConfig
     sending: SendingConfig
     poll_interval_seconds: int
+    ai_mode: str
     config: AppConfig
 
     def as_dict(self) -> dict[str, Any]:
@@ -46,6 +51,7 @@ class EffectiveSettings:
             DRY_RUN_KEY: self.sending.dry_run,
             ENABLED_KEY: self.sending.enabled,
             POLL_KEY: self.poll_interval_seconds,
+            AI_MODE_KEY: self.ai_mode,
         }
 
 
@@ -104,6 +110,10 @@ class SettingsService:
             poll = int(raw.get(POLL_KEY, self.base_config.mail.poll_interval_seconds))
         except (TypeError, ValueError) as exc:
             raise ValidationError(f"{POLL_KEY} is not an integer") from exc
+        ai_mode = str(raw.get(AI_MODE_KEY, "off")).strip().lower()
+        if ai_mode not in AI_MODES:
+            raise ValidationError(
+                f"{AI_MODE_KEY} must be one of {', '.join(AI_MODES)}")
         config = replace(
             self.base_config,
             allowlist=allowlist,
@@ -114,6 +124,7 @@ class SettingsService:
             allowlist=allowlist,
             sending=sending,
             poll_interval_seconds=poll,
+            ai_mode=ai_mode,
             config=config,
         )
         self._cached_audit_id = audit_id
@@ -152,6 +163,12 @@ class SettingsService:
                 values[key] = _coerce_bool(value, key)
             elif key == POLL_KEY:
                 values[key] = _coerce_int(value, key, minimum=5)
+            elif key == AI_MODE_KEY:
+                mode = str(value).strip().lower()
+                if mode not in AI_MODES:
+                    raise ValidationError(
+                        f"{AI_MODE_KEY} must be one of {', '.join(AI_MODES)}")
+                values[key] = mode
 
         if values[MODE_KEY] == "production" and not values[PRODUCTION_KEY]:
             raise ValidationError(

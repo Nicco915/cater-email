@@ -762,6 +762,111 @@ ALTER TABLE mapping_proposals ADD COLUMN decision_reason TEXT;
 """
 
 
+MIGRATION_18 = """
+-- 阶段 P3：模型建议 durable 作业队列、提案 per-ticket staging lineage
+-- （plan/ai-integration README §65-75，contracts.md §5）。
+--
+-- model_jobs：SQLite 持久队列。幂等键绑定完整规范化上下文（批次/方案
+-- 版本/fingerprint/候选/角色/模式/provider 身份/提示与 schema/提取器/
+-- 验证器版本/packet 摘要）；租约 token 每次获取随机签发，完成/ Renew /
+-- 取消全部走同一 DB 原子条件；mode=off 时提交与执行都拒绝（零 provider
+-- 调用）；晚到/旧 token/取消/终态响应一律拒绝且只追加审计事件（零业务
+-- 状态变更）；非重试错误（坏 schema/越权输出/假引用）立即 rejected 不重试。
+CREATE TABLE IF NOT EXISTS model_jobs (
+    id                TEXT PRIMARY KEY,
+    idempotency_key   TEXT NOT NULL UNIQUE,
+    idempotency_context TEXT NOT NULL,
+    role              TEXT NOT NULL
+                      CHECK (role IN ('document_understanding',
+                                      'issue_explanation',
+                                      'semantic_review')),
+    mode              TEXT NOT NULL CHECK (mode IN ('shadow', 'assisted')),
+    status            TEXT NOT NULL
+                      CHECK (status IN ('pending', 'running', 'succeeded',
+                                        'failed', 'cancelled')),
+    suggestion_status TEXT NOT NULL DEFAULT 'none'
+                      CHECK (suggestion_status IN ('none', 'recorded',
+                                                   'rejected')),
+    batch_id          TEXT,
+    plan_id           TEXT,
+    plan_fingerprint  TEXT,
+    plan_version      INTEGER,
+    candidate_key     TEXT,
+    task_id           TEXT,
+    bundle_id         TEXT,
+    bundle_digest     TEXT,
+    provider_id       TEXT NOT NULL DEFAULT 'fake',
+    model_id          TEXT,
+    model_revision    TEXT,
+    prompt_version    INTEGER NOT NULL,
+    input_json        TEXT NOT NULL,
+    input_digest      TEXT NOT NULL,
+    input_complete    INTEGER NOT NULL DEFAULT 1,
+    redactions        INTEGER NOT NULL DEFAULT 0,
+    evidence_index_json TEXT,
+    result_json       TEXT,
+    reject_reasons_json TEXT,
+    proposal_id       TEXT,
+    error_json        TEXT,
+    attempts          INTEGER NOT NULL DEFAULT 0,
+    max_attempts      INTEGER NOT NULL DEFAULT 3,
+    lease_owner       TEXT,
+    lease_token       TEXT,
+    lease_expires_at  TEXT,
+    run_after         TEXT NOT NULL,
+    deadline_at       TEXT NOT NULL,
+    tokens_used       INTEGER,
+    latency_ms        INTEGER,
+    cancel_reason     TEXT,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_jobs_status
+    ON model_jobs(status, run_after);
+CREATE INDEX IF NOT EXISTS idx_model_jobs_batch
+    ON model_jobs(batch_id, candidate_key);
+CREATE INDEX IF NOT EXISTS idx_model_jobs_proposal
+    ON model_jobs(proposal_id);
+
+-- 作业全事件审计（创建/租约/完成/失败/取消/恢复/拒绝/晚到丢弃），
+-- append-only；actor 服务端注入，detail 落脱敏后的摘要。
+CREATE TABLE IF NOT EXISTS model_job_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id      TEXT NOT NULL REFERENCES model_jobs(id) ON DELETE CASCADE,
+    action      TEXT NOT NULL,
+    actor       TEXT NOT NULL DEFAULT 'system',
+    detail_json TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_job_events_job
+    ON model_job_events(job_id, id);
+
+-- per-ticket proposal staging 的明确 lineage（stage/restage/reject 全留痕；
+-- 提案原文/模型响应/审核决定不可覆盖，服务端派生新版本在此追踪）。
+CREATE TABLE IF NOT EXISTS mapping_stage_events (
+    id          TEXT PRIMARY KEY,
+    proposal_id TEXT NOT NULL REFERENCES mapping_proposals(proposal_id),
+    action      TEXT NOT NULL
+                CHECK (action IN ('stage', 'restage', 'reject')),
+    actor       TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    plan_id     TEXT,
+    fingerprint TEXT,
+    detail_json TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mapping_stage_events_proposal
+    ON mapping_stage_events(proposal_id, id);
+
+-- 提案行新增 staged_context_json：服务端 staging 上下文（scope/资产清单/
+-- lineage）；payload_json/validation 语义不变，模型响应与人工决定仍不可变。
+ALTER TABLE mapping_proposals ADD COLUMN staged_context_json TEXT;
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -780,4 +885,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(15, "batch_task_snapshot_hash", MIGRATION_15),
     Migration(16, "rule_registry_reviews_proposals", MIGRATION_16),
     Migration(17, "mapping_proposal_server_binding", MIGRATION_17),
+    Migration(18, "model_jobs_and_proposal_staging", MIGRATION_18),
 )
