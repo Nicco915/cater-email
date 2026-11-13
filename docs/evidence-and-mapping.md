@@ -294,12 +294,28 @@ E 树相同的已记录基线限制）；最终全套由协调者在主机核验
    改净重全部阻断且无交付文件；合计口径与解析器一致（费用行金额/净重
    计入 TOTAL 核对，allocated 下 TOTAL=ΣJ+费用），绝不把最终 ΣP 强行
    比成原 TOTAL 来否定已授权舍入差。
-   **已知公开边界**：allocated 版式含费用行，mapping stage 的
+   **已知公开边界**：~~allocated 版式含费用行，mapping stage 的
    ROW_COVERAGE 将费用行判为未归属内容行且 stage 不接受排除，故
-   “allocated 票 + 冻结映射”暂无法经 app staging 公开路径构造；生效
-   核对已在 core 可信边界以真实解析器输出覆盖（
-   tests/core/test_mapped_execution_checks.py），stage 覆盖语义待协调者
-   决定，engine 不被单方面放宽（费用行分类器可能让数据行滑过覆盖）。
+   “allocated 票 + 冻结映射”暂无法经 app staging 公开路径构造~~（P2
+   三审已解决，见下条）。
+   **P2 三审返工（3A/3B）**：生效核对位于**全部变更之后**——冻结映射
+   路径在 `_finish_parts` 内、人工修正（override）应用后、writer 之前
+   对最终生效记录集重跑全部业务核对（override=999 类复现阻断、无交付
+   文件；合法修正仍全核对通过；同一最终记录集驱动 checks/摘要/
+   provenance/Excel；仅映射路径接线，v1 旧票语义不变）。公式链证据第
+   三层：恒等证明后对**原 AST** 用实际可信缓存值做位长受限确定求值，
+   逐个原表达式分母检查非零（=(J+M)*(J-10)/(J-10) 在 J=10 时四角色
+   全缺），求值结果与公式单元格自身缓存按金额相等规则比较；引用缺值/
+   非有限绝不补 0，缓存伪造/不一致显式阻断。费用行经**版本化受控业务
+   角色**核算（新 profile parts_invoice_kit_v1 v1，fee_row_role 整体
+   纳入定义摘要）：身份列空 + 唯一受控词表 label + 金额列有限正值 +
+   无其它内容才归属，混入未知内容/多候选/金额缺失一律 FEE_ROW_ROLE
+   阻断；费用行计入覆盖账本并带来源证据，执行期与 kit 解析器已确认
+   费用事实按 sheet/行/label/金额四项绑定（映射不可篡改费用归属），
+   参与 ΣJ+费用=TOTAL 与 fee-once 核对，绝不产出为商品；旧 profile
+   行为不变，adapter schema v1→v2（旧 staged 块显式重 stage）。
+   allocated 票 + 冻结映射的公开 e2e 已恢复（staging→confirm→
+   process_job→台账 H 写最终申报单价/I 留空/舍入差留痕）。
 5. 本票窄范围审查只覆盖 `STALE_BL_INVOICE` 与
    `TEMPLATE_RESIDUE_ROWS`；金额/身份/数值阻断永远不可审查放行；
    审查消除的是对应 occurrence 的阻断属性，issue 事实完整保留。
