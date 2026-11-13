@@ -20,3 +20,9 @@
 原P3树返工任务合并修复，完整边界与对ADV-2的首版fail-closed处理已追加p3-review1.md。独立审核资产尚未合入；原始报告事实保留，不以discovery脚本成功执行当安全回归通过。P4继续等待审核门禁。
 
 审核工具d2fe5e1已交付严格子进程执行器/manifest/checkout选择，但协调者4项独立判定调用证明仍误报PASS：拒绝+越权写、RuntimeError假拒绝、TypeError旁路错误、仅stage_error且其他观测缺失。具体事实与所有judge/观察器完整schema/坏状态优先要求已追加p3-audit-tool-handoff.md；继续同审核树补强，暂不集成资产。业务返工不受此工具交付状态影响。
+
+## 二审1763ad0：原4项修复，仍未通过
+
+源新增c92613b/e7c8121/1763ad0，worker正式worker_done已收到，尚未集成。协调者独立重跑原反例：off参数现在ModelJobError/0 jobs；pending validated现在ModelJobError/0 proposals；601秒回调现在running/none/0 proposals（待deadline恢复）；坏源现在failed/rejected/0 provider calls。
+
+另独立复现3项：handler中切off后仍succeeded/recorded并登记1提案，切回assisted可stage；2作业长回调后第二作业已过期但仍被调用，provider_calls=2；profile目录版本模拟2→3后，旧job的catalog digest已不符仍可新stage成version3。代码复核还发现发布INSERT与job指针分事务的权威窗口、事务前旧时刻、无界repr/metadata与必要脱敏完整性问题，详见tasks/p3-review2.md。继续原Claude树返工，P4不启动、无真实模型流量。
