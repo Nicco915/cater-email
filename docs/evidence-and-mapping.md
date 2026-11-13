@@ -111,15 +111,15 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 区域首版显式拒绝（不支持多区域表拼接）。任何 bundle 全局
 incomplete 由 GLOBAL_COVERAGE fail-closed 拦截。
 
-**TOTAL 共同判据（E.4 NEG-2 返工 + 复核收紧）**：独立复审发现伪 TOTAL
-吞行——3 行明细、末行品名以 TOTAL 开头且 qty 为非数值文本、之后无真实
-合计行时，旧实现只产出 2 条记录且 validation 全 check pass；根因是行
-截断 Resolver 用“任意格文本含 total 即截止”的弱判据，而覆盖分类的
-身份保护只排除**已消费**身份值——解析在疑似 TOTAL 处提前截止后末行
-身份根本不在该集合内，构成循环自证。2c3f27e 引入 `_scan_total_rows`
-共用判据后，复核又发现两个相邻变体（数值型料号 9 与 qty 之和跨列
-巧合、TOTAL 前缀 SKU 缺单价被当合计），协调者修订后最终边界：
-Resolver 的 `stop_at=total` 截断与验证器覆盖分类**共用**
+**TOTAL 共同判据（E.4 NEG-2 返工 + 复核收紧 + 4179a04 再收紧）**：独立
+复审发现伪 TOTAL 吞行——3 行明细、末行品名以 TOTAL 开头且 qty 为非
+数值文本、之后无真实合计行时，旧实现只产出 2 条记录且 validation 全
+check pass；根因是行截断 Resolver 用“任意格文本含 total 即截止”的弱
+判据，而覆盖分类的身份保护只排除**已消费**身份值——解析在疑似 TOTAL
+处提前截止后末行身份根本不在该集合内，构成循环自证。2c3f27e 引入
+`_scan_total_rows` 共用判据后，复核又发现两个相邻变体（数值型料号 9
+与 qty 之和跨列巧合、TOTAL 前缀 SKU 缺单价被当合计），协调者修订后
+最终边界：Resolver 的 `stop_at=total` 截断与验证器覆盖分类**共用**
 `_scan_total_rows`，身份列/锚点来自提案映射在**完整证据网格**上的
 定位。判据：(1) 身份保护覆盖全部非空身份——真实料号（str）、数值型
 料号、TOTAL 前缀但**非纯合计标签**的商品身份（Total Seal Kit 等 SKU，
@@ -131,22 +131,31 @@ amount / total qty / total weight / 已支持 words 合计前缀）——行首
 声明；(3) 数量锚点有数值直接判合计，仅在标签角色已证明、无商品身份
 证据之后；与明细合计是否一致交由 TOTAL_CONSISTENCY 独立核对（分类
 阶段不做总额巧合放行）；(4) 数量锚点无数值时，数值依据只限**受控
-业务聚合锚**——映射的 qty/amount/已定位 net_weight，加上由全部身份
-非空明细行结构证明的业务聚合列（每行存在 a×b≈c 的列，如
-Qty/SET×SET QTY=Qty、Qty×Unit Price=金额；不依赖映射，映射错列时仍
-诚实指明真实金额列）——同列累计匹配（words 合计行金额=Σ明细+费用），
-或 TOTAL|5 已证明版式（身份格数值为行内唯一数值且等于数量锚点累计）；
-身份列、HS、单价、sets 等数字列绝不参与累计或合计证明（禁止任意
-数字列凑和）；(5) 费用等业务行只在金额型锚点累计（费用金额属于合
-计总额，费用数量/重量不属于商品合计）；(6) 身份列不可定位时 fail
-closed，绝不回退弱判据；无独立依据的合计候选一律不判合计，歧义行
-ROW_COVERAGE 显式 hold。语义只收紧不假放：合法版式（真实 TOTAL/
-words 合计、Total 品名/料号、双表头、费用角色、TOTAL 后第二业务
-区域阻断、allocated 公共流程、三个错映射负例在 staging 通过且执行期
-MAPPED_* 阻断）行为不变。协调者在未应用修复的已验收 main 生成的两
-份纯合成 schema2 旧冻结块（普通 parts 与 allocated kit，源字节/块
-不改）在修复后代码下重放：validation 非阻断、records/fee_rows 逐字节
-一致、mapping_digest 与 adapter_result_digest 重算与 pin 一致——
+业务聚合锚**——映射定位的 qty/已定位 net_weight，与**映射定位或受控
+表头别名唯一定位的金额列**（`_total_stop_contexts`：映射声明的
+amount 列，加上在该区域 header 型映射唯一指向、且通过
+`_verify_header_row` 结构证明的**同一表头行**内，按受控金额别名
+——profile `header_aliases['amount']` ∪ kit 解析器 `total_price` 词表
+（T'Price/Total Price/总价）——**恰好一列**命中的列；别名多匹配/
+表头行不可证明或不唯一/无一命中 → 不补定位，fail closed hold）——
+同列累计匹配（words 合计行金额=Σ明细+费用），或 TOTAL|5 已证明版式
+（身份格数值为行内唯一数值且等于数量锚点累计）；身份列、HS、单价、
+sets、Factor/任意副本数字列绝不参与累计或合计证明；(5) **数学拟合
+永不授予聚合权**（4179a04 复核返工）：曾实现“枚举全部数值列找
+a×b≈c”的结构证明，但常数 1×单价副本列即可把 Unit Price 列“证明”
+成金额锚（Factor=1 × Price Copy=Unit Price 每行成立，末行单价累计
+巧合值被当合计吞掉非法 qty 行）——该枚举已彻底删除，不存在数字
+黑名单；金额列缺口只由上条受控别名唯一定位补足，无法证明就阻断；
+(6) 费用等业务行只在金额型锚点累计（费用金额属于合计总额，费用
+数量/重量不属于商品合计）；(7) 身份列不可定位时 fail closed，绝不
+回退弱判据；无独立依据的合计候选一律不判合计，歧义行 ROW_COVERAGE
+显式 hold。语义只收紧不假放：合法版式（真实 TOTAL/words 合计、
+Total 品名/料号、双表头、费用角色、TOTAL 后第二业务区域阻断、
+allocated 公共流程、三个错映射负例在 staging 通过且执行期 MAPPED_*
+阻断）行为不变。协调者在未应用修复的已验收 main 生成的两份纯合成
+schema2 旧冻结块（普通 parts 与 allocated kit，源字节/块不改）在修复
+后代码下重放：validation 非阻断、records/fee_rows 逐字节一致、
+mapping_digest 与 adapter_result_digest 重算与 pin 一致——
 VALIDATOR_VERSION 保持 2，有效旧冻结块重放不变，曾依赖吞行 bug 的
 载荷被显式拒绝，无静默 pin 跳过（内部判据 revision 与 snapshot/schema/
 validator 版本变更分开记录，不混淆）。

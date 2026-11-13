@@ -90,7 +90,7 @@ def _bundle(path):
 
 def _proposal(bundle, region, *, profile="parts_invoice_v1",
               rows=None, amount=True, header_row=10,
-              qty_col_header="Qty"):
+              qty_col_header="Qty", amount_header=None):
     """after_header + stop_at=total 提案（与公开规则模板实例化一致）。"""
     src = bundle.sources[0].source_id
     rows = rows or {"kind": "after_header", "header_row": header_row,
@@ -111,7 +111,12 @@ def _proposal(bundle, region, *, profile="parts_invoice_v1",
          "op": op("unit_price", {"kind": "header", "text": "Unit Price",
                                  "header_row": header_row})},
     ]
-    if amount:
+    if amount_header is not None:
+        mappings.append({"field": "amount", "role": "detail",
+                         "op": op("amount", {"kind": "header",
+                                             "text": amount_header,
+                                             "header_row": header_row})})
+    elif amount:
         mappings.append({"field": "amount", "role": "detail",
                          "op": op("amount", {"kind": "index", "index": 10})})
     return {
@@ -446,4 +451,79 @@ def test_hs_price_coincidence_is_not_total_proof(tmp_path):
     assert coverage.status == "fail"
     assert 14 in (coverage.observed or {}).get(
         bundle.regions[0].region_id, [])
+    assert v.blocking
+
+
+# ----------------------------------------------------------------------
+# 4179a04 复核反例：数学拟合授予聚合权（协调者精确复现，round 3）
+# ----------------------------------------------------------------------
+
+def test_factor_price_copy_never_gains_amount_anchor(tmp_path):
+    """4179a04 复核精确反例（parts_invoice_v1，表头 row1，四字段按语义
+    表头映射，after_header stop_at=total）：
+
+        Part Code | Qty        | Unit Price | Amount | Factor | Price Copy
+        SYN-A     | 2          | 4          | 8      | 1      | 4
+        SYN-B     | 3          | 5          | 15     | 1      | 5
+        TOTAL     | ON REQUEST | 9          |        |        |
+
+    修复前 amount_anchors 枚举任意数值列的 a×b≈c：常数 Factor(1)×
+    Price Copy=Unit Price 把**单价列**“证明”为金额锚，末行 9 恰等于
+    单价列累计被当合计吞掉，非法 qty 随必填检查一起消失（2 条记录、
+    全 pass）。
+
+    现在数字关系永不授予聚合权：Factor/Price Copy/Unit Price 列都不是
+    受控业务聚合锚（金额锚只来自映射声明与已验证表头行的受控别名唯一
+    定位）；末行 9 匹配不到任何锚（ΣQty=5≠9，单价列不在锚集合内），
+    TOTAL 前缀身份受保护——行按明细保留，3 行身份全在，FIELD_TYPES
+    对非法数量显式阻断，绝不产出标准记录。"""
+    path = tmp_path / "factor_copy_total.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    for col, value in enumerate(["Part Code", "Qty", "Unit Price", "Amount",
+                                 "Factor", "Price Copy"], 1):
+        ws.cell(1, col, value)
+    ws["A2"], ws["B2"], ws["C2"], ws["D2"], ws["E2"], ws["F2"] = \
+        "SYN-A", 2, 4, 8, 1, 4
+    ws["A3"], ws["B3"], ws["C3"], ws["D3"], ws["E3"], ws["F3"] = \
+        "SYN-B", 3, 5, 15, 1, 5
+    ws["A4"], ws["B4"], ws["C4"] = "TOTAL", "ON REQUEST", 9
+    wb.save(path)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0], header_row=1,
+                  amount_header="Amount")
+    v = validate_mapping(bundle, p)
+    assert v.check("ROW_COVERAGE").status == "pass"
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    assert any(o.get("row") == 4 for o in field_types.observed)
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+def test_unit_price_header_alias_multiple_hits_hold(tmp_path):
+    """受控别名多匹配就 hold：表头同时存在 "Amount" 与 "T'Price" 两列
+    命中金额别名、而 amount 映射缺失时，别名定位不得猜测取一——两列都
+    不构成金额锚；数量锚点又无数值的伪合计行（单价累计巧合值）因此
+    匹配不到任何锚，行保留并由 FIELD_TYPES 显式阻断。"""
+    path = tmp_path / "alias_multi_hit.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    for col, value in enumerate(["Part Code", "Qty", "Unit Price", "Amount",
+                                 "Reference", "T'Price"], 1):
+        ws.cell(1, col, value)
+    ws["A2"], ws["B2"], ws["C2"], ws["D2"], ws["F2"] = "SYN-A", 2, 4, 8, 4
+    ws["A3"], ws["B3"], ws["C3"], ws["D3"], ws["F3"] = "SYN-B", 3, 5, 15, 5
+    ws["A4"], ws["B4"], ws["C4"] = "TOTAL", "ON REQUEST", 9
+    wb.save(path)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0], header_row=1, amount=False)
+    v = validate_mapping(bundle, p)
+    assert v.check("ROW_COVERAGE").status == "pass"
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    assert any(o.get("row") == 4 for o in field_types.observed)
     assert v.blocking

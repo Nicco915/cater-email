@@ -97,7 +97,7 @@ def _num(row_cells, col: Optional[int]) -> Optional[Decimal]:
 
 
 def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
-                     qty_col: Optional[int], amount_col: Optional[int],
+                     qty_col: Optional[int], amount_anchors=None,
                      price_col: Optional[int],
                      net_weight_col: Optional[int] = None) -> dict:
     """Resolver 行截断与验证器覆盖分类**共用**的合计行判据扫描。
@@ -106,6 +106,9 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     结构/语义/数值三重独立依据共同确认，绝不依赖“已截断的已消费身份
     集合”循环自证（E.4 NEG-2：末行品名以 TOTAL 开头且 qty 非数值时，
     解析提前截止使该身份根本不在 consumed 集合内，旧判据据此吞行）。
+    也绝不靠数字关系拟合授予聚合权（4179a04 复核：常数 1×单价副本列
+    曾把 Unit Price 列“证明”成金额锚，末行单价累计巧合值被当合计，
+    非法 qty 行被吞）。
 
     判据（对每行，升序扫描）：
     - 身份列非空字符串且**不是纯合计标签** → **明细行**（真实料号与
@@ -123,10 +126,10 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
       证据（上两条已排除真实/数值/TOTAL 前缀身份）之后；与明细合计
       是否一致交由 TOTAL_CONSISTENCY 独立核对，分类阶段不做总额巧合
       放行；
-    - 数量锚点无数值时，**受控业务聚合锚**（映射的 qty/amount/
-      net_weight 列，以及由明细行 qty×unit_price≈amount 结构关系
-      证明的金额聚合列）同列累计匹配 → **合计行**（如 words 合计行
-      金额=Σ明细+费用）；
+    - 数量锚点无数值时，**受控业务聚合锚**（映射定位的 qty/net_weight
+      列与映射定位或受控表头别名唯一定位的金额列，见
+      ``_total_stop_contexts``）同列累计匹配 → **合计行**（如 words
+      合计行金额=Σ明细+费用）；
     - ``TOTAL | 5`` 已证明版式：身份格数值是行内唯一数值，且等于
       **数量锚点**累计 → **合计行**；
     - 其余（无独立结构/语义/数值依据）→ 不是合计行：歧义保留给覆盖
@@ -135,7 +138,9 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     数值累计同样只限受控业务聚合锚：明细行在各锚点列累计；身份列为
     空的业务行（如费用行）只在**金额型锚点**累计（费用金额属于合计
     总额，费用数量/重量不属于商品数量/重量合计）。身份列、HS、单价、
-    sets 等数字列绝不参与累计或候选合计证明（禁止任意数字列凑和）。
+    sets、Factor/副本等任意数字列绝不参与累计或候选合计证明——没有
+    任何“数字关系成立”（如 a×b≈c）可以授予聚合权（禁止任意数字列
+    凑和与数学拟合；金额列缺口只由受控表头别名唯一定位补足）。
 
     身份列不可定位（映射缺失/冲突）时不产出任何合计行——fail closed，
     绝不回退到“任意格含 total 即截断”的弱判据（该弱判据正是本缺陷
@@ -143,64 +148,23 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     """
     if identity_col is None:
         return {}
-    price_shape_col = price_col if price_col not in (None, qty_col,
-                                                     amount_col) else None
-    # 金额型锚点：映射的 amount 列，加上由**全部身份非空明细行**结构证明
-    # 的业务聚合列——某列 c 在每一行都存在数值 a、b（a≠b≠c，均为该行
-    # 数值列）使 a×b≈c（如 kit 版式 Qty/SET×SET QTY=Qty、Qty×Unit
-    # Price=金额）。该证明不依赖映射（映射错列时结构锚仍诚实指明真实
-    # 金额列），且是强结构证据：任一行不成立即否决，绝不靠数字巧合。
-    detail_vals: list[dict] = []
-    for r in sorted(rows_map):
-        if r < first_row:
-            continue
-        row_cells = rows_map[r]
-        id_raw = (_cell_at_col(row_cells, identity_col).raw_value
-                  if _cell_at_col(row_cells, identity_col) is not None
-                  else None)
-        if not (isinstance(id_raw, str) and id_raw.strip()) \
-                or _TOTAL_LABEL_RE.match(id_raw):
-            continue
-        vals = {}
-        for c in row_cells:
-            n = parse_finite_decimal(c.raw_value)
-            if n is None:
-                continue
-            col = _column_index(c.locator)
-            if col is not None and col != identity_col:
-                vals[col] = n
-        if vals:
-            detail_vals.append(vals)
-    amount_anchors: set = set()
-    if amount_col is not None:
-        amount_anchors.add(amount_col)
-    if len(detail_vals) >= 1:
-        cols_union = set().union(*detail_vals)
-        for c in cols_union:
-            if c == identity_col or c in amount_anchors:
-                continue
-            factors = sorted(x for x in cols_union if x != c)
-            for i, a in enumerate(factors):
-                proved = False
-                for b in factors[i + 1:]:
-                    if all(a in v and b in v and c in v
-                           and _relation_ok(v[a], v[b], v[c])
-                           for v in detail_vals):
-                        amount_anchors.add(c)
-                        proved = True
-                        break
-                if proved:
-                    break
-    # 受控业务聚合锚：数量/金额（映射+结构证明）/已定位净重。
+    anchors = set(amount_anchors or ())
+    price_shape_col = price_col if price_col is not None \
+        and price_col != qty_col and price_col not in anchors else None
+    # 受控业务聚合锚：数量/净重（映射定位）+ 金额（映射定位，或映射缺
+    # 失/失败时由 _total_stop_contexts 在已验证同一表头行按受控金额别名
+    # 唯一定位，见该函数）。任何列都不会因数字关系（如常数
+    # Factor×Price Copy≈Unit Price）获得聚合权——数学拟合不是字段
+    # 语义，金额列缺口只由受控别名唯一定位补足，多匹配/无法证明就 hold。
     agg_anchors = {c for c in (qty_col, net_weight_col) if c is not None} \
-        | amount_anchors
+        | anchors
     if not agg_anchors:
         return {}
     sums: dict[int, Decimal] = {c: Decimal(0) for c in agg_anchors}
     have: dict[int, int] = dict.fromkeys(agg_anchors, 0)
     # 费用等业务行只累计“纯金额型”锚（费用金额属于合计总额；费用数量/
     # 重量不属于商品数量/重量合计）。
-    fee_anchors = amount_anchors - {qty_col, net_weight_col}
+    fee_anchors = anchors - {qty_col, net_weight_col}
 
     def _accumulate(cells, *, amount_only: bool) -> None:
         for c in cells:
@@ -289,19 +253,78 @@ def _mapped_column_index(resolver, region_id: str, op: dict) -> Optional[int]:
     return hits[0] if len(hits) == 1 else None
 
 
+def _amount_header_aliases(profile) -> set:
+    """金额列受控表头别名集（版本化受控词表，normalize_header 键）。
+
+    = profile 注册的 ``header_aliases['amount']`` ∪ 既有 kit 解析器
+    ``_KIT_ALIASES['total_price']`` 词表（T'Price/Total Price/总价，
+    直接复用、不做本地拷贝分叉）。别名只做规范化后的精确匹配，不做
+    模糊匹配；词表外文本不构成金额列证据。
+    """
+    from ..parsing.kit_confirmed import _KIT_ALIASES
+    keys = set(_KIT_ALIASES.get("total_price", ()))
+    if profile is not PROFILE_UNKNOWN:
+        keys.update(profile.get("header_aliases", {}).get("amount", [])
+                    or [])
+    return {normalize_header(k) for k in keys if str(k).strip()}
+
+
+def _locate_amount_alias_column(resolver, region_id, header_rows, aliases
+                                ) -> Optional[int]:
+    """在**已验证同一表头行**内按受控金额别名唯一定位金额聚合列。
+
+    - 表头行必须唯一（本区域 header 型列映射引用唯一指向的行）且通过
+      ``_verify_header_row`` 结构证明（≥2 非空、文本为主；consumed
+      维度在 stop-context 阶段尚无消费集合，恒空集）；
+    - 别名命中**恰好一列** → 该列；多列命中（多候选冲突）/无一命中/
+      表头行不可证明或不唯一 → None（fail closed，不猜）。
+
+    该定位只补“映射未声明/未解析金额列”的缺口；身份/HS/单价/sets/
+    Factor/任意副本列的词表外文本永不命中，因此永远不可能借此获得
+    聚合权。
+    """
+    if not aliases or not header_rows or len(header_rows) != 1:
+        return None
+    row_cells = resolver._rows.get(region_id, {}).get(
+        next(iter(header_rows)), [])
+    if not row_cells:
+        return None
+    ok, _why = _verify_header_row(row_cells, set())
+    if not ok:
+        return None
+    hits = sorted({col for col in (_column_index(c.locator) for c in row_cells
+                                   if normalize_header(c.raw_value) in aliases)
+                   if col is not None})
+    return hits[0] if len(hits) == 1 else None
+
+
 def _total_stop_contexts(proposal, resolver, identity_field: str
                          ) -> dict[str, dict]:
     """每个区域构造合计判据所需的结构锚（Resolver 与验证器共用同一份）。
 
     身份列 + qty/amount/price 锚点全部来自**提案的映射引用**在完整证据
     网格上的定位；锚点缺失记 None，由判据 fail-closed 分支处理。
+
+    金额聚合锚（``amount_anchors``）只来自受控语义定位，绝不来自数字
+    关系拟合：
+    - 提案声明的 amount 映射定位到的列；
+    - 以及（无论映射成功与否，作为独立受控证据）在已验证同一表头行按
+      受控金额别名**唯一**命中的列（profile header_aliases['amount']
+      ∪ kit 解析器 total_price 词表；多匹配/不可证明 → 不补，hold）。
+
+    身份/HS/单价/sets/任意副本数字列因此永远不可能获得聚合权。
     """
     contexts: dict[str, dict] = {}
+    header_rows: dict[str, set] = {}
     for m in proposal.field_mappings:
         op = m["op"]
         if op.get("op") != OP_COLUMN:
             continue
         region_id = op.get("region")
+        column = op.get("column") or {}
+        if column.get("kind") == "header":
+            header_rows.setdefault(region_id, set()).add(
+                column.get("header_row"))
         col = _mapped_column_index(resolver, region_id, op)
         ctx = contexts.setdefault(region_id, {
             "identity_col": None, "qty_col": None,
@@ -317,6 +340,17 @@ def _total_stop_contexts(proposal, resolver, identity_field: str
             ctx["price_col"] = col
         elif m["field"] == "net_weight":
             ctx["net_weight_col"] = col
+    aliases = _amount_header_aliases(_primary_profile(proposal))
+    for region_id, ctx in contexts.items():
+        anchors = set()
+        if ctx["amount_col"] is not None:
+            anchors.add(ctx["amount_col"])
+        alias_col = _locate_amount_alias_column(
+            resolver, region_id, header_rows.get(region_id), aliases)
+        if alias_col is not None:
+            anchors.add(alias_col)
+        ctx["amount_anchors"] = frozenset(anchors)
+        del ctx["amount_col"]
     return contexts
 
 
@@ -732,15 +766,16 @@ class Resolver:
                     stop_context: Optional[dict]) -> dict:
         """合计判据扫描（记忆化；上下文不可信/身份列缺失返回空→不截断）。"""
         ctx = stop_context or {}
+        anchors = tuple(sorted(ctx.get("amount_anchors") or ()))
         key = (region_id, first_row, ctx.get("identity_col"),
-               ctx.get("qty_col"), ctx.get("amount_col"),
+               ctx.get("qty_col"), anchors,
                ctx.get("price_col"), ctx.get("net_weight_col"))
         if key not in self._total_scans:
             self._total_scans[key] = _scan_total_rows(
                 self._rows.get(region_id, {}), first_row=first_row,
                 identity_col=ctx.get("identity_col"),
                 qty_col=ctx.get("qty_col"),
-                amount_col=ctx.get("amount_col"),
+                amount_anchors=ctx.get("amount_anchors"),
                 price_col=ctx.get("price_col"),
                 net_weight_col=ctx.get("net_weight_col"))
         return self._total_scans[key]
