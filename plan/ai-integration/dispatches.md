@@ -48,3 +48,5 @@ P2已启动：task_23168d9d4bd8 / dispatch ctx_79b0c74f6128 / terminal term_e245
 |P5|DeepSeek|task_9544a0cc7e63|task_792bb88357fa、task_bce9a58da476|
 
 新P3-P5均pending，使用tasks/p3-deepseek.md等完整任务书；不得在P2审核前启动。独立worktree、commit、协调者审核、外联Gate等要求不变。
+
+2026-11-13用户暂停：ctx_c3c54cc5faa9已停止且原生terminal确认ptyKilled。P2树干净，最新4777d58/080d1b3保留，未集成；续接指针见resume.md。不得自动启动后续任务。
