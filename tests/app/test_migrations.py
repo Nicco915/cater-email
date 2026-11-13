@@ -45,7 +45,7 @@ def test_existing_database_is_upgraded_without_losing_reference_rows(
 
     database = Database(path)
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         assert database.quick_check() == "ok"
         rows = [dict(row) for row in database.fetchall("SELECT * FROM machine_materials")]
         assert len(rows) == 1
@@ -117,7 +117,7 @@ def test_nonempty_old_db_upgrades_keeping_tasks_and_outbox(tmp_path: Path) -> No
 
     database = Database(path)
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         assert database.quick_check() == "ok"
         # Task and outbox preserved.
         assert database.scalar("SELECT COUNT(*) FROM tasks") == 1
@@ -170,7 +170,7 @@ def test_migration_11_layout_columns_and_confirmed_table(tmp_path: Path) -> None
     """布局持久化：task_versions.layout_json 列与 confirmed_layouts 表。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         columns = {
             row[1]
             for row in database.fetchall("PRAGMA table_info(task_versions)")
@@ -220,7 +220,7 @@ def test_migration_12_task_version_source_mails(tmp_path: Path) -> None:
     同角色可累积多封来源邮件（连续部分表格补件各自留痕）。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         tables = {
             row[0]
             for row in database.fetchall(
@@ -300,7 +300,7 @@ def test_migration_14_multi_ticket_batch_tables(tmp_path: Path) -> None:
     """多票批次表：迁移14 新建批次/方案/候选/资产/关联/事件表，约束生效。"""
     database = Database(tmp_path / "fresh.sqlite3")
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         tables = {
             row[0]
             for row in database.fetchall(
@@ -441,7 +441,7 @@ def test_migration_17_upgrades_v16_proposals_with_server_binding(
 
     database = Database(path)
     try:
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         columns = {
             row[1]
             for row in database.fetchall(
@@ -465,9 +465,88 @@ def test_migration_17_upgrades_v16_proposals_with_server_binding(
         backup = database.backup_to(tmp_path / "backup.sqlite3")
         assert database.quick_check() == "ok"
         database.restore_from(backup)
-        assert database.schema_version() == 17
+        assert database.schema_version() >= 17
         assert database.scalar(
             "SELECT COUNT(*) FROM mapping_proposals"
         ) == 1
+    finally:
+        database.close()
+
+
+def test_migration_18_model_jobs_and_proposal_staging(tmp_path: Path) -> None:
+    """migration 18：17 的数据库真实增量升级——model_jobs /
+    model_job_events / mapping_stage_events 新表 + mapping_proposals
+    增加 staged_context_json。历史提案新列为 NULL（无 stage 上下文）：
+    提案 stage 通道不受升级影响，备份/恢复链路不变。"""
+    from cater.app.migrations import MIGRATIONS, sql_statements
+
+    path = tmp_path / "v17.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """
+        CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+        )
+        """
+    )
+    for migration in MIGRATIONS:
+        if migration.version >= 18:
+            break
+        for statement in sql_statements(migration.sql):
+            connection.execute(statement)
+        connection.execute(
+            "INSERT INTO schema_migrations(version, name, applied_at)"
+            " VALUES (?, ?, 'old')",
+            (migration.version, migration.name),
+        )
+    connection.execute(
+        """
+        INSERT INTO mapping_proposals (proposal_id, payload_json, status,
+            created_by, created_at)
+        VALUES ('prop_old', '{}', 'pending', 'model-1', 't')
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    database = Database(path)
+    try:
+        assert database.schema_version() == 18
+        for table in ("model_jobs", "model_job_events",
+                      "mapping_stage_events"):
+            assert database.scalar(
+                f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
+                f" AND name = '{table}'") == 1
+        job_columns = {row[1] for row in database.fetchall(
+            "PRAGMA table_info(model_jobs)")}
+        assert {
+            "idempotency_key", "idempotency_context", "role", "mode",
+            "status", "suggestion_status", "batch_id", "plan_id",
+            "plan_fingerprint", "plan_version", "candidate_key",
+            "bundle_id", "bundle_digest", "provider_id", "model_id",
+            "model_revision", "prompt_version", "input_json",
+            "input_digest", "input_complete", "redactions",
+            "evidence_index_json", "result_json", "reject_reasons_json",
+            "proposal_id", "error_json", "attempts", "max_attempts",
+            "lease_owner", "lease_token", "lease_expires_at",
+            "run_after", "deadline_at", "tokens_used", "latency_ms",
+            "cancel_reason",
+        } <= job_columns
+        proposal_columns = {row[1] for row in database.fetchall(
+            "PRAGMA table_info(mapping_proposals)")}
+        assert "staged_context_json" in proposal_columns
+        old = database.fetchone(
+            "SELECT * FROM mapping_proposals WHERE proposal_id = 'prop_old'"
+        )
+        assert old["staged_context_json"] is None
+        # 备份/恢复链路不受升级影响
+        backup = database.backup_to(tmp_path / "backup.sqlite3")
+        assert database.quick_check() == "ok"
+        database.restore_from(backup)
+        assert database.schema_version() == 18
+        assert database.scalar(
+            "SELECT COUNT(*) FROM mapping_proposals") == 1
     finally:
         database.close()

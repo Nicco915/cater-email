@@ -1,0 +1,1 @@
+Purely synthetic, generated with accepted pre-P3 P2 code from main. No credentials or commercial records. Frozen mapping schema2 rule blocks and unchanged source bytes; rewrite relative source paths only for replay. Keep payloads immutable. Source commit: 76b55ed0a20cd2bab8682842845989f791c9ad7e
