@@ -117,3 +117,5 @@ P3交付9b8c576。首次worker_done缺dispatchId被Orca生命周期校验拒绝�
 P3独立审ctx_1d754d8dc78d交付eb02f9f（固定9b8c576），ADV-1A/B/2/3/4四组发现及对照/正例已由bf9ab11并入原ctx_92e28b283b7f返工（msg_d66e55020265）。全部合成fake，无真实外发。审计资产未集成；d18de99补回归工具任务，原生follow-up task_1184a1b8fec8 / ctx_76c52293ab27沿用term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e，仅改reviews/p3-independent。
 
 协调者实际复核4179a04发现Factor=1×Price Copy让Unit Price获得聚合权，非法qty仍吞行全pass，故不验收、不集成。d18de99追加精确六列表格及删除数值拟合、受控语义定位要求。P2原生reopened task_62e196e925fb / ctx_8b023acf3607，terminal term_10fd8bc2f8e706e43ddb118412ddcda6，同cater-ai-p2树。三个独立Claude任务继续原分工；P4/P5仍受全部审核门禁，未因交付状态提前启动。
+
+P3审核工具ctx_76c52293ab27交付d2fe5e1；协调者独立4例证实判定仍将RuntimeError/TypeError/缺观测或拒绝后越权写误报PASS。618365c追加统一原始观测schema、坏状态优先及真实业务拒绝证据要求，原生follow-up task_ab344e5d7298 / ctx_09aa2d62a87d继续同cater-ai-p3-audit树、term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e。审计资产尚未合入，不用其自检通过替代业务门禁；P2语义锚修复与P3原树返工继续既有任务。
