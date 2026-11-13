@@ -26,7 +26,7 @@ from typing import Optional
 
 import openpyxl
 
-from .models import FieldValue, Issue, Source
+from .models import FieldValue, Issue, PartRecord, Source
 from .parsing.headers import (alias_marker as headers_alias_marker,
                               merged_aliases, normalize_header)
 from .parsing.mail_html import (MAIL_DEFAULT_ALIASES, MailRow,
@@ -259,7 +259,92 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
         "validator_version": VALIDATOR_VERSION,
         "adapter_version": ADAPTER_SCHEMA_VERSION,
         "mapping_digest": digest,
+        # 重放适配记录：执行必须消费这些标准记录驱动业务输出（绝不能只把
+        # 映射复核当作给旧解析结果盖“已验证”章）。filename 为重放命中的
+        # 实际来源文件，供消费方落来源定位。
+        "records": adapter_result["records"],
+        "adapter_issues": list(adapter_result.get("issues") or []),
+        "record_count": len(adapter_result["records"]),
+        "fields": sorted({name for r in adapter_result["records"]
+                          for name in r["fields"]}),
+        "filename": str(bundle.sources[0].filename or "") if
+        bundle.sources else "",
     }
+
+
+# 冻结映射可驱动（覆盖）的配件明细字段：映射重放值来自按冻结规则重放的
+# 证据单元格，直接决定最终输出；未映射字段仍取自已确认解析器（其
+# packing/identity/金额核对照常执行，绝不被映射替代）。
+_MAPPED_PARTS_FIELDS = ("qty", "unit_price", "amount", "net_weight",
+                        "unit_weight", "hs_code", "product_name", "coo",
+                        "spec")
+
+
+def _adapter_field_source(src_dict, filename: str) -> Source:
+    locator = src_dict if isinstance(src_dict, dict) else {}
+    return Source(
+        type="workbook",
+        filename=filename or None,
+        sheet=locator.get("sheet"),
+        cell=locator.get("cell"),
+        detail=f"冻结映射重放取值 evidence_id={locator.get('evidence_id')}",
+    )
+
+
+def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
+    """冻结映射重放记录实际驱动配件明细输出（P2 返工核心）。
+
+    - 输出记录的映射字段（qty/unit_price/净重/HS/品名/COO/规格…）直接取
+      自 ``_verify_frozen_mapping`` 对实际快照资产按冻结规则重放适配的
+      标准记录，原值与来源单元格随行留痕（provenance 可追溯）；
+    - 行身份交叉核对：重放记录的身份集合必须与已确认解析器（kit_confirmed，
+      继续执行 packing/identity/金额全部核对）的明细身份多重集合一致，
+      任何多出/缺失/重复即整体技术拒绝——绝不出现“映射校验无关区域、
+      旧解析结果照原样交付盖已验证章”的假交付；
+    - 未映射字段回退到已确认解析器取值（映射未声明的列没有被重授权，
+      仍由既有可信解析与核对负责）。
+    """
+    records = mapping_verification.get("records") or []
+    if not records:
+        _confirmed_fail("冻结映射重放未产生任何标准记录，拒绝执行")
+    filename = str(mapping_verification.get("filename") or "")
+    mapped: dict[str, dict] = {}
+    for rec in records:
+        fields = rec.get("fields") or {}
+        identity = fields.get("part_code")
+        if not identity or identity.get("value") in (None, ""):
+            _confirmed_fail("冻结映射重放记录缺少 part_code 身份，拒绝执行")
+        key = normalize_identifier(identity["value"])
+        if key in mapped:
+            _confirmed_fail(
+                f"冻结映射重放记录身份重复 {key!r}（row_id="
+                f"{rec.get('row_id')}）：映射未区分重复料号行，拒绝执行")
+        mapped[key] = fields
+
+    parser_records = list(parsed.records)
+    parser_keys = [normalize_identifier(r.part_code) for r in parser_records]
+    if sorted(mapped) != sorted(parser_keys):
+        only_mapped = sorted(set(mapped) - set(parser_keys))
+        only_parser = sorted(set(parser_keys) - set(mapped))
+        _confirmed_fail(
+            "冻结映射重放记录与已确认解析明细身份不一致：仅映射有 "
+            f"{only_mapped}，仅解析有 {only_parser}：映射与本票明细不对应，"
+            "拒绝执行（绝不给旧结果盖已验证章）")
+
+    merged: list[PartRecord] = []
+    for rec, key in zip(parser_records, parser_keys):
+        fields = dict(rec.fields)
+        for name in _MAPPED_PARTS_FIELDS:
+            fv = mapped[key].get(name)
+            if fv is None or fv.get("value") in (None, ""):
+                continue
+            fields[name] = FieldValue(
+                raw=fv.get("raw"), value=fv.get("value"),
+                source=_adapter_field_source(
+                    (fv.get("sources") or [None])[0], filename))
+        merged.append(PartRecord(part_code=rec.part_code, fields=fields,
+                                 row_index=rec.row_index))
+    parsed.records = merged
 
 
 def _confirmed_mail_rows(confirmed_rows: list, mail: dict) -> list:
@@ -1045,6 +1130,12 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
                 code="MAPPING_TRUSTED_SCOPE_MISSING",
                 message="冻结映射的 trusted_scope 未强制执行，不得交付",
                 required_action="请基于最新可信计划重新确认映射"))
+    if mapping_verification is not None and cand_kind == "machine":
+        # 整机执行没有任何已注册映射 profile（parts_invoice_v1 仅配件）；
+        # 显式拒绝而非退回旧整机解析器假交付。
+        _confirmed_fail(
+            "冻结映射执行暂仅支持配件 profile parts_invoice_v1；整机候选"
+            "携带冻结映射，显式拒绝执行（绝不把映射校验当整机输出证明）")
 
     if kind == "parts":
         parse_confirmed = _load_confirmed_kit_parser()
@@ -1070,9 +1161,22 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
         # 消除再生的白名单残留阻断；事实保留，金额/身份阻断绝不受影响。
         from .residue import apply_residue_reviews
         cleared = apply_residue_reviews(parsed.issues, candidate)
-        if mapping_verification is not None or cleared:
+        if mapping_verification is not None:
+            # 冻结映射的消费点（P2 返工）：重放标准记录实际驱动配件明细
+            # 输出（映射字段赢，未映射字段回退已确认解析；身份多重集合
+            # 不一致即技术拒绝）。绝不只把 verified 章盖在旧解析结果上。
+            _consume_mapped_parts_records(parsed, mapping_verification)
+            consumed = {
+                key: value for key, value in mapping_verification.items()
+                if key not in ("records", "adapter_issues")
+            }
+            consumed["records_consumed"] = mapping_verification["record_count"]
+            consumed["fields_consumed"] = mapping_verification["fields"]
+            consumed["residue_reviews_cleared"] = cleared
+            parsed.layout["mapping_confirmation"] = consumed
+        elif cleared:
             parsed.layout["mapping_confirmation"] = {
-                **(mapping_verification or {"verified": False}),
+                "verified": False,
                 "residue_reviews_cleared": cleared,
             }
         return _finish_parts(task_id, destination, parsed, country_index,
@@ -1120,9 +1224,9 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
     _check_confirmed_mail(carrier_rows, confirmed_rows)
     # 仅序列号行：按 B 返回的唯一机器配对补认 MSO（多候选/无匹配阻断）。
     _adopt_confirmed_msos(mail_rows, wb_result, issues)
-    if mapping_verification is not None:
-        # 冻结映射复核结果同样进整机布局留痕（与 parts 路径一致）。
-        wb_result.layout["mapping_confirmation"] = mapping_verification
+    # 注意：整机候选携带冻结映射已在入口显式拒绝（见上），此处绝不可能
+    # 出现 mapping_verification——整机映射 profile 未实现前不假交付。
+    assert mapping_verification is None
     return _finish_machine(task_id, destination, wb_result, mail_rows,
                            None, [], country_index, machine_index,
                            output_dir, overrides, issues, raw_aliases)
