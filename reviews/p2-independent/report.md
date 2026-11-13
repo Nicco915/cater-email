@@ -120,3 +120,71 @@ python3 reviews/p2-independent/run_audit.py   # 约 2-3 分钟，全合成、全
 
 命令、代码 base、反例、预期与实际、严重级别、可达公共边界均记录于
 `results.json` 与本报告。
+
+---
+
+## 附录 A：合入前加固与修复后复测说明（2026-11-13，不改历史结论）
+
+> 本节为**追加说明**。上方 30f669e 基线的全部发现（含 NEG-2 FINDING）
+> 为已发生事实，原文未改写；本节只说明审核工具自身的加固与复测用法。
+
+### A.1 执行器环境隔离加固（审核资产提交 `8146ec9`）
+
+合入主树前，`run_audit.py` 的子进程隔离从“pop 两个密码变量 + cwd=仓库
+根”升级为：
+
+- `audit_env()` 移除**全部**继承的 `CATER_*` 变量（不限于两个密码变量），
+  防止合入主树后从 shell 环境继承真实配置；
+- `CATER_ENV_FILE` 显式指向每个 case 独有的**不存在**合成 env 文件
+  （`config.py` 的 `_mail_environment()` 对缺失文件直接跳过，不报错），
+  因而既不读取启动目录 `.env`，也绝不读取主树 `.env`；
+- `run_cli` 的 `cwd` 改为隔离的 case 目录（不再是仓库根），`--config` /
+  `--runtime` 仍显式指向 case 私有副本，`PYTHONPATH` 只含本仓库 `src`。
+
+### A.2 合成环境哨兵（新用例 ENV-SENTINEL，PASS）
+
+用例在父进程注入合成毒值（`CATER_IMAP_PASSWORD=CATER_SMTP_PASSWORD=
+CATER_AUDIT_SENTINEL_MARKER=CATER_CONFIG= E4-SENTINEL-POISON`），并在 case
+目录放置毒 `.env`（`CATER_IMAP_PASSWORD="LOCAL_POISON"`），随后双重验证：
+公开 CLI `credentials status --json` 报 `imap_env/smtp_env=false`，且以同一
+`audit_env` 启动的裸 python 子进程回显的 `CATER_*` 仅含本执行器刻意设置
+的 `CATER_ENV_FILE` 隔离指针。证明继承环境与相邻 `.env` 均不可能污染任何
+CLI 子进程；毒值仅为合成哨兵，不指向任何真实凭据。
+
+### A.3 NEG-2 改为通用安全回归断言（不把吞行当预期通过）
+
+`case_neg2` 重写为对任意业务代码版本成立的结局断言，材料不变（3 行明细，
+末行品名以 TOTAL 开头、数量为非法文本、无真实 TOTAL 行）：
+
+1. staging **拒绝** → 验证零提案/零任务/批次仍 open 后记 **PASS**
+   （拒绝是正确修复形态之一，不再是 FAIL）；
+2. staging **通过** → 适配记录必须为 **3 条**（不吞行），且非法 qty 在
+   确认或执行被阻断、无交付文件 → **PASS**；
+3. staging 通过且仅 **2 条记录**（吞 1 行）→ **FINDING**（缺陷仍在）；
+4. 其余组合（拒绝但有残留写入、3 条记录但非法 qty 被放行交付）→
+   **FAIL**（新的安全问题）。
+
+### A.4 本次重跑结果（业务代码未变，历史发现保留）
+
+- 业务代码 base：`76b55ed`（`src/` 最后一次变更；自 30f669e 复审基线以来
+  `git diff 30f669e..HEAD -- src tests evals templates` 为空，业务代码
+  逐字节一致）；审核资产提交：`8146ec9`。
+- 8/8 用例符合预期：ENV-SENTINEL/POS-1/NEG-1/NEG-3/NEG-4/NEG-5/NEG-6 =
+  PASS；**NEG-2 仍为 FINDING**——这是 30f669e 基线已记录的历史事实在当前
+  未修复代码上的忠实复现，**未**被改写为 PASS。待原 P2 树的业务修复合入
+  后，NEG-2 预期转为结局 1 或结局 2（PASS）。
+- `results.json` 现同时记录 `code_base`（实际业务代码）与
+  `audit_assets_commit`（审核资产版本），防止把修复后复测误读为
+  30f669e 基线结果。
+
+### A.5 P2 修复合入后的复测方法
+
+在含业务修复的树上执行（全合成、全离线、约 2–3 分钟）：
+
+```bash
+python3 reviews/p2-independent/run_audit.py
+```
+
+判定：退出码 0 且 ENV-SENTINEL/POS-1/NEG-1/NEG-3..NEG-6 全部 PASS、NEG-2
+显示 PASS（结局 1 或 2）→ 安全回归通过；任一 FAIL/ERROR → 如实回报协调者，
+不得手工改写结论。临时产物仍全部落在被忽略的 `runtime/p2-independent-audit/`。

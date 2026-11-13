@@ -1,7 +1,23 @@
 {
-  "base_commit": "30f669e849e7c1459df8a1487e1cb49908069762",
+  "code_base": "76b55ed0a20cd2bab8682842845989f791c9ad7e",
+  "audit_assets_commit": "8146ec9c6516a68e76501945309fdbf54c674e37",
   "python": "3.13.5",
+  "run_note": "E.4 独立对抗复审执行器（环境隔离加固版）。业务代码（src/）自 30f669e 复审基线以来未变更（git diff 为空），NEG-2 FINDING 为保留的 30f669e 历史发现，非新回归；本工具可用于 P2 修复合入后的安全回归复测",
   "results": [
+    {
+      "case": "ENV-SENTINEL",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "父进程注入的合成 CATER_* 毒值与 case 目录毒 .env 均不得进入 CLI 子进程（credentials status 无 env 凭据；子进程 CATER_* 为空）",
+      "observed": "credentials rc=0 imap_env=False smtp_env=False；子进程 CATER_* 泄露=False（子进程回显: ['CATER_ENV_FILE']）",
+      "evidence": {
+        "credentials_rc": 0,
+        "imap_env": false,
+        "smtp_env": false,
+        "child_env_echo": "['CATER_ENV_FILE']",
+        "poison_dotenv": "CATER_IMAP_PASSWORD=LOCAL_POISON"
+      }
+    },
     {
       "case": "POS-1",
       "verdict": "PASS",
@@ -35,7 +51,7 @@
       "verdict": "FINDING",
       "severity": "中（验证保真度缺陷；最终交付仍被下游拦截，无错误放行）",
       "expectation": "staging 验证不得静默吞行（3 行明细应 3 条记录或显式阻断）",
-      "observed": "staging 通过且仅 2 条记录（吞 1 行），ROW_COVERAGE=pass；确认拦截=True 零写入=True",
+      "observed": "staging 通过且仅 2 条记录（吞 1 行），ROW_COVERAGE=pass；确认拦截=True 执行拦截=False 无交付=True",
       "evidence": {
         "record_count": 2,
         "checks": {
@@ -59,7 +75,8 @@
           "FIELD_TYPES": "pass"
         },
         "confirm_blocked": true,
-        "zero_write": true
+        "exec_blocked": false,
+        "no_delivery": true
       }
     },
     {
@@ -94,7 +111,7 @@
       "observed": "拒绝=True 无台账=True hold与批次状态保持=True",
       "evidence": {
         "offline_rc": 1,
-        "output": "VALIDATION_ERROR: 快照 snapshot.json 校验失败：附件哈希不符：6906eef2613a6202_kit.xlsx（缺失或篡改）\n"
+        "output": "VALIDATION_ERROR: 快照 snapshot.json 校验失败：附件哈希不符：763258fc0cc6675c_kit.xlsx（缺失或篡改）\n"
       }
     },
     {
