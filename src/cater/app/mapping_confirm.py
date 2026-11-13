@@ -279,7 +279,13 @@ def _build_proposal(*, template: dict, bundle, proposal_id: str,
 
 
 class MappingConfirmationService:
-    """staging 入口：绑定批次/计划/候选与启用规则，产出冻结映射块。"""
+    """staging 入口：绑定批次/计划/候选与启用规则，产出冻结映射块。
+
+    P3：:meth:`stage_proposal` 提供**本票提案 staging**（模型/人工已登记
+    提案 → 服务端重新提源验证 → v3 origin=proposal 冻结块），与 rule
+    staging 互斥来源、同一 confirm 入口消费；不伪造 rule key、不自动
+    启用通用规则。
+    """
 
     def __init__(self, db: Database, batches: BatchService,
                  registry: RuleRegistry, proposal_store=None,
@@ -289,6 +295,49 @@ class MappingConfirmationService:
         self.registry = registry
         self.proposal_store = proposal_store
         self.logger = logger
+        # AppService 接线：model_jobs / ai 模式提供方（stage_proposal 用）。
+        self.model_jobs = None
+        self.ai_mode_provider = None
+
+    @staticmethod
+    def _ai_mode(provider) -> str:
+        if provider is None:
+            return "off"
+        mode = str(provider() or "off").strip().lower()
+        return mode if mode in ("off", "shadow", "assisted") else "off"
+
+    def _load_candidate_bundle(self, batch_id: str, candidate: dict,
+                               proposal_id: str):
+        """按候选资产清单重提证据束（hash 校验，防替换/篡改）。"""
+        refs = [r for r in candidate.get("source_refs") or []
+                if str(r.get("sha256") or "").strip()]
+        if not refs:
+            raise ValidationError("候选未引用任何材料资产")
+        bundles: list = []
+        manifest: list[str] = []
+        for ref in refs:
+            sha = str(ref["sha256"]).strip().lower()
+            asset = self.db.fetchone(
+                "SELECT filename, path FROM batch_assets"
+                " WHERE batch_id = ? AND sha256 = ?", (batch_id, sha))
+            if asset is None:
+                raise ValidationError("候选引用的材料不在批次资产中")
+            path = Path(str(asset["path"]))
+            if not path.is_file() or sha256_file(path) != sha:
+                raise ValidationError(
+                    f"批次材料 {asset['filename']} 校验失败（缺失或被篡改），"
+                    "已拒绝 staging")
+            bundle = extract_workbook(str(path), filename=str(asset["filename"]))
+            if not bundle.coverage.get("complete"):
+                raise MappingConfirmationError(
+                    f"{asset['filename']}: 证据束不完整")
+            bundles.append(bundle)
+            manifest.append(sha)
+        if len(bundles) != 1:
+            raise MappingConfirmationError(
+                f"候选工作簿数量 {len(bundles)}（首版只支持恰好 1 个），"
+                "请拆分后分别处理")
+        return bundles[0], sorted(manifest)
 
     def stage(self, batch_id: str, *, plan_id: str, candidate_key: str,
               rule_key: str, rule_version: int, actor: str,
@@ -457,3 +506,280 @@ class MappingConfirmationService:
         return self.proposal_store.decide_proposal(
             proposal_id=proposal_id, adopt=adopted, actor=actor,
             reason=reason)
+
+    # ------------------------------------------------------------------
+    # P3：per-ticket proposal staging（本票采用路径，与 rule staging 互斥）
+    # ------------------------------------------------------------------
+    def stage_proposal(self, proposal_id: str, *, batch_id: str,
+                       plan_id: str, candidate_key: str, actor: str,
+                       reason: str) -> dict:
+        """把**服务端已登记提案** staging 为本票冻结映射（v3 origin）。
+
+        - 只接受服务端保存的 pending 提案 ID；模型响应/作业完成/普通登记
+          绝不自动触发本方法（采用永远起于显式人工动作 actor/reason）；
+        - 提案原 payload/digest 不可变；stage ID = proposal_id，首次
+          原子写入后块与 staged_context 不可覆盖：同上下文幂等返回完全
+          相同块；上下文漂移（plan/fingerprint/资产/scope 变化）显式拒绝
+          并要求重新分析，绝不原地重签；
+        - 重新从当前可信来源提源（hash 校验）、按服务端票域白名单重跑
+          parse + validate + adapter；坏提案/越界引用零 stage 产物、
+          拒绝审计落 mapping_stage_events；
+        - 模式闸：仅 assisted 登记的提案可在 assisted 模式下 stage；
+          shadow 结果不得静默升级（升级=新的 assisted 分析版本）；
+        - 不伪造 rule key、不自动启用/停用任何注册表规则。
+        """
+        if self.proposal_store is None:
+            raise MappingConfirmationError(
+                "MappingConfirmationService 未配置 proposal_store，"
+                "不能做提案 staging")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValidationError("必须提供真实 actor（显式人工动作）")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError("必须提供可审计的理由 reason")
+        mode = self._ai_mode(self.ai_mode_provider)
+        if mode != "assisted":
+            raise MappingConfirmationError(
+                f"ai.mode={mode}：模型提案的显式本票 staging 仅在 "
+                "assisted 模式可用（shadow 结果不得静默升级采用，"
+                "off/shadow 切换后新 stage 按模式策略拒绝）")
+
+        batch = self.batches.require_batch(batch_id)
+        if batch["status"] != "open":
+            raise ValidationError(
+                f"批次状态 {batch['status']} 不允许映射确认 staging")
+        plan = self.batches.require_plan(plan_id)
+        if str(plan["batch_id"]) != batch_id:
+            raise KeyError(plan_id)
+        if str(plan["id"]) != str(batch.get("current_plan_id")):
+            raise ValidationError(
+                "staging 所基于的方案版本已过期，请基于最新方案重试")
+        preview = json.loads(str(plan["preview_json"]))
+        candidate = next(
+            (c for c in preview.get("candidates", [])
+             if str(c.get("candidate_id")) == candidate_key), None)
+        if candidate is None:
+            raise ValidationError(f"候选 {candidate_key!r} 不在当前方案中")
+
+        proposal = self.proposal_store.get_proposal(proposal_id)
+        if proposal is None:
+            raise KeyError(proposal_id)
+        if proposal["status"] != "pending":
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 状态为 {proposal['status']}，只有 "
+                "pending 提案可 staging（已决定/过期提案绝不重复 stage）")
+        if str(proposal.get("batch_id")) != batch_id \
+                or str(proposal.get("plan_id")) != str(plan["id"]) \
+                or str(proposal.get("candidate_key")) != str(candidate_key):
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 与本批次/当前方案/候选不绑定"
+                "（别票或旧方案提案绝不能 staging；请对本票重新分析）")
+        created_by = str(proposal.get("created_by") or "")
+        if not created_by.startswith("model:"):
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 登记来源为 {created_by!r}：P3 本票"
+                " staging 只接受模型作业登记的提案（人工规则走 rules 通道）")
+
+        # 来源作业 lineage + 模式闸（shadow 登记的提案不可 stage）。
+        job_id = None
+        if self.model_jobs is not None:
+            job_row = self.db.fetchone(
+                "SELECT id, mode, status FROM model_jobs"
+                " WHERE proposal_id = ?", (proposal_id,))
+            if job_row is None:
+                raise MappingConfirmationError(
+                    f"提案 {proposal_id} 无模型作业 lineage，拒绝 staging")
+            if str(job_row["mode"]) != "assisted":
+                raise MappingConfirmationError(
+                    f"提案 {proposal_id} 来源作业为 {job_row['mode']} 模式："
+                    "shadow 结果不得静默升级为本票采用，请在 assisted 模式"
+                    "重新分析生成新版本")
+            if str(job_row["status"]) == "cancelled":
+                raise MappingConfirmationError(
+                    f"提案 {proposal_id} 来源作业已被取消，拒绝 staging")
+            job_id = str(job_row["id"])
+
+        # 提案原文不可变：重算 digest 必须与服务端登记一致。
+        from cater.core.mapping import parse_proposal, ProposalSchemaError
+        from .registry import proposal_digest
+        try:
+            reparsed = parse_proposal(proposal["payload"])
+        except ProposalSchemaError as exc:
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 原 payload 结构非法："
+                f"{'；'.join(exc.reasons)}") from exc
+        if proposal_digest(reparsed) != str(proposal.get("proposal_digest")):
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} digest 与原文不符：payload 不可变，"
+                "拒绝 staging")
+
+        scope = self._stage_scope(proposal, batch_id, candidate)
+        staged_context = self._build_stage_context(
+            proposal, plan, candidate, scope, actor, reason)
+
+        # 先重提源全量重验证（失败=拒绝审计，零 stage 产物）。
+        try:
+            block = self._build_proposal_block(
+                proposal, batch_id, candidate, scope, job_id,
+                str(plan["source_fingerprint"]), actor)
+        except Exception as exc:
+            self._record_stage_event(proposal_id, "reject", actor,
+                                     reason=str(exc)[:500],
+                                     plan_id=str(plan["id"]),
+                                     fingerprint=str(plan["source_fingerprint"]))
+            raise
+        validation = block.pop("_validation")
+
+        # 首次 stage 原子发布：context+块+验证+资产清单同一事务写入，
+        # staged_context_json IS NULL 条件 + rowcount 防并发双 stage。
+        with self.db.transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE mapping_proposals
+                   SET staged_context_json = ?, frozen_block_json = ?,
+                       validation_json = ?, source_manifest_json = ?
+                 WHERE proposal_id = ? AND staged_context_json IS NULL
+                """,
+                (json.dumps(staged_context, ensure_ascii=False,
+                            sort_keys=True, default=str),
+                 json.dumps(block, ensure_ascii=False, sort_keys=True),
+                 json.dumps(validation, ensure_ascii=False, sort_keys=True,
+                            default=str),
+                 json.dumps(sorted(scope["manifest"]), ensure_ascii=False),
+                 proposal_id),
+            )
+            if cursor.rowcount != 1:
+                fresh = self.proposal_store.get_proposal(proposal_id)
+                existing = fresh.get("staged_context") if fresh else None
+                if existing == staged_context and \
+                        isinstance(fresh.get("frozen_block"), dict):
+                    # 同上下文幂等返回：块与上下文不可覆盖。
+                    return {"proposal_id": proposal_id,
+                            "block": fresh["frozen_block"],
+                            "idempotent": True}
+                raise MappingConfirmationError(
+                    f"提案 {proposal_id} 已被 staging（上下文不同=漂移）："
+                    "块与 context 不可覆盖，请重新分析生成新提案")
+            self._insert_stage_event_conn(
+                conn, proposal_id, "stage", actor, reason,
+                plan_id=str(plan["id"]),
+                fingerprint=str(plan["source_fingerprint"]),
+                detail={"mapping_digest": block["mapping_digest"],
+                        "scope_region_count": len(scope["scope"].get(
+                            "region_ids") or [])})
+        if self.logger:
+            self.logger.info("mapping_proposal_staged",
+                             proposal_id=proposal_id,
+                             batch_id=batch_id, candidate_key=candidate_key,
+                             actor=actor)
+        return {"proposal_id": proposal_id, "block": block,
+                "idempotent": False}
+
+    def _stage_scope(self, proposal: dict, batch_id: str,
+                     candidate: dict) -> dict:
+        """服务端票域（与提交/登记/confirm/重放同一条推导路径）。"""
+        from cater.core.mapping import authorized_ticket_scope
+        bundle, manifest = self._load_candidate_bundle(
+            batch_id, candidate, str(proposal["proposal_id"]))
+        scope = authorized_ticket_scope(bundle, candidate)
+        if not scope.get("region_ids"):
+            raise MappingConfirmationError(
+                "服务端票域白名单为空：候选 region 授权不足，拒绝 staging"
+                "（未知归属不得自动扩大到整个文件）")
+        return {"bundle": bundle, "scope": scope, "manifest": manifest}
+
+    @staticmethod
+    def _build_stage_context(proposal: dict, plan: dict, candidate: dict,
+                             scope: dict, actor: str, reason: str) -> dict:
+        return {
+            "staged_by": actor.strip(),
+            "reason": reason.strip(),
+            "plan_id": str(plan["id"]),
+            "plan_version": int(plan["version"]),
+            "fingerprint": str(plan["source_fingerprint"]),
+            "candidate_key": str(candidate.get("candidate_id")),
+            "scope": {"source_ids": list(scope["scope"].get("source_ids")),
+                      "region_ids": list(scope["scope"].get("region_ids"))},
+            "source_manifest": list(scope["manifest"]),
+            "proposal_digest": str(proposal.get("proposal_digest")),
+            "created_by": str(proposal.get("created_by")),
+        }
+
+    def _build_proposal_block(self, proposal: dict, batch_id: str,
+                              candidate: dict, scope: dict,
+                              job_id: Optional[str], fingerprint: str,
+                              actor: str) -> dict:
+        """重提源验证并构造 v3 origin=proposal 冻结块。"""
+        from cater.core.evidence.bundle import EXTRACTOR_VERSION
+        from cater.core.mapping import (ADAPTER_SCHEMA_VERSION,
+                                        VALIDATOR_VERSION,
+                                        MappingRejectedError,
+                                        build_frozen_block_v3,
+                                        build_standard_records,
+                                        parse_proposal, validate_mapping)
+        bundle = scope["bundle"]
+        parsed = parse_proposal(proposal["payload"])
+        proposal_data = parsed.to_dict()
+        validation = validate_mapping(
+            bundle, proposal_data, trusted_scope=scope["scope"])
+        blocking = [c for c in validation.checks
+                    if c.status == "fail" and c.blocking]
+        if blocking:
+            codes = sorted({c.rule_id for c in blocking})
+            raise MappingConfirmationError(
+                f"提案重验证存在 blocking check {codes}，拒绝 staging"
+                "（不清洗字段/不补引用修成通过）")
+        try:
+            adapter_result = build_standard_records(
+                bundle, proposal_data, trusted_scope=scope["scope"])
+        except MappingRejectedError as exc:
+            raise MappingConfirmationError(
+                f"提案适配被拒绝：{exc}") from exc
+        profile_ref = parsed.profile_refs[0]
+        from cater.core.mapping import get_profile
+        profile = get_profile(profile_ref["name"])
+        if not profile.get("name") or profile.get("version", 0) < 1:
+            raise MappingConfirmationError(
+                f"提案引用的 profile {profile_ref['name']!r} 未实现")
+        origin = {
+            "kind": "proposal",
+            "proposal_id": str(proposal["proposal_id"]),
+            "proposal_digest": str(proposal["proposal_digest"]),
+            "recorded_by": str(proposal.get("created_by") or ""),
+        }
+        if job_id:
+            origin["job_id"] = job_id
+        block = build_frozen_block_v3(
+            origin=origin, profile=profile, proposal=proposal_data,
+            adapter_result=adapter_result, trusted_scope=scope["scope"],
+            validator_version=VALIDATOR_VERSION,
+            extractor_version=EXTRACTOR_VERSION,
+            adapter_version=ADAPTER_SCHEMA_VERSION,
+            created_by=actor.strip(), created_at=utc_now())
+        block["_validation"] = validation.to_dict()
+        return block
+
+    def _record_stage_event(self, proposal_id: str, action: str, actor: str,
+                            *, reason: str, plan_id: str,
+                            fingerprint: str, detail=None) -> None:
+        with self.db.transaction() as conn:
+            self._insert_stage_event_conn(conn, proposal_id, action, actor,
+                                          reason, plan_id=plan_id,
+                                          fingerprint=fingerprint,
+                                          detail=detail)
+
+    @staticmethod
+    def _insert_stage_event_conn(conn, proposal_id: str, action: str,
+                                 actor: str, reason: str, *, plan_id: str,
+                                 fingerprint: str, detail=None) -> None:
+        conn.execute(
+            """
+            INSERT INTO mapping_stage_events (
+                id, proposal_id, action, actor, reason, plan_id,
+                fingerprint, detail_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (new_id("mstg"), proposal_id, action, actor.strip(),
+             reason.strip(), plan_id, fingerprint,
+             json.dumps(detail or {}, ensure_ascii=False,
+                        sort_keys=True, default=str), utc_now()),
+        )

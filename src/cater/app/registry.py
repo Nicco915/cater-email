@@ -823,4 +823,6 @@ class ProposalStore:
         row["frozen_block"] = _json(row.pop("frozen_block_json", None), None)
         row["source_manifest"] = _json(
             row.pop("source_manifest_json", None), None)
+        row["staged_context"] = _json(
+            row.pop("staged_context_json", None), None)
         return row

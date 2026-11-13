@@ -181,9 +181,30 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
     """
     from .evidence import extract_workbook
     from .mapping import (ADAPTER_SCHEMA_VERSION, VALIDATOR_VERSION,
-                          MappingRejectedError, build_standard_records,
-                          compute_mapping_digest, get_profile, parse_proposal,
-                          profile_definition_digest, validate_mapping)
+                          FROZEN_BLOCK_SCHEMA_V3, MappingRejectedError,
+                          build_standard_records, compute_mapping_digest,
+                          compute_origin_mapping_digest, get_profile,
+                          parse_proposal, profile_definition_digest,
+                          validate_mapping)
+
+    schema_version = mapping.get("schema_version")
+    origin = mapping.get("origin") if isinstance(mapping.get("origin"), dict) \
+        else None
+    if schema_version == FROZEN_BLOCK_SCHEMA_V3:
+        if origin is None or origin.get("kind") not in ("rule", "proposal"):
+            _confirmed_fail("冻结映射 v3 块缺互斥 origin（rule/proposal），"
+                            "拒绝执行")
+    elif origin is not None:
+        _confirmed_fail("冻结映射 v2 块不得携带 origin（来源互斥），"
+                        "拒绝执行")
+    origin_rule = None
+    if origin is not None and origin.get("kind") == "rule":
+        origin_rule = {"key": str(origin.get("key")),
+                       "version": int(origin.get("version"))}
+    replay_rule = origin_rule or dict(mapping.get("rule") or {})
+    if not replay_rule and not (origin is not None
+                                and origin.get("kind") == "proposal"):
+        _confirmed_fail("冻结映射块缺 rule/origin 来源，拒绝执行")
 
     profile_name = str(mapping["profile"]["name"])
     profile = get_profile(profile_name)
@@ -243,19 +264,29 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
 
     trusted_scope_enforced = trusted_scope is not None
     from .evidence.bundle import EXTRACTOR_VERSION
-    digest = compute_mapping_digest(
-        adapter_result=adapter_result, proposal=proposal_data,
-        rule_key=str(mapping["rule"]["key"]),
-        rule_version=int(mapping["rule"]["version"]),
-        profile=profile, validator_version=VALIDATOR_VERSION,
-        extractor_version=EXTRACTOR_VERSION,
-        adapter_version=ADAPTER_SCHEMA_VERSION)
+    if origin is not None and origin.get("kind") == "proposal":
+        digest = compute_origin_mapping_digest(
+            adapter_result=adapter_result, proposal=proposal_data,
+            origin=dict(origin), trusted_scope=trusted_scope,
+            profile=profile, validator_version=VALIDATOR_VERSION,
+            extractor_version=EXTRACTOR_VERSION,
+            adapter_version=ADAPTER_SCHEMA_VERSION)
+    else:
+        digest = compute_mapping_digest(
+            adapter_result=adapter_result, proposal=proposal_data,
+            rule_key=str(replay_rule["key"]),
+            rule_version=int(replay_rule["version"]),
+            profile=profile, validator_version=VALIDATOR_VERSION,
+            extractor_version=EXTRACTOR_VERSION,
+            adapter_version=ADAPTER_SCHEMA_VERSION)
     if digest != str(mapping["mapping_digest"]):
         _confirmed_fail("冻结映射摘要重算不符（规则/来源/代码版本任一变化），"
                         "拒绝执行")
     return {
         "verified": True,
-        "rule": dict(mapping["rule"]),
+        "schema_version": int(schema_version),
+        "origin": dict(origin) if origin else None,
+        "rule": replay_rule if origin is None else origin_rule,
         "profile": {"name": profile["name"], "version": profile["version"]},
         "trusted_scope_enforced": trusted_scope_enforced,
         "validator_version": VALIDATOR_VERSION,

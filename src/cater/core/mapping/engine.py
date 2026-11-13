@@ -55,6 +55,7 @@ _TOTAL_LABEL_RE = re.compile(
     + r"\s*(?:[:：]\s*)?$",
     re.IGNORECASE)
 _CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
+_REGION_RE = re.compile(r"^reg_[0-9a-f]{24}$")
 
 # 数量/金额/重量“有限且合理”的统一边界（contracts/README 约束）：
 # 拒绝 NaN/Infinity/-Infinity/极端指数与无意义字符串，统一结构化拒绝，
@@ -1267,9 +1268,16 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 授权的表头行边界：{region_id: {"header_rows": [int, ...]}}。
     # 授权只对本集合内的来源生效（scope-bound），且结构非法即阻断——
     # 它来自调用方参数而非提案，模型无法在提案里复制一份来冒用。
+    # trusted_scope.region_ids（P3 契约修订）：服务端按 (资产 sha,
+    # sheet) 成对授权推导的区域白名单。缺省=旧语义（不限制区域）；
+    # **显式空集合=拒绝全部区域访问**，不是未限制。覆盖所有引用路径：
+    # region_refs/field op/identity link/exclusion 的 touched_regions，
+    # 以及直接 evidence_refs 与问题引用所属区域（派生闭包同受限制）。
     allowed_scope_sources: set = set()
     authorized_boundaries: dict[str, set] = {}
     scope_problems: list = []
+    _MISSING = object()
+    allowed_region_set: Optional[set] = None
     if trusted_scope is not None:
         allowed_scope_sources = set(trusted_scope.get("source_ids") or [])
         over = sorted(s for s in scope_sources if s not in allowed_scope_sources)
@@ -1300,14 +1308,42 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                     else:
                         authorized_boundaries.setdefault(rid, set()).update(
                             rows_v)
+        raw_regions = trusted_scope.get("region_ids", _MISSING)
+        if raw_regions is not _MISSING:
+            if not isinstance(raw_regions, list) or any(
+                    not isinstance(r, str) or not _REGION_RE.match(r)
+                    for r in raw_regions):
+                scope_problems.append(
+                    "trusted_scope.region_ids 必须是 reg_ 引用数组"
+                    "（显式空集合=拒绝全部区域访问）")
+            else:
+                # 显式空集合保留为空集：下方所有 touched/引用区域全部越界。
+                allowed_region_set = set(raw_regions)
+                over_regions = sorted(
+                    r for r in touched_regions if r not in allowed_region_set)
+                if over_regions:
+                    scope_problems.append(
+                        "操作触碰授权区域白名单之外的区域（同文件异票/"
+                        "未授权 sheet 禁止）：" + ", ".join(over_regions))
+                all_evidence_refs = list(proposal.evidence_refs)
+                for question in proposal.unresolved_questions:
+                    all_evidence_refs.extend(
+                        question.get("evidence_refs") or [])
+                for ref in all_evidence_refs:
+                    cell = resolver.cells_by_id.get(ref)
+                    if cell is not None and \
+                            cell.region_id not in allowed_region_set:
+                        scope_problems.append(
+                            f"证据引用 {ref} 属于未授权区域 "
+                            f"{cell.region_id}（闭包越界）")
     _norm(v, Check(rule_id="TRUSTED_SCOPE",
                    status="pass" if not scope_problems else "fail",
                    blocking=True,
                    observed=None if not scope_problems else scope_problems,
                    reason="" if not scope_problems else
                    "candidate_scope 越出可信调用方允许的票域，或"
-                   " trusted_scope.boundaries 结构非法（模型自行扩大来源"
-                   "不构成授权）",
+                   " trusted_scope.boundaries/region_ids 结构非法（模型"
+                   "自行扩大来源或区域不构成授权）",
                    action="" if not scope_problems else
                    "由可信调用方在 trusted_scope 中显式授权"))
 

@@ -1635,12 +1635,23 @@ class BatchService:
                 raise ValidationError(
                     f"staged 提案 {proposal_id} 的服务端验证证据不可采用："
                     f"{reject_reason}")
-            rule = self.rule_registry.get_rule(
-                str(block["rule"]["key"]), int(block["rule"]["version"]))
+            origin = block.get("origin") \
+                if isinstance(block, dict) else None
+            if isinstance(origin, dict) and origin.get("kind") == "proposal":
+                staged[str(key)] = self._verify_proposal_origin(
+                    proposal, block, candidate, cand_shas, plan, key)
+                continue
+            if isinstance(origin, dict) and origin.get("kind") == "rule":
+                rule_key, rule_version = str(origin.get("key")), \
+                    int(origin.get("version"))
+            else:
+                rule_key = str(block["rule"]["key"])
+                rule_version = int(block["rule"]["version"])
+            rule = self.rule_registry.get_rule(rule_key, rule_version)
             if rule is None:
                 raise ValidationError(
                     f"staged 提案 {proposal_id} pin 的规则 "
-                    f"{block['rule']['key']}@{block['rule']['version']} "
+                    f"{rule_key}@{rule_version} "
                     "不存在：请基于当前规则重新 staging")
             if rule["status"] != "enabled":
                 raise ValidationError(
@@ -1658,6 +1669,141 @@ class BatchService:
                     f"{applies_error}：请重新 staging")
             staged[str(key)] = proposal
         return staged
+
+    def _verify_proposal_origin(self, proposal: dict, block: dict,
+                                candidate: dict, cand_shas: list,
+                                plan: dict, key: str) -> dict:
+        """v3 origin=proposal 的 confirm 期复核（替代 registry 检查）。
+
+        复核 origin digest 三方一致（行 digest == origin.digest == 块内
+        提案重算 digest）、payload 不可变、服务端票域白名单与当前
+        plan/候选推导一致（同一条推导路径）、stage 资产清单一致、作业
+        lineage 未取消、ai.mode 必须为 assisted（shadow 不得静默升级
+        采用；已确认任务的重放不经过本检查、不依赖当前 mode）。
+        任何不符：零业务写 + mapping_stage_events 拒绝审计。
+        """
+        from cater.core.mapping import (authorized_ticket_scope,
+                                        parse_proposal, ProposalSchemaError)
+        from .registry import proposal_digest
+
+        proposal_id = str(proposal["proposal_id"])
+
+        def _reject(message: str) -> None:
+            self._record_stage_reject(proposal, candidate_key=key,
+                                      message=message)
+            raise ValidationError(message)
+
+        origin = dict(block["origin"])
+        if str(origin.get("proposal_id")) != proposal_id:
+            _reject(f"staged 提案 {proposal_id} 的 origin.proposal_id 绑定"
+                    "不符（块被替换或冒用）")
+        try:
+            reparsed = parse_proposal(proposal["payload"])
+        except ProposalSchemaError as exc:
+            _reject(f"staged 提案 {proposal_id} 原 payload 结构非法："
+                    f"{'；'.join(exc.reasons)}")
+        recomputed = proposal_digest(reparsed)
+        if recomputed != str(proposal.get("proposal_digest")) \
+                or recomputed != str(origin.get("proposal_digest")):
+            _reject(f"staged 提案 {proposal_id} digest 绑定不符：payload/"
+                    "origin/行摘要三者必须一致（提案不可变，绝不原地重签）")
+        staged_context = proposal.get("staged_context")
+        if not isinstance(staged_context, dict):
+            _reject(f"staged 提案 {proposal_id} 缺 staged_context（未经"
+                    "服务端 per-ticket stage 的提案不能确认）")
+        scope_now = self._derive_candidate_scope(proposal, candidate)
+        scope_frozen = staged_context.get("scope") or {}
+        for field in ("source_ids", "region_ids"):
+            if sorted(scope_frozen.get(field) or []) != \
+                    sorted(scope_now.get(field) or []):
+                _reject(f"staged 提案 {proposal_id} 的授权票域已漂移"
+                        "（stage 后计划/资产变化）：请重新 staging")
+        block_scope = block.get("trusted_scope") or {}
+        for field in ("source_ids", "region_ids"):
+            if sorted(block_scope.get(field) or []) != \
+                    sorted(scope_now.get(field) or []):
+                _reject(f"staged 提案 {proposal_id} 冻结块票域与服务端"
+                        "授权不一致：请重新 staging")
+        if sorted(staged_context.get("source_manifest") or []) != cand_shas:
+            _reject(f"staged 提案 {proposal_id} 的 stage 资产清单与当前"
+                    "候选不一致：请重新 staging")
+        job_id = origin.get("job_id")
+        if job_id:
+            job = self.db.fetchone(
+                "SELECT status, mode FROM model_jobs WHERE id = ?",
+                (str(job_id),))
+            if job is None:
+                _reject(f"staged 提案 {proposal_id} 的 origin.job_id 不存在"
+                        "（lineage 断裂）")
+            if str(job["status"]) == "cancelled":
+                _reject(f"staged 提案 {proposal_id} 来源作业已取消：拒绝"
+                        "采用（重分析请生成新提案）")
+        mode_provider = getattr(self, "ai_mode_provider", None)
+        mode = "off"
+        if mode_provider is not None:
+            mode = str(mode_provider() or "off").strip().lower()
+        if mode != "assisted":
+            _reject(f"ai.mode={mode}：staged 模型提案只能在 assisted 模式"
+                    "显式确认（shadow/off 不得静默升级采用）")
+        return proposal
+
+    def _derive_candidate_scope(self, proposal: dict,
+                                candidate: dict) -> dict:
+        """当前 plan/候选 + 实际资产推导的授权票域（与 stage 同路径）。"""
+        from pathlib import Path as _Path
+
+        from cater.core.evidence import extract_workbook
+        from cater.core.mapping import authorized_ticket_scope
+        from .util import sha256_file
+
+        batch_id = str(proposal.get("batch_id") or "")
+        refs = [r for r in candidate.get("source_refs") or []
+                if str(r.get("sha256") or "").strip()]
+        if not refs:
+            return {"source_ids": [], "region_ids": []}
+        combined_sources: list = []
+        combined_regions: list = []
+        for ref in refs:
+            sha = str(ref["sha256"]).strip().lower()
+            asset = self.db.fetchone(
+                "SELECT filename, path FROM batch_assets"
+                " WHERE batch_id = ? AND sha256 = ?", (batch_id, sha))
+            if asset is None:
+                return {"source_ids": [], "region_ids": []}
+            path = _Path(str(asset["path"]))
+            if not path.is_file() or sha256_file(path) != sha:
+                return {"source_ids": [], "region_ids": []}
+            bundle = extract_workbook(str(path),
+                                      filename=str(asset["filename"]))
+            scope = authorized_ticket_scope(bundle, candidate)
+            combined_sources.extend(scope.get("source_ids") or [])
+            combined_regions.extend(scope.get("region_ids") or [])
+        return {"source_ids": sorted(set(combined_sources)),
+                "region_ids": sorted(set(combined_regions))}
+
+    def _record_stage_reject(self, proposal: Optional[dict], *,
+                             candidate_key: str, message: str) -> None:
+        """confirm 期拒绝审计（零业务写，仅 append lineage 事件）。"""
+        from .util import new_id, utc_now
+        if proposal is None:
+            return
+        try:
+            self.db.execute(
+                """
+                INSERT INTO mapping_stage_events (
+                    id, proposal_id, action, actor, reason, plan_id,
+                    fingerprint, detail_json, created_at
+                ) VALUES (?, ?, 'reject', 'confirm', ?, NULL, NULL, ?, ?)
+                """,
+                (new_id("mstg"), str(proposal.get("proposal_id")),
+                 message[:500],
+                 json.dumps({"candidate_key": candidate_key},
+                            ensure_ascii=False), utc_now()))
+        except Exception:
+            if self.logger:
+                self.logger.warning(
+                    "stage_reject_audit_failed",
+                    proposal_id=proposal.get("proposal_id"))
 
     def verify_batch_task_snapshot(self, task_id: str) -> dict[str, Any]:
         """按 batch_tasks 持久化的可信哈希复核任务快照（防篡改/漂移）。
