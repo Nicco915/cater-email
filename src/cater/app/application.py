@@ -229,6 +229,7 @@ class AppService:
         credentials: CredentialProvider | None = None,
         logger: JsonlLogger | None = None,
         reference_importer: Callable[[str], list[dict[str, Any]]] | None = None,
+        model_provider: Any | None = None,
         recover: bool = True,
     ) -> None:
         self.config = config
@@ -298,6 +299,26 @@ class AppService:
             self.db, self.batches, self.rule_registry,
             proposal_store=self.proposal_store, logger=self.logger,
         )
+        # P3（plan/ai-integration §65-75）：provider-neutral 模型建议 +
+        # SQLite durable 作业队列。默认 FakeModelProvider（离线、零网络）；
+        # 真实 provider 适配属 Gate A 待决项。ai.mode 默认 off：提交与
+        # 执行都零 provider 调用；shadow/assisted 只写作业/提案/审计。
+        from .model_jobs import ModelJobService
+
+        self.model_jobs = ModelJobService(
+            self.db,
+            provider=model_provider,
+            batches=self.batches,
+            proposal_store=self.proposal_store,
+            registry=self.rule_registry,
+            logger=self.logger,
+            mode_provider=lambda: self.settings.current().ai_mode,
+        )
+        ai_mode_provider = lambda: self.settings.current().ai_mode
+        self.mapping_confirm.model_jobs = self.model_jobs
+        self.mapping_confirm.ai_mode_provider = ai_mode_provider
+        # 确认事务对 v3 origin=proposal 块的 assisted 模式闸。
+        self.batches.ai_mode_provider = ai_mode_provider
         self._reference_importer = reference_importer
         self.recovery_report: dict[str, Any] = {}
         # Global, task-less poll failures (for example IMAP down) surface only
@@ -353,6 +374,14 @@ class AppService:
     def recover(self) -> dict[str, Any]:
         interrupted_tasks = self.tasks.recover_incomplete()
         uncertain_outbox = self.outbox.recover_sending()
+        # P3：模型作业重启恢复——只回收**已过期租约**的 running 作业；
+        # 多进程仍有效的租约绝不抢夺。任何恢复都不调用 provider。
+        recovered_model_jobs: list[str] = []
+        try:
+            recovered_model_jobs = self.model_jobs.recover_interrupted()
+            self.model_jobs.expire_deadlines()
+        except Exception as exc:
+            self.logger.exception("model_jobs_recovery_failed", exc)
         send_unknown_tasks: list[str] = []
         for row in uncertain_outbox:
             if row["task_id"]:
@@ -387,6 +416,7 @@ class AppService:
             "interrupted_tasks": interrupted_tasks,
             "uncertain_outbox": [str(row["id"]) for row in uncertain_outbox],
             "send_unknown_tasks": send_unknown_tasks,
+            "recovered_model_jobs": recovered_model_jobs,
         }
 
     def close(self) -> None:
@@ -744,6 +774,16 @@ class AppService:
         )
         self.logger.info("mail_scan_completed", **report.as_dict())
         self.last_poll_error = "; ".join(report.errors) or None
+        # P3：异步模型作业沿既有 poll 生命周期驱动。ai.mode=off 时
+        # pump 零 provider 调用、零网络；shadow/assisted 只写作业/提案/
+        # 审计，绝不触碰 plan/确认/规则/hold/outbox。
+        try:
+            ai_report = self.model_jobs.pump(owner="poll")
+            if ai_report.get("provider_calls"):
+                self.logger.info("model_jobs_pumped", **ai_report)
+        except Exception as exc:
+            self.logger.exception("model_jobs_pump_failed", exc)
+            report.errors.append(f"model jobs: {type(exc).__name__}")
         return report
 
     # ------------------------------------------------------------------

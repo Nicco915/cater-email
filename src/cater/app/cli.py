@@ -21,6 +21,8 @@ from .application import AppService
 from .config import CredentialProvider, load_config, validate_config
 from .errors import CaterError, ConfigurationError, ValidationError
 from .engine import CoreUnavailable
+from .mapping_confirm import MappingConfirmationError
+from .model_jobs import ModelJobError
 from .runner import PollingService
 from .util import utc_now
 
@@ -1386,6 +1388,216 @@ def cmd_proposals(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ai(args: argparse.Namespace) -> int:
+    """阶段 P3：模型作业公共入口（只读查询 + 显式 submit/cancel/stage）。
+
+    三层权限分离：模型提案 → 本票 stage/confirm → 通用规则启用是三个
+    独立可信动作；本命令组只允许前两层入口，绝不自动启用注册表规则。
+    ai.mode=off 时 submit 与执行均为零调用；shadow/assisted 变化全部
+    经 settings 审计（config_versions）。
+    """
+    sub = args.ai_command
+    with _service(args) as service:
+        jobs = service.model_jobs
+        if sub == "status":
+            summary = jobs.usage_summary()
+            by_status = summary.get("jobs", {})
+            if args.json:
+                _emit_json({
+                    "ai_mode": service.settings.current().ai_mode,
+                    "provider_configured": jobs.provider is not None,
+                    "jobs": summary,
+                })
+            else:
+                print(f"ai.mode: {service.settings.current().ai_mode} "
+                      f"(off=零调用 / shadow=建议不落业务 / assisted=可本票采用)")
+                print(f"provider: {'configured' if jobs.provider else 'not configured (离线 fake 测试可注入)'}")
+                print("作业: " + " ".join(
+                    f"{status}={by_status.get(status, 0)}"
+                    for status in ("pending", "running", "succeeded",
+                                   "failed", "cancelled"))
+                    + f"  tokens={summary.get('tokens_total', 0)}")
+            return 0
+        if sub == "set-mode":
+            try:
+                settings = service.settings.update(
+                    {"ai.mode": args.mode}, actor="cli",
+                    reason=args.reason, production_ack=args.production_ack)
+            except ValidationError as exc:
+                print(f"设置无效（未做任何写入）: {exc}", file=sys.stderr)
+                return 1
+            if args.json:
+                _emit_json({"ai_mode": settings.ai_mode})
+            else:
+                print(f"ai.mode 已更新为 {settings.ai_mode}（审计记录 actor=cli）")
+            return 0
+        if sub == "jobs":
+            rows = jobs.list_jobs(status=args.status, batch_id=args.batch_id,
+                                  role=args.role)
+            if args.json:
+                _emit_json(rows)
+            else:
+                _print_table(
+                    ["作业号", "角色", "模式", "状态", "建议", "提案",
+                     "重试", "创建时间"],
+                    (
+                        [
+                            row["id"], row["role"], row["mode"],
+                            row["status"],
+                            row.get("suggestion_status") or "-",
+                            _clean_cell(row.get("proposal_id") or "-", 18),
+                            f"{row.get('attempts', 0)}/{row.get('max_attempts', 0)}",
+                            row["created_at"],
+                        ]
+                        for row in rows
+                    ),
+                )
+            return 0
+        if sub == "job":
+            job = jobs.maybe_get(args.job_id)
+            if job is None:
+                print(f"作业不存在: {args.job_id}", file=sys.stderr)
+                return 1
+            events = jobs.events(args.job_id)
+            if args.json:
+                _emit_json({"job": job, "events": events})
+            else:
+                print(f"作业: {job['id']}  role={job['role']}  "
+                      f"mode={job['mode']}  status={job['status']}")
+                print(f"建议状态: {job.get('suggestion_status') or '-'}  "
+                      f"尝试: {job.get('attempts', 0)}/{job.get('max_attempts', 0)}  "
+                      f"提案: {job.get('proposal_id') or '-'}")
+                if job.get("reject_reasons_json"):
+                    print(f"拒绝理由: {job['reject_reasons_json']}")
+                for event in events:
+                    print(f"- [{event['created_at']}] {event['action']} "
+                          f"by {event['actor']} {event.get('detail') or ''}")
+            return 0
+        if sub == "run-once":
+            # provider 缺省为离线 FakeModelProvider（零网络）；真实
+            # provider 适配属 Gate A 待决项。
+            report = jobs.pump(owner="cli", limit=args.limit)
+            if args.json:
+                _emit_json(report)
+            else:
+                print(f"泵送完成: mode={report.get('mode')} "
+                      f"processed={len(report.get('processed', []))} "
+                      f"provider_calls={report.get('provider_calls', 0)}")
+                for job_id in report.get("processed", []):
+                    job = jobs.maybe_get(job_id)
+                    state = (job or {}).get("status", "?")
+                    suggestion = (job or {}).get("suggestion_status")
+                    print(f"- {job_id}: {state}"
+                          + (f"（建议 {suggestion}）" if suggestion else ""))
+            return 0
+        if sub == "cancel":
+            try:
+                result = jobs.cancel(args.job_id, actor="cli",
+                                     reason=args.reason)
+            except ModelJobError as exc:
+                print(f"取消失败（未做任何写入）: {exc}", file=sys.stderr)
+                return 1
+            if args.json:
+                _emit_json(result)
+            else:
+                print(f"作业 {args.job_id} 已取消（reason={args.reason}）")
+            return 0
+        if sub == "suggest-mapping":
+            batch = service.batches.get_batch(args.batch_id)
+            if batch is None or not batch.get("current_plan_id"):
+                print("批次不存在或无当前方案（未做任何写入）",
+                      file=sys.stderr)
+                return 1
+            if args.route:
+                try:
+                    route = jobs.route_candidate(
+                        batch_id=args.batch_id,
+                        candidate_key=args.candidate, actor="cli")
+                except (KeyError, ModelJobError) as exc:
+                    print(f"路由失败（未做任何写入）: {exc}", file=sys.stderr)
+                    return 1
+                if args.json:
+                    _emit_json(route)
+                else:
+                    print(f"路由结果: {route['action']}"
+                          + (f"（规则 {route['rule']}，零模型调用）"
+                             if route.get("rule") else "")
+                          + (f"（作业 {route['job_id']}）"
+                             if route.get("job_id") else "")
+                          + (f"  说明: {route['reason']}"
+                             if route.get("reason") else ""))
+                return 0
+            try:
+                resolved = jobs.authorized_scope_for_candidate(
+                    batch_id=args.batch_id,
+                    plan_id=str(batch["current_plan_id"]),
+                    candidate_key=args.candidate)
+            except (KeyError, ModelJobError) as exc:
+                print(f"候选证据不可用（未做任何写入）: {exc}",
+                      file=sys.stderr)
+                return 1
+            scope = resolved["scope"]
+            job = jobs.submit_document_understanding(
+                bundle=resolved["bundle"], actor="cli",
+                batch_id=args.batch_id,
+                plan_id=str(batch["current_plan_id"]),
+                plan_fingerprint=str(resolved["plan"]["source_fingerprint"]),
+                plan_version=int(resolved["plan"]["version"]),
+                candidate_key=args.candidate,
+                allowed_source_ids=set(scope.get("source_ids") or []),
+                allowed_region_ids=set(scope.get("region_ids") or []))
+            if args.json:
+                _emit_json(job)
+            else:
+                print(f"已提交文档理解作业 {job['id']}（模式 {job['mode']}，"
+                      f"授权 region {len(scope.get('region_ids') or [])} 个），"
+                      "结果仅供人工参考；采用必须经 stage-proposal "
+                      "本票确认。")
+            return 0
+        if sub == "explain-issues":
+            task = service.tasks.require(args.task_id)
+            issues = task.get("open_issues") or []
+            if not issues:
+                print(f"任务 {args.task_id} 无待解释问题", file=sys.stderr)
+                return 1
+            job = jobs.submit_issue_explanation(
+                task_id=args.task_id, issues=issues, actor="cli")
+            if args.json:
+                _emit_json(job)
+            else:
+                print(f"已提交问题解释作业 {job['id']}（advisory，绝不自动"
+                      "改票/改快照）。")
+            return 0
+        if sub == "stage-proposal":
+            try:
+                staged = service.mapping_confirm.stage_proposal(
+                    args.proposal_id, batch_id=args.batch_id,
+                    plan_id=args.plan, candidate_key=args.candidate,
+                    actor="cli", reason=args.reason)
+            except KeyError:
+                print("批次/方案/候选不存在（未做任何写入）",
+                      file=sys.stderr)
+                return 1
+            except (MappingConfirmationError, ModelJobError) as exc:
+                print(f"stage 拒绝（未做任何写入）: {exc}", file=sys.stderr)
+                return 1
+            if args.json:
+                _emit_json(staged)
+            else:
+                block = staged["block"]
+                print(f"提案 {args.proposal_id} 已本票 staging：")
+                print(f"origin: {block['origin']['kind']}  "
+                      f"profile: {block['profile']['name']}@"
+                      f"{block['profile']['version']}")
+                print(f"映射摘要: {block['mapping_digest']}")
+                print("冻结块未写入快照；确认建票时用 batch-confirm "
+                      f"--staged {args.candidate}={args.proposal_id} 随快照"
+                      "发布（schema=3），服务端在确认事务内复核 scope/"
+                      "版本/作业/pending/当前 plan 后原子采用。")
+            return 0
+    raise ValidationError(f"未知 ai 子命令: {sub}")
+
+
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
@@ -1721,6 +1933,65 @@ def build_parser() -> argparse.ArgumentParser:
                 "List recorded mapping proposals (advice, never approval)")
     p.add_argument("--batch", dest="batch_id")
     p.add_argument("--status", choices=["pending", "adopted", "rejected"])
+
+    # 阶段 P3：模型作业公共入口（只读 + 显式 submit/cancel/stage；
+    # 真实 provider 适配待 Gate A，本阶段全部离线 fake 可注入）。
+    p = command("ai", cmd_ai, "Model job queries and explicit submissions")
+    ai_sub = p.add_subparsers(dest="ai_command", required=True)
+
+    sub = ai_sub.add_parser("status", help="Show ai.mode, provider presence, job counts")
+    _add_globals(sub, suppress=True)
+
+    sub = ai_sub.add_parser("set-mode", help="Set ai.mode (off/shadow/assisted, audited)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("mode", choices=["off", "shadow", "assisted"])
+    sub.add_argument("--reason", required=True)
+    sub.add_argument("--production-ack", action="store_true",
+                     help="Acknowledge production-affecting settings change")
+
+    sub = ai_sub.add_parser("jobs", help="List model jobs (read-only)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("--status", choices=["pending", "running", "succeeded",
+                                          "failed", "cancelled"])
+    sub.add_argument("--batch", dest="batch_id")
+    sub.add_argument("--role", choices=["document_understanding",
+                                        "issue_explanation",
+                                        "semantic_review"])
+
+    sub = ai_sub.add_parser("job", help="Show one model job with its event log")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("job_id")
+
+    sub = ai_sub.add_parser("run-once", help="Pump the model job queue once (offline fake/test only)")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("--limit", type=int, default=None)
+
+    sub = ai_sub.add_parser("cancel", help="Cancel a pending/running model job")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("job_id")
+    sub.add_argument("--reason", required=True)
+
+    sub = ai_sub.add_parser("suggest-mapping",
+                            help="Submit a document-understanding job for a candidate")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("batch_id")
+    sub.add_argument("--candidate", required=True)
+    sub.add_argument("--route", action="store_true",
+                     help="Rules-first routing check without submitting")
+
+    sub = ai_sub.add_parser("explain-issues",
+                            help="Submit an advisory issue-explanation job for a task")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("task_id")
+
+    sub = ai_sub.add_parser("stage-proposal",
+                            help="Per-ticket staging of a server-recorded model proposal")
+    _add_globals(sub, suppress=True)
+    sub.add_argument("proposal_id")
+    sub.add_argument("batch_id")
+    sub.add_argument("--plan", required=True)
+    sub.add_argument("--candidate", required=True)
+    sub.add_argument("--reason", required=True)
 
     return parser
 
