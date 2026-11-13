@@ -785,7 +785,8 @@ CREATE TABLE IF NOT EXISTS model_jobs (
                       CHECK (status IN ('pending', 'running', 'succeeded',
                                         'failed', 'cancelled')),
     suggestion_status TEXT NOT NULL DEFAULT 'none'
-                      CHECK (suggestion_status IN ('none', 'recorded',
+                      CHECK (suggestion_status IN ('none', 'pending_record',
+                                                   'recorded', 'rejected',
                                                    'rejected')),
     batch_id          TEXT,
     plan_id           TEXT,

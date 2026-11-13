@@ -112,3 +112,101 @@ PROFILES["parts_invoice_kit_v1"] = PARTS_INVOICE_KIT_V1
 
 def get_profile(name: str) -> dict:
     return PROFILES.get(name, PROFILE_UNKNOWN)
+
+
+# ----------------------------------------------------------------------
+# 受控 profile 实例化（P3 初审§5：规则优先路由不得把"候选没有 profile"
+# 当未知格式跳过 profile 钉死的已启用规则；也不猜 profile、不放宽约束）
+# ----------------------------------------------------------------------
+
+_CELL_REF_RE = __import__("re").compile(r"^([A-Z]+)([0-9]+)$")
+
+
+def _sheet_rows_by_text(bundle) -> list:
+    """每个 sheet region → {行号: 该行归一化文本集合}（仅字符串单元格）。"""
+    from ..parsing.headers import normalize_header
+
+    sheets: list = []
+    for region in bundle.regions:
+        if region.kind != "sheet":
+            continue
+        rows: dict = {}
+        for cell in region.cells:
+            if cell.raw_type != "string" or cell.raw_value in (None, ""):
+                continue
+            match = _CELL_REF_RE.match(
+                str((cell.locator or {}).get("cell") or ""))
+            if not match:
+                continue
+            rows.setdefault(int(match.group(2)), set()).add(
+                normalize_header(str(cell.raw_value)))
+        sheets.append(rows)
+    return sheets
+
+
+def _profile_structural_match(profile: dict, sheets: list) -> bool:
+    """profile 结构前件：某 sheet 某行的归一化表头覆盖 required 全部字段。
+
+    这是代码内受控判定（注册别名表 + required 清单），不是模型猜测；
+    行内每个 required 字段都至少要有一个单元格命中其注册别名
+    （两侧都走同一归一化，空格/标点变体不影响命中）。
+    """
+    from ..parsing.headers import normalize_header
+
+    required = list(profile.get("required") or [])
+    aliases = profile.get("header_aliases") or {}
+    if not required:
+        return False
+    normalized_aliases = {
+        field: {normalize_header(str(alias))
+                for alias in (aliases.get(field) or ())}
+        for field in required
+    }
+    for rows in sheets:
+        for texts in rows.values():
+            if all(normalized_aliases[field] & texts for field in required):
+                return True
+    return False
+
+
+def detect_profiles(bundle) -> set:
+    """从**可信证据束**确定可实例化的已实现 profile 集合（不猜）。
+
+    - 通用前件：required 字段的注册别名在某 sheet 行内全部命中；
+    - ``parts_invoice_kit_v1`` 另有结构前件：存在命中其受控费用 label
+      词表的单元格（allocated kit 的判费结构，普通配件票不具备）。
+    返回集合如实反映 0/1/多实例化；调用方对多实例化保持显式歧义，
+    绝不任取一个放行。
+    """
+    from ..parsing.headers import normalize_header
+
+    sheets = _sheet_rows_by_text(bundle)
+    found: set = set()
+    for name, profile in sorted(PROFILES.items()):
+        if not _profile_structural_match(profile, sheets):
+            continue
+        if name == "parts_invoice_kit_v1":
+            vocab = {normalize_header(str(label)) for label in
+                     (profile.get("fee_row_role") or {}).get("label_vocab")
+                     or []}
+            present = any(text in vocab
+                          for rows in sheets for texts in rows.values()
+                          for text in texts)
+            if not present:
+                continue
+        found.add(name)
+    return found
+
+
+def profile_catalog_digest() -> str:
+    """全部已实现 profile 的语义目录摘要（幂等上下文绑定）。
+
+    任何 profile 定义变化（即使版本号未改）都会改变本摘要，使旧幂等
+    键自然失配（显式 Conflict/新作业），绝不静默返回语义不同的旧作业。
+    """
+    import hashlib
+
+    from .frozen import profile_definition_digest
+    digests = [profile_definition_digest(get_profile(name))
+               for name in sorted(PROFILES)]
+    return hashlib.sha256("|".join(digests).encode("utf-8")).hexdigest()

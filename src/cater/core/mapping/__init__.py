@@ -21,7 +21,8 @@ from .frozen import (FROZEN_BLOCK_SCHEMA_V3, FROZEN_MAPPING_SCHEMA,
                      compute_mapping_digest, compute_origin_mapping_digest,
                      profile_definition_digest,
                      validate_frozen_block_structure)
-from .profiles import PROFILES, get_profile
+from .profiles import (PROFILES, detect_profiles, get_profile,
+                       profile_catalog_digest)
 from .proposal import (FORBIDDEN_KEYS, SCHEMA_VERSION, MappingProposal,
                        ProposalSchemaError, parse_proposal)
 from .scope import authorized_ticket_scope, candidate_authorized_pairs
@@ -39,5 +40,5 @@ __all__ = [
     "FORBIDDEN_KEYS",
     "ValidationResult", "Check", "validate_mapping",
     "build_standard_records", "MappingRejectedError",
-    "PROFILES", "get_profile",
+    "PROFILES", "get_profile", "detect_profiles", "profile_catalog_digest",
 ]
