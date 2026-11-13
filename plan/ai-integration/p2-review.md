@@ -10,6 +10,12 @@ source 1cdea1c（代码479eb2c），主树集成终点55dc5f0；15个源checkpoi
 
 P3可以从此已审核主树继续离线/fake工作；另派独立Claude E.4复审，发现实质缺陷仍重开审核，不用本结论替代后续证据。
 
+### E.4 后续发现（不撤销已有末端质量防线）
+
+独立审核db9447f在base30f669e完成1个公开CLI正例和6个负例；发现NEG-2：伪TOTAL末行（有效新料号、描述TOTAL开头、数量非数字）被staging吞掉，3行变2条、checks全pass；预览/确认仍阻断，未发现错误交付。协调者用独立纯合成调用再次复现2条记录+all pass。决定修复前置验证保真度，任务tasks/p2-total-audit-fix.md交原P2树Claude；P3离线接口/队列可并行，不能继续沿用“零缺陷”描述。
+
+独立审核资产本身待运行脚本环境隔离及修复后验收分支补强后再集成，历史报告/结果必须保留base与发现事实，不把修复后的PASS冒充原版结果。
+
 ## 初审：未通过
 
 源8999e88+1643f97，42个新增测试。未改主树、未集成。协调者在临时合成服务独立复现：缺少规则必需条件仍match1；parts mapping可stage进machine候选；伪造单条pass checks能adopt proposal；篡改资产后残留审批仍写新plan；常数最终价和任意显式fee可启用要求公式证明的allocated profile。代码审核还发现验证mapping记录未驱动实际输出、无标题公式布局无法识别、confirm原始块输入未绑定stage及CLI/Web确认闭环缺失。完整要求见tasks/p2-review1.md。
