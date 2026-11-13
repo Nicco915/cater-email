@@ -188,3 +188,35 @@ python3 reviews/p2-independent/run_audit.py
 判定：退出码 0 且 ENV-SENTINEL/POS-1/NEG-1/NEG-3..NEG-6 全部 PASS、NEG-2
 显示 PASS（结局 1 或 2）→ 安全回归通过；任一 FAIL/ERROR → 如实回报协调者，
 不得手工改写结论。临时产物仍全部落在被忽略的 `runtime/p2-independent-audit/`。
+
+### A.6 二次补强（2026-11-13，判定/版本记录/退出码；不改任何历史结论）
+
+按协调者二次任务（`plan/ai-integration/tasks/e4-audit-hardening2.md`）修正工具本身：
+
+1. **NEG-2 判定矩阵优先错误交付**（`neg2_verdict()`，纯判定逻辑）：
+   固定 FINDING 分支已删除——吞行（2 条）只有在**下游阻断且无交付文件**时才
+   允许记 FINDING/中；2 条 + 交付文件存在、2 条 + 执行 ready、3 条 + 非法
+   qty 被放行交付、拒绝但有残留写入、记录数异常等一律 **FAIL/高**。
+   新增 `MATRIX-CHECK` 自检：五种可控结局（2条+文件、2条+ready、2条+确认
+   阻断无文件、拒绝零写、3条+阻断无文件）喂观测事实元组判定 5/5 命中，
+   **不调用、不 mock 任何业务 validator**。
+2. **动态版本记录**：`describe_code_state()` 每次运行记录真实 checkout
+   HEAD、`src/` 最后提交与工作树脏状态、与 30f669e 基线的实际 diff 比较
+   结果、审核资产脏状态与脚本 SHA-256 摘要，并据此**动态**生成说明——
+   不再硬编码“src 自 30f 未变/NEG-2 是历史发现”；业务修复合入后重跑会
+   如实陈述代码已偏离基线。`--output` 支持把新结果写到指定文件以保留原档。
+3. **退出码语义**：默认 = 回归门禁，仅全部 PASS 退出 0，FINDING/FAIL/ERROR
+   非零（基线上 NEG-2 未修复时非零是**正确发现**，非工具故障）；
+   `--collect-findings` 为显式 opt-in 的发现采集模式（PASS/FINDING 退出 0，
+   输出中标注“不可作为回归门禁”）。已用合成 FINDING 验证：门禁模式 exit 1，
+   采集模式 exit 0。
+4. **哨兵 probe 时机**：裸 Python 子进程环境回显 probe 移入父进程合成污染
+   窗口内（finally 恢复之前）执行，两项证明都真实覆盖“继承污染”路径；
+   仍只回显合成键名，不回显任何真实环境值。
+
+自检证据：`python3 reviews/p2-independent/run_audit.py --selfcheck` →
+ENV-SENTINEL PASS、MATRIX-CHECK 5/5、门禁模式 exit 0（本次两次自检结果存
+于被忽略的 `runtime/p2-independent-audit/results-selfcheck.json`）。
+按任务要求未重跑 8 个慢速 CLI 用例，30f669e 基线的完整证据仍是
+`results.json`（be04c79）与本报告正文；业务修复合入后由协调者在主树重跑
+完整 8 例，预期 NEG-2 转 PASS 且默认 exit 0。
