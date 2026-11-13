@@ -1,4 +1,16 @@
-# P2初审：未通过，等待返工
+# P2 审核记录（已验收集成）
+
+## 当前结论：2026-11-13 通过
+
+source 1cdea1c（代码479eb2c），主树集成终点55dc5f0；15个源checkpoint依序cherry-pick，保留全部返工历史。协调者独立定向77 passed/2.73s；另公开合成链复现override=999现为waiting_input、0 artifacts且无Excel，allocated公开链ready、H6=11.50/H7=5.58、I6/I7留空、fee=10、舍入差−0.01、effective_checks全pass，原AST实际零分母现被阻断。
+
+主树完整tests从/tmp运行、全部CATER_*移除、不加载真实.env：**1138 passed, 3 skipped/96.75s**。3项跳过均缺pwsh，无新失败；证据在忽略的runtime/ai-orchestration/p2-main-full-tests.txt。工作树缺商业夹具造成的51项基线在主树完整回归中不存在，未通过删测试或跳过新失败验收。只做离线测试，无真实模型/邮件外发，无push。
+
+验收覆盖规则版本/条件、服务端stage及原子确认、精确残留审批、可信摘要重放、实际映射字段进入输出、最终生效值业务核对、物理行保留、受限公式三层证明与受控费用角色、CLI/Web最小操作闭环。局限明确：kit费用原值列使用profile声明的连续结构并逐行证明，不支持的布局继续阻断；不是任意格式自动兼容，泛用exclusions仍未获自动放行权限。未发布P2旧stage因语义/adapter pin变化须重stage，旧单票v1路径保留。真实四票验收、模型Gate A和用户目标系统上传仍未完成，不能声称生产验收。
+
+P3可以从此已审核主树继续离线/fake工作；另派独立Claude E.4复审，发现实质缺陷仍重开审核，不用本结论替代后续证据。
+
+## 初审：未通过
 
 源8999e88+1643f97，42个新增测试。未改主树、未集成。协调者在临时合成服务独立复现：缺少规则必需条件仍match1；parts mapping可stage进machine候选；伪造单条pass checks能adopt proposal；篡改资产后残留审批仍写新plan；常数最终价和任意显式fee可启用要求公式证明的allocated profile。代码审核还发现验证mapping记录未驱动实际输出、无标题公式布局无法识别、confirm原始块输入未绑定stage及CLI/Web确认闭环缺失。完整要求见tasks/p2-review1.md。
 

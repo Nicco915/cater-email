@@ -5,10 +5,10 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 Claude|三审返工中|fb92fa6 等 checkpoint 未集成；最终 override 绕过核对、实际零分母与费用行 public staging 待修，见 tasks/p2-review3.md；原树 Claude 继续|
-|P3 白天Claude|依赖P2|模型建议服务、fake和后台任务；真实外联另有Gate A|
+|P2 Claude|已验收集成|主树55dc5f0；独立77项定向及公开链反例/实际Excel核对通过，完整1138 passed/3 skipped；见p2-review.md|
+|P3 白天Claude|准备启动|从已审核主树实现离线模型建议/fake/持久任务，交接tasks/p3-handoff.md；真实provider仍待Gate A|
 |P4 白天Claude|依赖P3|审核和逐字段追溯界面|
-|E DeepSeek10%|E.1–E.3已验收集成|最终83165fe；主树103项评测工具测试通过、5项反例拒绝；E.4独立集成抽查待P1/P2实现|
+|E 独立评测|E.1–E.3历史DeepSeek已验收；E.4本轮Claude准备启动|资产83165fe、工具103项通过；E.4独立P2公开链对抗审核与P3并行，见tasks/e4-p2-audit.md|
 |P5 白天Claude|依赖P4和E|整合回归、旁路与实单验收|
 
 旧stage5任务均已停止，不重复启动。所有“待启动/依赖”不代表已经完成。真实模型供应商、数据外发范围与预算待Gate A确认；暂无真实模型调用。

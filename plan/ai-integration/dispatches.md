@@ -70,3 +70,9 @@ ctx_f92a8be7276b 已报告 checkpoint 843b852/4817cda/5cc63af；其原生 follow
 三审任务书已提交80ee8ca，通过 send 给 ctx_c651eee3c8bc 原生续接：delivery=reopened，followUpOf=ctx_c651eee3c8bc，新 task_bfe9717bde44 / ctx_120ed6868ca1，agent Claude，terminal term_3e33b3d1d5ade4ab4c9b41ca252e621a，同 cater-ai-p2 worktree。先回报费用角色最小契约，继续修复最终值校验及实际公式求值，全部 checkpoint commit。P3-P5 仍需协调者验收集成门禁，不因早期 Task completed 提前开始。
 
 8203b95/f42597f/0297c0e 三审交付后，8cc25a2 的契约反馈由原生 follow-up task_7f7279e116c3 / ctx_5b17a85ad82c 继续，terminal 沿用 term_3e33b3d1d5ade4ab4c9b41ca252e621a、同一树。worker-show 确认 ready/live/working。协调者70项定向测试通过，但所报实现缺少策略pin、exact1、完整语义摘要/源资产绑定，并删去费用原单价正例源值；已向当前 dispatch 反馈具体差距。P2仍未验收。
+
+## P2 验收与下阶段准备
+
+ctx_5b17a85ad82c交付479eb2c/1cdea1c，协调者77项定向、独立公开链与主树完整1138 passed/3 skipped均通过，15个源checkpoint已集成main终点55dc5f0。详细证据与局限见p2-review.md。P2现在通过，不再按历史“未验收”记录阻止离线P3；真实模型Gate A与实单/用户上传验收仍有效。
+
+P3沿用既有白天Task task_78d8dca79fb4，从本次验收后主树新建独立Claude树，追加交接tasks/p3-handoff.md。并行E.4使用新的独立Claude审核树和tasks/e4-p2-audit.md；只提交审核脚本/报告，不碰P3/业务代码。两者都不复制商业数据/凭据，不push，不启动真实外联。
