@@ -1,30 +1,38 @@
 """kit_allocated_final_v1 最终申报价列的受限公式证据定位（绝不 eval 任意公式）。
 
 真实用户确认布局中 M/N/O/P 辅助列没有表头标题，不能按别名定位；本模块
-按受限公式文法解析公式串，用语义依赖图定位四个角色列并逐行核对函数形式
-（重排/绝对引用按语义识别，绝不固定字母）：
+按受限公式文法解析公式串，用语义依赖图定位四个角色列并要求**可证明的**
+函数形式等价（重排/绝对引用按语义识别，绝不固定字母）：
 
 - M（分摊费用）  = L_r / L_total × fee（行净重/总净重×费用单元格）
 - N（ amended 行总价）= J_r + M_r
 - O（最终申报单价） = ROUND(N_r / qty_r, 2)
 - P（最终申报金额） = qty_r × O_r
 
-受限文法（以外一律拒绝）：数字、A1 引用（允许 $ 绝对/混合引用）、
-+ - * /、括号、一元正负号、ROUND(expr, 整数)。跨表引用（!）、区域、
-其它函数、字符串、定义名称一律拒绝。
+判等是确定的精确证明而非数值抽样：公式被翻译成 slot 变量上的有理函数
+（分子/分母为多变量多项式，Fraction 系数），与角色规范式交叉相乘后做
+多项式恒等比较。多项式单项式数量/次数预算在每次展开与交叉相乘**之前**
+检查，超限即拒绝；代数展开不做约分，恒零除数在翻译期显式拒绝，绝不
+让约分掩盖原表达式的零分母。两组数值抽样不构成等价证明，已移除。
 
-定位确定性：每个角色列在**全部**明细行上逐行匹配（结构 + 语义两层：
-依赖集合恰好等于角色要求、函数形式经两组独立赋值 spot-check 与角色
-规范式一致），恰好一列命中才认定；0 列（缺失）或多列（歧义/多匹配）
-都显式返回，由调用方阻断，绝不猜测取一。常数单元格不构成公式证据
-（常数列不会被认定为任何角色）；公式缓存缺失、未知函数、坏引用、
-跨表引用都给出显式原因。split_preview（首轮识别）与正式解析共用本
-定位器，保证初检与确认口径一致。
+受限文法（以外一律拒绝）：数字字面量（位数/指数先界后解析）、A1 引用
+（允许 $ 绝对/混合引用）、+ - * /、括号、一元正负号、ROUND(expr, 整数)。
+跨表引用（!）、区域、其它函数、字符串、定义名称一律拒绝；ROUND 只允许
+作为最终申报单价列的整体包装，嵌套 ROUND 无法证明即阻断。
+
+定位确定性：每个角色列在**全部**明细行上逐行匹配（结构 + 精确证明两层：
+依赖集合恰好等于角色要求、每个 row 槽必须引用**当前物理行**——total/
+fee 引用必须是唯一可信的已定位总计/费用单元格），恰好一列命中才认定；
+0 列（缺失）或多列（歧义/多匹配）都显式返回，由调用方阻断，绝不猜测取
+一。常数单元格不构成公式证据（常数列不会被认定为任何角色）；公式缓存
+缺失、未知函数、坏引用、跨表引用都给出显式原因。split_preview（首轮识
+别）与正式解析共用本定位器，保证初检与确认口径一致；逐行缓存值重算由
+kit_confirmed 独立执行（两层证据都保留）。
 """
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from fractions import Fraction
 from typing import Any, Optional
 
@@ -36,10 +44,23 @@ ROLE_LINE = "final_line_total"        # P
 ROLES = (ROLE_FEE, ROLE_AMENDED, ROLE_UNIT, ROLE_LINE)
 
 MAX_FORMULA_LEN = 500
+# 资源界限（解析/证明前检查，绝不先巨量分配再拒绝）：
+MAX_TOKENS = 256            # 公式 token 数上限
+MAX_AST_NODES = 512         # AST 节点数上限
+MAX_PAREN_DEPTH = 64        # 括号嵌套深度上限
+MAX_LITERAL_CHARS = 24      # 数字字面量文本长度上限（尾数+指数整体）
+MAX_LITERAL_DIGITS = 18     # 尾数有效位数上限
+LITERAL_EXP_MIN = -50       # 字面量指数界限（与既有数值边界一致）
+LITERAL_EXP_MAX = 15
+ROUND_DIGITS_MAX = 9        # ROUND 第二参数上限（纯整数字面量）
+_POLY_BUDGET = 4096         # 多项式单项式数量预算（展开/交叉相乘前检查）
+_POLY_DEGREE = 64           # 单项总次数上限
+_EVAL_BITLIMIT = 8192       # 逐值求值中间结果分子/分母位长上限
 
 
 class FormulaError(ValueError):
-    """公式串不符合受限文法（跨表/未知函数/区域/名称等一律拒绝）。"""
+    """公式串不符合受限文法/超出资源界限（跨表/未知函数/区域/名称/
+    字面量越界/展开超限等一律拒绝）。"""
 
 
 # ---------------------------------------------------------------------------
@@ -55,6 +76,52 @@ _TOKEN_RE = re.compile(
     )""",
     re.VERBOSE,
 )
+
+_LITERAL_FULL_RE = re.compile(
+    r"^(?P<int>[0-9]*)(?P<frac>\.[0-9]*)?(?P<exp>[eE][+-]?[0-9]+)?$")
+_ROUND_DIGITS_RE = re.compile(r"^[0-9]{1,2}$")
+
+
+def _checked_literal(text: str) -> Fraction:
+    """数字字面量先界限后构造 Fraction（位数/指数/长度先验，绝不先
+    分配巨大整数再拒绝）。"""
+    if len(text) > MAX_LITERAL_CHARS:
+        raise FormulaError("数字字面量过长，拒绝解析")
+    match = _LITERAL_FULL_RE.match(text)
+    if match is None:
+        raise FormulaError(f"非法数字字面量：{text!r}")
+    int_part = match.group("int") or ""
+    frac_part = (match.group("frac") or "").lstrip(".")
+    exp_part = match.group("exp")
+    digits = int_part + frac_part
+    if not int_part and not frac_part:
+        raise FormulaError(f"非法数字字面量：{text!r}")
+    significant = digits.lstrip("0")
+    if not significant:
+        return Fraction(0)
+    if len(significant) > MAX_LITERAL_DIGITS:
+        raise FormulaError("数字字面量精度过高，拒绝解析")
+    exp_value = 0
+    if exp_part:
+        exp_text = exp_part.lstrip("eE")
+        sign = 1
+        if exp_text.startswith(("+", "-")):
+            sign = -1 if exp_text[0] == "-" else 1
+            exp_text = exp_text[1:]
+        if len(exp_text) > 8:
+            raise FormulaError("数字字面量指数越界，拒绝解析")
+        exp_value = sign * int(exp_text)
+    if not LITERAL_EXP_MIN <= exp_value <= LITERAL_EXP_MAX:
+        raise FormulaError("数字字面量指数越界，拒绝解析")
+    value = Fraction(int(significant))
+    scale = len(frac_part) - exp_value
+    if scale >= 0:
+        if scale > 80:  # 指数界限保证 ≤ 80，双保险
+            raise FormulaError("数字字面量指数越界，拒绝解析")
+        return value / Fraction(10) ** scale
+    if -scale > 80:
+        raise FormulaError("数字字面量指数越界，拒绝解析")
+    return value * Fraction(10) ** (-scale)
 
 
 def _tokenize(text: str) -> list[tuple[str, str]]:
@@ -75,6 +142,8 @@ def _tokenize(text: str) -> list[tuple[str, str]]:
             if value is not None:
                 tokens.append((kind, value.strip()))
                 break
+    if len(tokens) > MAX_TOKENS:
+        raise FormulaError("公式记号过多，拒绝解析")
     return tokens
 
 
@@ -99,6 +168,14 @@ class _Parser:
     def __init__(self, tokens: list[tuple[str, str]]) -> None:
         self.tokens = tokens
         self.pos = 0
+        self.nodes = 0
+        self.depth = 0
+
+    def _node(self, node) -> Any:
+        self.nodes += 1
+        if self.nodes > MAX_AST_NODES:
+            raise FormulaError("公式过于复杂（节点过多），拒绝解析")
+        return node
 
     def _peek(self) -> Optional[tuple[str, str]]:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -123,7 +200,7 @@ class _Parser:
             if token is None or token != ("op", "+") and token != ("op", "-"):
                 return node
             self._next()
-            node = ("bin", token[1], node, self._term())
+            node = self._node(("bin", token[1], node, self._term()))
 
     def _term(self):
         node = self._factor()
@@ -132,25 +209,29 @@ class _Parser:
             if token is None or token not in (("op", "*"), ("op", "/")):
                 return node
             self._next()
-            node = ("bin", token[1], node, self._factor())
+            node = self._node(("bin", token[1], node, self._factor()))
 
     def _factor(self):
         token = self._next()
         if token == ("op", "-"):
-            return ("neg", self._factor())
+            return self._node(("neg", self._factor()))
         if token == ("op", "+"):
             return self._factor()
         if token == ("op", "("):
+            self.depth += 1
+            if self.depth > MAX_PAREN_DEPTH:
+                raise FormulaError("公式括号嵌套过深，拒绝解析")
             node = self._expr()
             closing = self._next()
+            self.depth -= 1
             if closing != ("op", ")"):
                 raise FormulaError("括号不配对")
             return node
         if token[0] == "num":
-            return ("num", Fraction(token[1]))
+            return self._node(("num", _checked_literal(token[1])))
         if token[0] == "ref":
             col, row = a1_to_coords(token[1])
-            return ("ref", col, row)
+            return self._node(("ref", col, row))
         if token[0] == "func":
             name = token[1][:-1].strip().upper()
             if name != "ROUND":
@@ -160,20 +241,23 @@ class _Parser:
             if comma != ("op", ","):
                 raise FormulaError("ROUND 需要两个参数")
             digits_token = self._next()
-            if digits_token[0] != "num":
-                raise FormulaError("ROUND 的第二参数必须是整数常量")
-            digits_text = Fraction(digits_token[1])
-            if digits_text.denominator != 1 or not 0 <= digits_text < 10:
+            if digits_token[0] != "num" \
+                    or not _ROUND_DIGITS_RE.match(digits_token[1]):
+                raise FormulaError("ROUND 的第二参数必须是 0..9 的纯整数"
+                                   "字面量")
+            digits = int(digits_token[1])
+            if digits > ROUND_DIGITS_MAX:
                 raise FormulaError("ROUND 的第二参数必须是 0..9 的整数")
             closing = self._next()
             if closing != ("op", ")"):
                 raise FormulaError("ROUND 括号不配对")
-            return ("round", inner, int(digits_text))
+            return self._node(("round", inner, digits))
         raise FormulaError(f"公式含受限文法以外的记号：{token[1]!r}")
 
 
 def parse_formula(text: Any) -> tuple:
-    """解析公式串为 AST；跨表/区域/未知函数/名称等一律 FormulaError。"""
+    """解析公式串为 AST；跨表/区域/未知函数/名称/资源越界一律
+    FormulaError（受控业务拒绝，绝不抛出未检异常或先巨量分配）。"""
     if not isinstance(text, str) or not text.startswith("="):
         raise FormulaError("不是公式")
     body = text[1:]
@@ -196,29 +280,40 @@ def formula_refs(node) -> list[tuple[int, int]]:
     return []
 
 
+# ---------------------------------------------------------------------------
+# 逐值求值（仅 AST 来自受限文法；中间结果位长受控）
+# ---------------------------------------------------------------------------
+
+def _checked_fraction_value(value: Fraction) -> Fraction:
+    if value.numerator.bit_length() > _EVAL_BITLIMIT \
+            or value.denominator.bit_length() > _EVAL_BITLIMIT:
+        raise FormulaError("公式中间结果超出界限，拒绝求值")
+    return value
+
+
 def _eval_fraction(node, lookup) -> Fraction:
     kind = node[0]
     if kind == "num":
         return node[1]
     if kind == "ref":
-        return lookup(node[1], node[2])
+        return _checked_fraction_value(Fraction(lookup(node[1], node[2])))
     if kind == "neg":
-        return -_eval_fraction(node[1], lookup)
+        return _checked_fraction_value(-_eval_fraction(node[1], lookup))
     if kind == "bin":
         left = _eval_fraction(node[2], lookup)
         right = _eval_fraction(node[3], lookup)
         if node[1] == "+":
-            return left + right
+            return _checked_fraction_value(left + right)
         if node[1] == "-":
-            return left - right
+            return _checked_fraction_value(left - right)
         if node[1] == "*":
-            return left * right
+            return _checked_fraction_value(left * right)
         if right == 0:
             raise FormulaError("公式含除零")
-        return left / right
+        return _checked_fraction_value(left / right)
     if kind == "round":
         value = _eval_fraction(node[1], lookup)
-        return _round_fraction(value, node[2])
+        return _checked_fraction_value(_round_fraction(value, node[2]))
     raise FormulaError("未知 AST 节点")
 
 
@@ -235,16 +330,16 @@ def _round_fraction(value: Fraction, digits: int) -> Fraction:
 
 def evaluate(node, lookup) -> Decimal:
     """以 Decimal 求值（lookup(col,row) -> Decimal）；绝不 eval 任意
-    公式——AST 来自受限文法。"""
+    公式——AST 来自受限文法；中间结果位长超限受控拒绝。"""
     value = _eval_fraction(node, lambda c, r: Fraction(lookup(c, r)))
     return Decimal(value.numerator) / Decimal(value.denominator)
 
 
 # ---------------------------------------------------------------------------
-# 语义依赖图定位
+# 语义依赖图定位（精确有理多项式判等，绝不数值抽样）
 # ---------------------------------------------------------------------------
 
-# 角色 → 要求的语义依赖槽（row 上下文由匹配时注入）
+# 角色 → 要求的语义依赖槽（row 槽必须绑定当前物理行）
 _ROLE_DEPS = {
     ROLE_FEE: {"net_weight_row", "net_weight_total", "fee"},
     ROLE_AMENDED: {"total_price_row", "M_row"},
@@ -252,56 +347,159 @@ _ROLE_DEPS = {
     ROLE_LINE: {"qty_row", "O_row"},
 }
 
-# 两组独立素数赋值：函数形式 spot-check（重排/绝对引用按语义识别，
-# 形式不符即拒绝；除法用 Fraction 精确比较，无舍入歧义）。
-_SPOT_SETS = (
-    (Fraction(2), Fraction(3), Fraction(5), Fraction(7), Fraction(11)),
-    (Fraction(13), Fraction(17), Fraction(19), Fraction(23), Fraction(29)),
-)
+# 多项式：{指数元组: Fraction 系数}；零多项式为 {}（无单项式）。
+Poly = dict
 
 
-def _canonical(role: str, slots: dict[str, Fraction]) -> Fraction:
+def _poly_var(index: int, nvars: int) -> Poly:
+    exps = [0] * nvars
+    exps[index] = 1
+    return {tuple(exps): Fraction(1)}
+
+
+def _poly_const(value: Fraction, nvars: int) -> Poly:
+    return {tuple([0] * nvars): value} if value != 0 else {}
+
+
+def _poly_add(a: Poly, b: Poly) -> Poly:
+    out = dict(a)
+    for exps, coeff in b.items():
+        merged = out.get(exps, Fraction(0)) + coeff
+        if merged == 0:
+            out.pop(exps, None)
+        else:
+            out[exps] = merged
+    return out
+
+
+def _poly_neg(a: Poly) -> Poly:
+    return {exps: -coeff for exps, coeff in a.items()}
+
+
+def _poly_degree(a: Poly) -> int:
+    return max((sum(exps) for exps in a), default=0)
+
+
+def _poly_mul(a: Poly, b: Poly) -> Poly:
+    """多项式乘法；单项式数量/次数预算在展开**之前**检查。"""
+    if not a or not b:
+        return {}
+    if len(a) * len(b) > _POLY_BUDGET:
+        raise FormulaError("公式展开超出预算（单项式过多），拒绝证明")
+    if _poly_degree(a) + _poly_degree(b) > _POLY_DEGREE:
+        raise FormulaError("公式次数超出界限，拒绝证明")
+    out: Poly = {}
+    for exp_a, coeff_a in a.items():
+        for exp_b, coeff_b in b.items():
+            exps = tuple(x + y for x, y in zip(exp_a, exp_b))
+            merged = out.get(exps, Fraction(0)) + coeff_a * coeff_b
+            if merged == 0:
+                out.pop(exps, None)
+            else:
+                out[exps] = merged
+    if len(out) > _POLY_BUDGET:
+        raise FormulaError("公式展开超出预算（单项式过多），拒绝证明")
+    return out
+
+
+def _ast_rational(node, slot_vars: dict[tuple[int, int], int],
+                  nvars: int) -> tuple[Poly, Poly]:
+    """AST → slot 变量上的有理函数（分子, 分母）多项式。不做约分：
+    恒零除数在翻译期显式拒绝，绝不让代数约分掩盖原表达式的零分母；
+    嵌套 ROUND 无法证明即阻断。"""
+    one = _poly_const(Fraction(1), nvars)
+    kind = node[0]
+    if kind == "num":
+        return _poly_const(node[1], nvars), one
+    if kind == "ref":
+        return _poly_var(slot_vars[(node[1], node[2])], nvars), one
+    if kind == "neg":
+        num, den = _ast_rational(node[1], slot_vars, nvars)
+        return _poly_neg(num), den
+    if kind == "bin":
+        num_a, den_a = _ast_rational(node[2], slot_vars, nvars)
+        num_b, den_b = _ast_rational(node[3], slot_vars, nvars)
+        if node[1] == "+":
+            return _poly_add(_poly_mul(num_a, den_b),
+                             _poly_mul(num_b, den_a)), \
+                _poly_mul(den_a, den_b)
+        if node[1] == "-":
+            return _poly_add(_poly_mul(num_a, den_b),
+                             _poly_neg(_poly_mul(num_b, den_a))), \
+                _poly_mul(den_a, den_b)
+        if node[1] == "*":
+            return _poly_mul(num_a, num_b), _poly_mul(den_a, den_b)
+        if not num_b:
+            raise FormulaError("公式含恒零除数（分母表达式恒为 0），拒绝证明")
+        return _poly_mul(num_a, den_b), _poly_mul(den_a, num_b)
+    if kind == "round":
+        raise FormulaError("ROUND 只能作为最终申报单价列的整体包装，"
+                           "嵌套/其它位置无法证明，拒绝")
+    raise FormulaError("未知 AST 节点")
+
+
+def _canonical_rational(role: str, var_index: dict[str, int],
+                        nvars: int) -> tuple[Poly, Poly]:
+    """角色规范式的有理函数（与角色语义一一对应，绝不固定字母）。"""
+    one = _poly_const(Fraction(1), nvars)
+    var = lambda name: _poly_var(var_index[name], nvars)
     if role == ROLE_FEE:
-        return slots["net_weight_row"] / slots["net_weight_total"] \
-            * slots["fee"]
+        # M = L_r / L_total × fee
+        return _poly_mul(var("net_weight_row"), var("fee")), \
+            var("net_weight_total")
     if role == ROLE_AMENDED:
-        return slots["total_price_row"] + slots["M_row"]
+        # N = J + M
+        return _poly_add(var("total_price_row"), var("M_row")), one
     if role == ROLE_UNIT:
-        return _round_fraction(slots["N_row"] / slots["qty_row"], 2)
+        # O 内层 = N / qty（ROUND 包装在结构层要求）
+        return var("N_row"), var("qty_row")
     if role == ROLE_LINE:
-        return slots["qty_row"] * slots["O_row"]
+        # P = qty × O
+        return _poly_mul(var("qty_row"), var("O_row")), one
     raise FormulaError(f"未知角色 {role}")
 
 
 def _match_role(ast, *, role: str, row: int,
                 slots_for_row) -> tuple[bool, str]:
-    """单个公式单元格是否匹配角色（结构 + 语义两层）。
+    """单个公式单元格是否匹配角色（结构 + 精确证明两层）。
 
-    slots_for_row(role, ref_col, ref_row) -> 槽名或 None（未识别引用）。
+    slots_for_row(role, ref_col, ref_row, current_row) -> 槽名或 None；
+    row 槽必须绑定当前物理行（由调用方在 slots_for_row 内强制）。
+    判等为确定性的有理多项式恒等证明（交叉相乘比较，预算在展开前
+    检查），不是数值抽样；无法证明即拒绝。
     """
     slots: dict[tuple[int, int], str] = {}
     for ref_col, ref_row in formula_refs(ast):
-        slot = slots_for_row(role, ref_col, ref_row)
+        slot = slots_for_row(role, ref_col, ref_row, row)
         if slot is None:
-            return False, f"引用未识别 ({ref_col},{ref_row})"
+            return False, f"引用未识别或非当前物理行 ({ref_col},{ref_row})"
         slots[(ref_col, ref_row)] = slot
     dep_slots = set(slots.values())
     required = _ROLE_DEPS[role]
     if dep_slots != required:
         return False, f"依赖 {sorted(dep_slots)} ≠ 要求 {sorted(required)}"
-    if role == ROLE_UNIT and not (ast[0] == "round" and ast[2] == 2):
-        return False, "最终申报单价必须是 ROUND(expr, 2)"
-    ordered = sorted(required)
-    for spot in _SPOT_SETS:
-        assignment = {name: spot[i] for i, name in enumerate(ordered)}
-        try:
-            actual = _eval_fraction(
-                ast, lambda c, r, a=assignment: a[slots[(c, r)]])
-            expected = _canonical(role, assignment)
-        except (FormulaError, ZeroDivisionError):
-            return False, "公式求值失败"
-        if actual != expected:
-            return False, "函数形式与角色规范式不符"
+    if role == ROLE_UNIT:
+        if not (ast[0] == "round" and ast[2] == 2):
+            return False, "最终申报单价必须是 ROUND(expr, 2)"
+        expr = ast[1]
+    else:
+        expr = ast
+    var_index = {name: i for i, name in enumerate(sorted(required))}
+    slot_vars = {cell: var_index[name] for cell, name in slots.items()}
+    try:
+        num, den = _ast_rational(expr, slot_vars, len(required))
+        canonical_num, canonical_den = _canonical_rational(
+            role, var_index, len(required))
+        # 交叉相乘前的预算检查（绝不先产生大中间结果）
+        if len(num) * len(canonical_den) > _POLY_BUDGET \
+                or len(canonical_num) * len(den) > _POLY_BUDGET:
+            return False, "判等交叉相乘超出预算"
+        left = _poly_mul(num, canonical_den)
+        right = _poly_mul(canonical_num, den)
+    except FormulaError as exc:
+        return False, str(exc)
+    if left != right:
+        return False, "函数形式与角色规范式精确判等失败"
     return True, ""
 
 
@@ -333,19 +531,24 @@ def locate_final_chain(*, ws_v, ws_f, detail_rows: list[int],
     missing: list[str] = []
     ambiguous: list[str] = []
 
-    def _slots(role: str, ref_col: int, ref_row: int) -> Optional[str]:
-        if ref_col == net_weight_col and ref_row in detail_rows:
-            return "net_weight_row"
-        if ref_col == net_weight_col and ref_row == total_row:
-            return "net_weight_total"
+    def _slots(role: str, ref_col: int, ref_row: int,
+               current_row: int) -> Optional[str]:
+        # row 槽必须精确绑定当前物理行；total/fee 必须命中唯一可信的
+        # 已定位锚点单元格。其它任何行（包括兄弟明细行）一律不识别。
+        if ref_col == net_weight_col:
+            if ref_row == current_row:
+                return "net_weight_row"
+            if ref_row == total_row:
+                return "net_weight_total"
+            return None
         if (ref_row, ref_col) == (fee_row, fee_col):
             return "fee"
-        if ref_col == total_price_col and ref_row in detail_rows:
+        if ref_col == total_price_col and ref_row == current_row:
             return "total_price_row"
-        if ref_col == qty_col and ref_row in detail_rows:
+        if ref_col == qty_col and ref_row == current_row:
             return "qty_row"
         for other_role, other_col in located.items():
-            if ref_col == other_col and ref_row in detail_rows:
+            if ref_col == other_col and ref_row == current_row:
                 return {"fee_allocated": "M_row",
                         "amended_line_total": "N_row",
                         "final_unit_price": "O_row",
