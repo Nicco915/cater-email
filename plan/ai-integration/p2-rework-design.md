@@ -23,3 +23,15 @@ worker方案msg_9f4aef9b4d63：parts profile v3只作用parts、实际映射记�
 5. Description 映射 product_name 的正例应是同字段合法业务值和可信来源，最终输出满足原字段质量要求；“不同列值被写出”本身不能证明语义正确。错误行金额映射单价必须保留为阻断反例，并验证无交付文件。
 
 以上为二审既有安全与质量边界的具体衔接，无新商业授权，无真实外联，P3 仍等待协调者验收集成。
+
+## 三审费用行契约审核
+
+msg_ea5b5bf9d814 报告 A/B checkpoint 8203b95（待独立复核），并提出新 `parts_invoice_kit_v1` v1、`fee_row_role`、adapter v2 和执行期费用重绑定。方向通过，继续实施以下最小闭环：
+
+- 专用 profile 明确 pin 已批准 `kit_allocated_final_v1` 价格策略（含版本）。本次 allocated 路径要求恰好一个完整、唯一、可核算的费用角色，不是只要求数量≤1；普通无费用旧 profile 保留旧语义。profile 内所有影响执行的配置（包括 fee_row_role、price_policy 及将来字段）必须进入 definition digest，不继续依赖易漏字段的固定旧键列表。不能因模板只映射最终 O 单价，就拿 O 列去解释费用行的原单价/原金额；原 I/J 与最终 O/P 语义分别由可信定位证明。
+- 费用分类须由确定代码从实际 bundle 验证身份列为空、精确白名单标签和受控的原始数量/单价/金额列、允许单元格形状与数值关系，禁止泛化 charge 子串判断。输出覆盖账本中的 fee role 与来源；所有未解释内容行仍阻断。费用原额、原发票总额、分摊 ΣM 及原始/最终价格链仍需独立核对。
+- adapter 版本变更、profile/validator 语义版本和完整定义摘要在 stage、事务 confirm、frozen block 与执行重放一致比较；adapter digest 包含 fee_rows 完整证据。若语义改变导致未发布 P2 的旧 stage/确认不可用，明确拒绝并提示重新 stage，不能自动重签旧摘要；正式旧单票 v1 不受影响。不得笼统声称旧确认兼容而实际全部抛弃，文档需写清适用范围。
+- 执行期费用绑定必须包括真实资产 ID/hash、sheet、物理 row、标签和实际金额/必要字段值，不能只按文件名或行号认同。同名不同资产、替换费用、伪造来源、跨票/跨区域都拒绝。无效 fee role 不能降级成“未启用策略”并按原价继续 ready。
+- 真正 public allocated e2e 必须使用实际导入/stage/confirm/DB snapshot/core/writer，验证最终 H=O、I 留空、fee 一次和舍入差，同时补伪费用、缺失/多费用、实际零分母、篡改/旧 pin 的阻断反例；私有消费函数构造结果只保留为定向测试。
+
+编排记录校正：该 status 使用旧 task_96fc2199a9b2/ctx_c651eee3c8bc 标识；worker-show 已确认其 succeeded/exited/released。当前唯一原生续接为 task_bfe9717bde44 / ctx_120ed6868ca1，terminal term_3e33b3d1d5ade4ab4c9b41ca252e621a、同一工作树。后续回报/提问/worker_done 必须使用当前标识，不能向旧任务结算；无重叠活跃 worker 的证据，不重复启动。
