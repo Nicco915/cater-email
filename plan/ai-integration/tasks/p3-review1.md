@@ -39,3 +39,14 @@ acquire的max_running计数与候选选择目前都在事务外，两个进程�
 幂等上下文应覆盖所有影响请求的schema/minimizer/adapter/profile语义目录/提供者配置revision等版本，至少落实已批准P3契约的完整版本绑定；代码/配置漂移不能静默返回语义不同的旧job。显式同key不同context Conflict零新作业。默认fake提示/constraints也要明确可选已实现profile/schema约束，不能把模型自造声明当系统配置。
 
 先回报原子完成/发布、时钟与应用入口的必要契约修订，再分checkpoint实施；普通修复自主。所有新增失败需解决，不把商业fixture缺失基线当新增失败。最终报告逐项真实公共链与对抗证据、旧v2实档兼容结果；P2修复由协调者衔接，不私下merge。
+
+## 独立审核 eb02f9f 补充（与本轮返工合并处理）
+
+固定9b8c576的独立审核报告/纯合成脚本在 `/Users/nz/orca/workspaces/cater/cater-ai-p3-audit/reviews/p3-independent/REPORT.md`，可读该目录，不涉及商业/凭据。报告11条verdict含合法CLI正例与范围防线对照，以下4组发现须纳入修复/验收，不再另建重复业务实现：
+
+- **ADV-1A/1B**：批次绑定submit接受另一个bundle/allowed_ids=None，别票哨兵实际进入fake provider后才被record拒绝；显式空region集也能创建并调用provider。与§4同源，要求提交即由服务端核batch/plan/candidate/真实hash与成对scope，拒绝不匹配/空授权，零provider调用。探索入口不得带入应用权威上下文。
+- **ADV-2**：>200字符单元格被裁剪，packet complete=false、job.input_complete=0，却可record/stage/confirm/process_job ready，incomplete事实未进入采用链。首版采用侧按fail-closed处理：真实截断、超限、必要证据被脱敏破坏或闭包不全的document-understanding结果不可产生可采用stage/confirm；记录原因和重分析提示。模型旁路解释可展示“不完整”问题但不能作为业务采用。授权外区域因隐私被明确排除，与授权内证据丢失是不同事实；可由程序证明本票完整的授权裁剪须有明确scope completeness/内容完整性定义、版本和审计，不能仅把complete强置true或凭模型自证。空scope始终拒绝全部。
+- **ADV-3**：`mapping_confirm.finalize_proposal(adopted=True)`是无调用者的遗留公开旁路；off模式、未stage的模型提案仍被改adopted，破坏唯一原子确认链。采用只能由confirm事务执行，封闭该公开adopt旁路（明确拒绝/要求batch-confirm）；拒绝动作可按权限/理由审计保留。不要让低层决定接口重新暴露成另一条应用采用入口。
+- **ADV-4**：stage首写SQL缺status=pending，构建期间被决定后仍会向adopted行写stage/context/event。事务内条件加入pending、当前plan/job/mode等权威复核，rowcount=0须重读状态并明确拒绝，不把非pending误当幂等成功。测试真实双连接或受控交错（不mock业务validator）的stage/决定竞态。
+
+独立审核还指出confirm未在建票前复核profile/validator/adapter pin，拖到core重放才拒绝，需按已批准契约在确认事务内拒绝过期stage、零建票。direct evidence/question范围已有complete期防线；link/exclusion虽然record期会阻断，也应统一完整闭包校验与有界处理。metadata/CLI raw结果脱敏已在§6，不因审核未重复头条而遗漏。

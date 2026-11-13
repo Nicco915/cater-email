@@ -12,3 +12,9 @@
 - 提交后篡改合成源再pump，provider被调用后抛UnboundLocalError，job留succeeded/none。
 
 另代码审核发现profile-bound已知规则全部被路由跳过、发布原子/恢复及并发额度和响应有界处理不足。详细修复要求tasks/p3-review1.md。P3继续原Claude树返工，不cherry-pick、不启动P4，真实provider仍待Gate A。
+
+## 独立审核 eb02f9f 已回报
+
+固定9b8c576、只新增reviews/p3-independent，未改业务代码。11条verdict覆盖合法CLI正例及成对scope/引用防线；新增ADV-1A/1B（外部bundle到fake provider后才拒/空scope仍调用）、ADV-2（裁剪不完整输入可被采用）、ADV-3（遗留finalize公开adopt旁路）、ADV-4（stage决定竞态）四组发现。全部合成与离线fake，未发生真实数据外发。
+
+原P3树返工任务合并修复，完整边界与对ADV-2的首版fail-closed处理已追加p3-review1.md。独立审核资产尚未合入；原始报告事实保留，不以discovery脚本成功执行当安全回归通过。P4继续等待审核门禁。
