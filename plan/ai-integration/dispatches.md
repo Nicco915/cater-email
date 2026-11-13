@@ -123,3 +123,5 @@ P3审核工具ctx_76c52293ab27交付d2fe5e1；协调者独立4例证实判定仍
 P3 ctx_92e28b283b7f正式交付c92613b/e7c8121/1763ad0，协调者独立复核原4项已拦住，但新增3项实证：handler切off仍recorded提案且恢复assisted可stage；2作业回调推进时钟后第二过期作业仍被调用；catalog版本变化后旧结果可重签新stage。fb6150c保存二审完整要求；原生follow-up task_6fbf9d3d3fbb / ctx_d1728bc797b5，同cater-ai-p3树/term_54aa6be3-3e4d-4fdc-9206-bd966110df87，继续原子发布/模式与请求版本/时间线补强。P3仍未集成，P4不启动。
 
 期间P2 ctx_8b023acf3607交付5b3b3ed（报告删除因式搜索、受控alias、旧档一致）；be0ccff的最后语义约束由原生follow-up task_0a27fc294f37 / ctx_11477b107a7d继续，同树/term_10fd8bc2f8e706e43ddb118412ddcda6。worker-show确认ready/live/working，未重复启动；当前只收到报告，未将5b3b3ed当协调者验收，完整8例/主树回归仍待补丁最终审查。
+
+额度阻断：msg_stop_0d919c0b12478f8eaef93601证明P2推理因服务429结束；对P3及P3审计各一次exact terminal worker-read也确认同一5小时额度错误。三个dispatch开放、进程live，未声称退出；未自动重试、换服务或购买。已用异步问题直接请用户决定等待/DeepSeek/其他Claude服务。原树状态和审核脚本未提交补丁已备份，完整句柄、Task、续接/所有权要求见resume-after-quota.md。没有重置Run或提前启动P4/P5。
