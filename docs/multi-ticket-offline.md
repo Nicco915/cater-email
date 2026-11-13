@@ -97,9 +97,29 @@ python -m cater.app.cli import-batch \
 
 ### 3.2 人工确认并建票
 
-阶段 3 没有新增 `confirm` CLI。沿用阶段 2 的服务端确认边界（Web
-`POST /batches/{id}/confirm`，或同一 `BatchService.confirm_and_create`
-服务调用），必须显式覆盖每个候选（选入或带理由排除）。确认成功后：
+确认走服务端公共入口：Web `POST /batches/{id}/confirm`，或 CLI
+`batch-confirm`（阶段 P2 返工新增，等价同一
+`BatchService.confirm_and_create` 服务边界）：
+
+```bash
+python -m cater.app.cli batch-confirm <batch_id> \
+  --plan <plan_id> --fingerprint <fingerprint> \
+  --select <candidate_key> \
+  --staged <candidate_key>=<proposal_id> \
+  --config /abs/path/config.toml \
+  --runtime /abs/path/runtime \
+  --json
+```
+
+- 必须显式覆盖每个候选（`--select` 选入，或未选入时
+  `--exclude CAND=理由` 给出可审计理由）；
+- 携带冻结映射的候选用 `--staged CAND=提案号` 绑定服务端 staged
+  提案（`mapping stage` 的输出）；服务端在确认事务内复核批次/方案/
+  候选/规则状态/pins/资产清单后原子采用，自制冻结块没有入口；
+- stale plan/fingerprint 由服务端复核并整体拒绝；
+- 重复/并发确认幂等返回既有任务。
+
+确认成功后：
 
 - 每票得到 `execution_hold=1` 的任务（状态 `RECEIVED`，版本 1）；
 - 生成该票独占、不可变、带可信哈希的快照；

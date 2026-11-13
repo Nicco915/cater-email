@@ -273,6 +273,13 @@ E 树相同的已记录基线限制）；最终全套由协调者在主机核验
 4. 核心执行期（`_verify_frozen_mapping`）对实际快照资产重提证据、
    按冻结 trusted_scope 重跑验证与适配并重算摘要；纯程序复核，
    重试不调用模型；trusted_scope 未强制执行的结果不得 ready。
+   **重放的标准记录必须实际驱动配件业务输出**（P2 返工）：映射字段
+   （qty/unit_price/净重/HS/品名/COO/规格）覆盖已确认解析记录后进入
+   build_parts_rows → transform → 模板 writer，逐单元格来源留痕；
+   未映射字段回退已确认解析器（packing/identity/金额核对照常执行，
+   绝不被映射替代）；重放记录与解析明细的身份多重集合不一致即整体
+   技术拒绝（绝不给旧结果盖“已验证”章）；整机候选携带冻结映射显式
+   拒绝（整机映射 profile 未实现，不假交付）。
 5. 本票窄范围审查只覆盖 `STALE_BL_INVOICE` 与
    `TEMPLATE_RESIDUE_ROWS`；金额/身份/数值阻断永远不可审查放行；
    审查消除的是对应 occurrence 的阻断属性，issue 事实完整保留。
@@ -289,11 +296,22 @@ CLI（全部经 AppService 公共服务，actor 固定注入 "cli"）：
 - `rules list|show|create|supersede|enable|disable`：规则注册表
   生命周期；create/supersede 的模板从 JSON 文件读入并立即严格校验。
 - `reviews list|apply`：本票窄范围审查查询与登记（apply 生成新
-  方案版本）。
+  方案版本）。Web 批次详情页同时提供等价审查表单（仅列仍阻断的
+  白名单 occurrence，sha256/sheet/cell 由服务端解析，CSRF/Origin/
+  Host 与转义保护不变）。
 - `mapping stage`：冻结映射 staging（输出提案号/映射摘要/验证结果；
-  JSON 模式输出完整冻结块供确认流程使用）。
+  JSON 模式输出完整冻结块供核对）。staging 不产生任何可信授权。
+- `batch-confirm <batch_id> --plan P --fingerprint F --select CAND
+  [--select ...] [--exclude CAND=理由 ...] [--staged CAND=提案号 ...]`：
+  公共确认入口（等价 Web `POST /batches/{id}/confirm`）。选票/排除
+  理由必填可审计；stale plan/fingerprint 由服务端复核；冻结映射只
+  接受服务端 staged 提案 ID（确认事务内复核批次/方案/候选/规则状态/
+  pins/资产清单后原子采用，自制冻结块没有入口）；重复/并发确认幂等
+  返回既有任务。
 - `proposals [--batch B] [--status S]`：提案查询（建议层留痕）。
 
 migration 16 新增 mapping_rules / rule_reviews / mapping_proposals /
-source_reviews 四表；备份为整库 SQLite 一致性备份，新表自动纳入，
-恢复路径不变。
+source_reviews 四表；migration 17 为 mapping_proposals 增加服务端
+绑定列（批次/方案/候选/验证证据/冻结块/资产清单/决定审计），历史
+不完整 stage 记录在确认期显式拒绝并要求重新 staging；备份为整库
+SQLite 一致性备份，新表新列自动纳入，恢复路径不变。

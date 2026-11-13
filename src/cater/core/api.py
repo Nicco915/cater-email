@@ -1224,9 +1224,10 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
     _check_confirmed_mail(carrier_rows, confirmed_rows)
     # 仅序列号行：按 B 返回的唯一机器配对补认 MSO（多候选/无匹配阻断）。
     _adopt_confirmed_msos(mail_rows, wb_result, issues)
-    # 注意：整机候选携带冻结映射已在入口显式拒绝（见上），此处绝不可能
+    # 注意：整机候选携带冻结映射已在入口显式拒绝（见上），此处不可能
     # 出现 mapping_verification——整机映射 profile 未实现前不假交付。
-    assert mapping_verification is None
+    if mapping_verification is not None:  # pragma: no cover - 防线冗余
+        _confirmed_fail("冻结映射不得进入整机执行路径")
     return _finish_machine(task_id, destination, wb_result, mail_rows,
                            None, [], country_index, machine_index,
                            output_dir, overrides, issues, raw_aliases)
