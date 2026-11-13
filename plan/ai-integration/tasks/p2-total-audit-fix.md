@@ -32,3 +32,11 @@ E.4审核db9447f位于 `/Users/nz/orca/workspaces/cater/cater-ai-p2-audit/review
 补上述两个精确反例及数值ID/Total前缀ID×qty/price缺失或非法的关键组合，核对保留完整行或阻断而非截断后全pass；保留所有既有正反例和公开staging零写断言。
 
 为真实证明兼容，协调者已在**尚未应用2c3f27e的已验收main**生成两份纯合成schema2规则冻结块（普通parts与allocated kit），源字节/adapter结果一起只读保存于 `/Users/nz/Downloads/cater/runtime/ai-orchestration/legacy-v2-synthetic-xvxfj7fb/`。本次明确授权你只读取/复制这个独立合成目录到本树测试runtime（不涉及任何商业或凭据）；相对sources.path可改为测试路径，块与源字节本身不改，检查新代码重放摘要/结果与旧档一致。README说明源代码提交。不要只用新代码重新stage后宣称旧块兼容。
+
+## msg_909e243c4d14 设计修订反馈
+
+数值身份保护、纯合计标签与Total SKU区分、旧档真实重放方向通过，可按以下边界直接实施，无需另等批准。“同列只允许有明细数值贡献者”仍不满足要求：数值料号、HS、单价、sets等列也都有数值贡献，这仍是任意数字凑和。累计证明必须限于明确的受控业务聚合语义，例如映射/受控profile确定的qty、amount及明确已定位net_weight；禁止identity/HS/unit_price等数字列参与候选合计证明。额外不受信的数字列不能因为巧合等于其列累计就获得合计角色。
+
+行首首个非空格只是结构条件，不单独构成可信语义。合计标签须受控完整标签/已支持words合计前缀，不能把TOTAL开头任意描述都认作标签；即使描述处于首列也不自动晋升。数量锚点“有数字即可判总计”只能在已经证明合计标签位置/角色、且没有商品身份/异常明细证据之后使用；缺qty/price或非法业务值不能成为排除商品的依据。
+
+仅为兼容已证明的`TOTAL | 5`数量写在身份列的版式，可要求受控行首合计标签、身份格为行内唯一数值、其值与明确数量聚合锚一致；不得跨任意数字列匹配。若其他版式无法独立证明其合计角色，明确阻断，不以“旧代码曾过”作为放宽理由。新增numeric HS/料号/价格列巧合凑和、首列TOTAL商品描述等反例；内部判据revision不要与mapping schema或validator版本概念混淆。
