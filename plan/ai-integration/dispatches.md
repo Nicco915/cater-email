@@ -113,3 +113,7 @@ P3交付9b8c576。首次worker_done缺dispatchId被Orca生命周期校验拒绝�
 并行独立P3审核：task_4b6aecb354aa / ctx_1d754d8dc78d，terminal term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e；新 `/Users/nz/orca/workspaces/cater/cater-ai-p3-audit`，base精确9b8c576（待审P3代码，不是主树集成）。原生new-child/Claude/setup skip，state ready、keptOpen；完整任务书tasks/p3-independent-audit.md通过spec-file投递，仅可提交reviews/p3-independent，不改业务代码，不读取商业/凭据，不真实联网。
 
 本轮随后收到P2 msg_9c9e68211544交付4179a04，报告修复两个变体并旧v2档重放一致；目前仅收到报告，协调者尚未复核/集成，完整8例与主树回归仍待执行。下轮先核对P2补丁，继续处理P3正式回报；不轮询worker。
+
+P3独立审ctx_1d754d8dc78d交付eb02f9f（固定9b8c576），ADV-1A/B/2/3/4四组发现及对照/正例已由bf9ab11并入原ctx_92e28b283b7f返工（msg_d66e55020265）。全部合成fake，无真实外发。审计资产未集成；d18de99补回归工具任务，原生follow-up task_1184a1b8fec8 / ctx_76c52293ab27沿用term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e，仅改reviews/p3-independent。
+
+协调者实际复核4179a04发现Factor=1×Price Copy让Unit Price获得聚合权，非法qty仍吞行全pass，故不验收、不集成。d18de99追加精确六列表格及删除数值拟合、受控语义定位要求。P2原生reopened task_62e196e925fb / ctx_8b023acf3607，terminal term_10fd8bc2f8e706e43ddb118412ddcda6，同cater-ai-p2树。三个独立Claude任务继续原分工；P4/P5仍受全部审核门禁，未因交付状态提前启动。
