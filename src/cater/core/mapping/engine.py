@@ -161,7 +161,13 @@ def _classify_subheader_row(row_cells, consumed_ids: set,
 
 def fee_row_plan(profile: dict, resolved: dict, region_id: str) -> Optional[dict]:
     """由 profile 的 fee_row_role + 已解析字段列构造该身份区域的费用行
-    判定计划；profile 未声明费用角色返回 None。"""
+    判定计划；profile 未声明费用角色返回 None。
+
+    费用行的原始数量/单价/金额列按**结构**定位：以映射引用的金额列为
+    锚，qty=amount_col-2、unit_price=amount_col-1（与明细同一组连续
+    结构列，见 profile original_value_shape），绝不依赖模板把
+    unit_price 映射到哪一列——模板映射最终 O 列时，费用行原价仍在
+    amount_col-1、原金额仍在 amount_col，语义不得互相解释。"""
     fee_role = (profile or {}).get("fee_row_role")
     if not fee_role:
         return None
@@ -174,9 +180,14 @@ def fee_row_plan(profile: dict, resolved: dict, region_id: str) -> Optional[dict
         return None
 
     amount_field = fee_role.get("amount_field") or "amount"
-    value_cols = {_col_of(f) for f in (fee_role.get("value_fields") or [])}
-    value_cols.discard(None)
-    max_rows = fee_role.get("max_rows", 1)
+    amount_col = _col_of(amount_field)
+    if amount_col is not None and amount_col >= 3:
+        qty_col = amount_col - 2
+        price_col = amount_col - 1
+    else:
+        qty_col = price_col = None
+    exactly_one = bool(fee_role.get("exactly_one", False))
+    max_rows = 1 if exactly_one else fee_role.get("max_rows", 1)
     try:
         max_rows = int(max_rows)
     except (TypeError, ValueError):
@@ -185,10 +196,60 @@ def fee_row_plan(profile: dict, resolved: dict, region_id: str) -> Optional[dict
         "vocab": {_norm_header_alias(t)
                   for t in (fee_role.get("label_vocab") or [])},
         "amount_field": amount_field,
-        "amount_col": _col_of(amount_field),
-        "value_cols": value_cols,
+        "amount_col": amount_col,
+        "qty_col": qty_col,
+        "price_col": price_col,
+        # 映射引用的 qty 列必须与结构列一致（qty 没有最终/原值双语义）；
+        # unit_price 映射允许指向别处（如最终 O 列），不据此解释费用原价。
+        "mapped_qty_col": _col_of("qty"),
+        "exactly_one": exactly_one,
         "max_rows": max(1, max_rows),
+        "relation": fee_role.get("value_relation"),
     }
+
+
+def _relation_ok(qty: Decimal, price: Decimal, amount: Decimal) -> bool:
+    """费用/明细原始数量×单价 ≈ 金额（申报金额精度；真实差额不掩盖）。"""
+    from ..numbertext import MAX_DP_PRICE, decimals_close
+    return decimals_close(qty * price, amount, MAX_DP_PRICE)
+
+
+def verify_fee_structure(resolver, region_id: str, plan: dict,
+                         consumed_rows: set) -> list:
+    """用已消费的明细行验证连续结构列假设：每行 qty×price≈amount。
+    任一明细行不成立即返回问题列表（可信定位失败，不得猜）。"""
+    problems: list = []
+    if plan["qty_col"] is None or plan["price_col"] is None \
+            or plan["amount_col"] is None:
+        problems.append({"region": region_id,
+                         "reason": "费用角色无法定位金额列，结构关系不可验证"})
+        return problems
+    if plan["mapped_qty_col"] is not None \
+            and plan["mapped_qty_col"] != plan["qty_col"]:
+        problems.append({
+            "region": region_id,
+            "reason": f"映射 qty 列（{plan['mapped_qty_col']}）与 kit 结构"
+                      f"数量列（{plan['qty_col']}）不一致：结构形状不成立"})
+    rows_map = resolver._rows.get(region_id, {})
+    for r in sorted(consumed_rows):
+        row_cells = rows_map.get(r) or []
+        qty_cell = _cell_at_col(row_cells, plan["qty_col"])
+        price_cell = _cell_at_col(row_cells, plan["price_col"])
+        amount_cell = _cell_at_col(row_cells, plan["amount_col"])
+        qty = parse_finite_decimal(qty_cell.raw_value) \
+            if qty_cell is not None else None
+        price = parse_finite_decimal(price_cell.raw_value) \
+            if price_cell is not None else None
+        amount = parse_finite_decimal(amount_cell.raw_value) \
+            if amount_cell is not None else None
+        if qty is None or price is None or amount is None or \
+                not _relation_ok(qty, price, amount):
+            problems.append({
+                "region": region_id, "row": r,
+                "reason": f"第 {r} 行结构关系 qty×unit_price≈amount 不成立"
+                          f"（{qty}×{price} ≠ {amount}）：费用行原始列的"
+                          "连续结构假设不可信，拒绝猜配"})
+    return problems
 
 
 def classify_fee_row(row_cells, plan: dict, *, region_id: str,
@@ -197,15 +258,17 @@ def classify_fee_row(row_cells, plan: dict, *, region_id: str,
 
     返回 (verdict, info)：verdict ∈ {"fee", "invalid", "not_fee"}。
     - fee：身份列必空（调用方只把未归属行送入）、恰好一个受控词表
-      label、金额列有限且为正、除 label 与受控业务列外无任何内容；
+      label、金额列（结构锚）有限且为正、除 label 与原始数量/单价/
+      金额结构列外无任何内容；qty/price/amount 齐全时还必须满足
+      qty×price≈amount（费用原始数值关系）；
     - invalid：命中词表 label 但结构不成立（多 label、label 外还有
-      未知内容、金额缺失/非正、业务列数值不可解析、金额列未映射）——
-      显式阻断，绝不降级成普通未归属行绕过费用审计；
+      未知内容、金额缺失/非正、结构列数值不可解析、qty×price≠amount、
+      金额列未映射）——显式阻断，绝不降级成普通未归属行绕过费用审计；
     - not_fee：无任何词表 label → 维持普通未归属行（ROW_COVERAGE）。
     """
     non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
-    biz_cols = {plan["amount_col"]} | set(plan["value_cols"])
-    biz_cols.discard(None)
+    biz_cols = {c for c in (plan["amount_col"], plan["price_col"],
+                            plan["qty_col"]) if c is not None}
     extras = [c for c in non_empty
               if _column_index(c.locator) not in biz_cols]
     label_hits = [c for c in extras
@@ -236,14 +299,29 @@ def classify_fee_row(row_cells, plan: dict, *, region_id: str,
     if amount is None or amount <= 0:
         return _problem("费用行金额缺失、不可解析或非正（费用数值必须有"
                         "可信来源）")
-    for cell in non_empty:
-        if _column_index(cell.locator) in plan["value_cols"] \
-                and parse_finite_decimal(cell.raw_value) is None:
-            return _problem("费用行受控业务列数值不可解析（NaN/Infinity/"
-                            "极端量级一律拒绝）")
+    qty_cell = _cell_at_col(row_cells, plan["qty_col"]) \
+        if plan["qty_col"] is not None else None
+    price_cell = _cell_at_col(row_cells, plan["price_col"]) \
+        if plan["price_col"] is not None else None
+    qty = parse_finite_decimal(qty_cell.raw_value) \
+        if qty_cell is not None else None
+    price = parse_finite_decimal(price_cell.raw_value) \
+        if price_cell is not None else None
+    for name, value in (("数量", qty), ("单价", price)):
+        if value is None and ((name == "数量" and qty_cell is not None)
+                              or (name == "单价" and price_cell is not None)):
+            return _problem(f"费用行原始{name}列存在但数值不可解析"
+                            "（NaN/Infinity/极端量级一律拒绝）")
+    if qty is not None and price is not None \
+            and not _relation_ok(qty, price, amount):
+        return _problem(f"费用行数值关系不成立：{qty}×{price}≠{amount}"
+                        "（qty×unit_price 必须≈amount，原价/原额不得被"
+                        "O/P 列语义混淆）")
     info = {
         "region": region_id, "row": row,
         "label": str(label_cell.raw_value),
+        "qty": None if qty is None else format(qty, "f"),
+        "unit_price": None if price is None else format(price, "f"),
         "amount": format(amount, "f"),
         "sources": [
             {**dict(label_cell.locator), "evidence_id": label_cell.evidence_id,
@@ -921,22 +999,29 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
             if plan and missing:
                 remaining: list[int] = []
                 found: list[dict] = []
+                saw_invalid = False
                 for r in missing:
                     verdict, info = classify_fee_row(
                         rows_map[r], plan, region_id=region_id, row=r)
                     if verdict == "fee":
                         found.append(info)
                     elif verdict == "invalid":
+                        saw_invalid = True
                         fee_problems.append(info)
                     else:
                         remaining.append(r)
+                # 出现费用候选（含可疑伪费用）时，用已消费明细行验证
+                # 连续结构列假设（qty×price≈amount）：结构不可信即阻断。
+                if found or saw_invalid:
+                    fee_problems.extend(verify_fee_structure(
+                        resolver, region_id, plan, consumed))
                 if len(found) > plan["max_rows"]:
                     fee_problems.append({
                         "region": region_id,
                         "rows": [f["row"] for f in found],
                         "reason": f"费用候选 {len(found)} 条超过受控上限 "
-                                  f"{plan['max_rows']}（多费用歧义先阻断，"
-                                  "绝不猜配）"})
+                                  f"{plan['max_rows']}（本路径要求恰好一个"
+                                  "完整费用角色，多费用歧义先阻断，绝不猜配）"})
                 else:
                     fee_attributed.extend(found)
                 missing = sorted(remaining)

@@ -73,6 +73,10 @@ PARTS_INVOICE_KIT_V1 = {
     "text": ["hs_code", "product_name", "coo", "spec"],
     "header_aliases": dict(PARTS_INVOICE_V1["header_aliases"]),
     "params_allowed": [],
+    # 显式 pin 已批准价格策略（含版本）：本 profile 的执行语义以
+    # kit_allocated_final_v1 v1 为前提，执行期必须验证本票策略事实与
+    # pin 一致（版本漂移/未启用一律拒绝，绝不降级按原价交付）。
+    "price_policy": {"name": "kit_allocated_final_v1", "version": 1},
     # 受控费用行角色定义（整体纳入 profile_definition_digest；任何语义
     # 变化都会改变冻结 pin，旧 stage 不得静默迁移）。
     "fee_row_role": {
@@ -89,10 +93,17 @@ PARTS_INVOICE_KIT_V1 = {
         ],
         # 费用金额所在语义列（与明细金额同列，由映射引用确定具体列）。
         "amount_field": "amount",
-        # 费用行上允许出现数值的业务列（除 label/金额外）：
-        "value_fields": ["qty", "unit_price"],
-        # 每个身份区域至多一条费用行；更多先阻断（不猜哪一条）。
-        "max_rows": 1,
+        # 本 allocated 路径要求恰好一个完整、唯一、可核算的费用角色
+        # （不是只要求数量 ≤1；执行期对未启用/多费用/缺失一律拒绝）。
+        "exactly_one": True,
+        # 费用行的原始数量/单价/金额列与明细是同一组连续结构列：
+        # 以金额列为锚，qty=amount_col-2、unit_price=amount_col-1。
+        # 该结构用明细行 qty×unit_price≈amount 逐行验证（可信定位），
+        # 绝不依赖模板把 unit_price 映射到哪一列——模板即使把最终 O
+        # 列映射为记录单价，费用行的原价仍在 I、原金额仍在 J，语义分别
+        # 由结构关系证明，不得互相解释。
+        "original_value_shape": ["qty", "unit_price", "amount"],
+        "value_relation": "qty_times_unit_price_eq_amount",
     },
 }
 

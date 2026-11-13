@@ -81,6 +81,7 @@ def _verification(parsed, path, *, mutate=None, fee_mutate=None) -> dict:
             amount, label = fee_mutate(amount, label)
         fee_rows.append({
             "region": "reg1", "row": fee["row"], "label": label,
+            "qty": fee.get("qty"), "unit_price": fee.get("unit_price"),
             "amount": amount,
             "sources": [{"sheet": sheet,
                          "cell": f"A{fee['row']}",
@@ -92,7 +93,9 @@ def _verification(parsed, path, *, mutate=None, fee_mutate=None) -> dict:
             "record_count": len(records),
             "fields": sorted(fields_consumed),
             "fee_rows": fee_rows,
-            "filename": Path(path).name}
+            "filename": Path(path).name,
+            "profile": {"name": "parts_invoice_kit_v1", "version": 1},
+            "source_sha256": "synt-sha-256"}
 
 
 def _failed_rules(checks) -> set:
@@ -271,3 +274,60 @@ def test_consumption_rejects_fee_row_claimed_as_goods(tmp_path):
     verification["fee_rows"] = []
     with pytest.raises(ConfirmedInputError, match="费用行"):
         _consume_mapped_parts_records(parsed, verification)
+
+
+def test_consumption_rejects_asset_sha_mismatch(tmp_path):
+    """资产哈希绑定：重放资产 sha 与已确认快照哈希不一致（同名替换/
+    伪造来源）→ 整体技术拒绝，绝不只按文件名认同。"""
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(parsed, path)
+    verification["source_sha256"] = "tampered-sha"
+    confirmed = [{"filename": Path(path).name, "sha256": "synt-sha-256"}]
+    with pytest.raises(ConfirmedInputError, match="哈希"):
+        _consume_mapped_parts_records(
+            parsed, verification, confirmed_sources=confirmed)
+
+
+def test_consumption_requires_asset_sha_binding(tmp_path):
+    """重放结果缺少资产哈希绑定 → 拒绝执行（无资产身份证据不认同）。"""
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(parsed, path)
+    del verification["source_sha256"]
+    with pytest.raises(ConfirmedInputError, match="source_sha256"):
+        _consume_mapped_parts_records(parsed, verification)
+
+
+def test_kit_policy_pin_enforced(tmp_path):
+    """kit profile 执行语义钉：价格策略版本漂移/未启用、费用行非恰好
+    一条 → 技术拒绝，绝不降级按原价交付。"""
+    from cater.core.api import _enforce_kit_profile_contract
+
+    path, parsed = _parsed(tmp_path)
+    verification = _verification(parsed, path)
+    # 正例：策略事实与 pin 一致、恰好一条费用行
+    _enforce_kit_profile_contract(parsed, verification)
+
+    # 策略版本漂移
+    drifted = _parsed(tmp_path)[1]
+    bad = drifted.layout["kit_invoice"]["allocated_final"]
+    bad["policy_version"] = 99
+    with pytest.raises(ConfirmedInputError, match="价格策略"):
+        _enforce_kit_profile_contract(drifted, verification)
+
+    # 未启用策略（普通票携带 kit profile 映射）
+    plain = _parsed(tmp_path)[1]
+    plain.layout["kit_invoice"]["allocated_final"] = None
+    with pytest.raises(ConfirmedInputError, match="价格策略"):
+        _enforce_kit_profile_contract(plain, verification)
+
+    # 费用行缺失（恰好一条要求）
+    nofee = _parsed(tmp_path)[1]
+    for sheet in nofee.layout["kit_invoice"]["sheets"]:
+        sheet["fee_rows"] = []
+    with pytest.raises(ConfirmedInputError, match="恰好一个"):
+        _enforce_kit_profile_contract(nofee, verification)
+
+    # 非 kit profile 不受影响
+    other = _verification(parsed, path)
+    other["profile"] = {"name": "parts_invoice_v1", "version": 2}
+    _enforce_kit_profile_contract(parsed, other)

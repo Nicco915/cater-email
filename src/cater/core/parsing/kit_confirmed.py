@@ -1148,17 +1148,29 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
                 sheet=sheet, field_name="net_weight", record_key=None,
                 issues=issues, blank_issue=False)
             if amount is not None or net is not None:
-                # 真实源 label（行内首个文本单元格，原样留痕）：映射侧受控
-                # 费用行角色执行期按 label 逐行绑定核对（P2 三审）。
+                # 真实源 label（行内首个文本单元格，原样留痕）与原始
+                # 数量/单价（结构列，随费用行留痕）：映射侧受控费用行
+                # 角色执行期按 label/金额/原始数量/单价逐行绑定核对
+                # （P2 三审：原 I/J 与最终 O/P 语义分别证明，不得混淆）。
                 fee_label = ""
                 for cell_col in sorted(columns.values()):
                     raw = ws.cell(row, cell_col).value
                     if isinstance(raw, str) and raw.strip():
                         fee_label = raw.strip()
                         break
+                fee_qty = _read_number(
+                    ws, ws_f, row, columns["qty"], filename=filename,
+                    sheet=sheet, field_name="qty", record_key=None,
+                    issues=issues, blank_issue=False)
+                fee_price = _read_number(
+                    ws, ws_f, row, columns["unit_price"], filename=filename,
+                    sheet=sheet, field_name="unit_price", record_key=None,
+                    issues=issues, blank_issue=False)
                 fee = {
                     "row": row,
                     "label": fee_label,
+                    "qty": _qty_text(fee_qty),
+                    "unit_price": _amount_text(fee_price),
                     "amount": _amount_text(amount),
                     "net_weight": _weight_text(net),
                     "source": _json_source(cell_src(columns["total_price"], row)),

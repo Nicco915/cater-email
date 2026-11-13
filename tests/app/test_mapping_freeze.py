@@ -147,6 +147,7 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False,
         fee_row = row
         ws.cell(row, 1, "APPLY TO CUTOMS CHARGE")
         ws.cell(row, 8, 1)
+        ws.cell(row, 9, float(KIT_FEE))
         ws.cell(row, 10, float(KIT_FEE))
         amount_total += Decimal(KIT_FEE)
         row += 1
@@ -1421,3 +1422,19 @@ def test_mapped_legit_override_still_ready(service, tmp_path):
     names = {ws.cell(r, 21).value for r in range(6, 6 + len(KIT_PARTS))}
     assert "SYN-CORRECTED NAME" in names
     wb.close()
+
+
+def test_kit_profile_without_allocated_policy_rejected(service, tmp_path):
+    """kit profile 显式 pin kit_allocated_final_v1 v1：普通（无费用/无
+    最终价策略）票携带 kit profile 映射 → staging 可通过（无费用候选），
+    但执行期策略钉必须技术拒绝——无效 fee role 绝不降级为未启用策略按
+    原价 ready。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_plain_rej_v1",
+        mail=kit_mail(), profile="parts_invoice_kit_v1",
+        index_mappings={"amount": 10})
+    assert staged["block"]["mapping_digest"]
+    with pytest.raises(ConfirmedInputError, match="价格策略"):
+        _run_confirmed(service, tmp_path, staged=staged, batch_id=batch_id,
+                       plan=plan, key=key)
+    assert not (tmp_path / "outputs" / "出口台账表体.xlsx").exists()

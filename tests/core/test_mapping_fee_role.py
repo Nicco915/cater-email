@@ -206,3 +206,66 @@ def test_goods_row_named_charge_still_goods(tmp_path):
     result = build_standard_records(bundle, p)
     assert [r["fields"]["part_code"]["value"]
             for r in result["records"]] == ["0P1", "CUSTOMS CHARGE"]
+
+
+def test_fee_value_relation_enforced(tmp_path):
+    """费用行数值关系：qty×unit_price 必须≈amount（原价/原额不被 O/P
+    语义混淆）；关系不成立 → FEE_ROW_ROLE 阻断。"""
+    bundle, region = _kit_bundle(
+        tmp_path, fee_cells={"A10": "APPLY TO CUTOMS CHARGE", "C10": 2,
+                             "D10": 10, "E10": 30})   # 2×10 ≠ 30
+    p = _kit_proposal(bundle, region)
+    v = validate_mapping(bundle, p)
+    assert v.check("FEE_ROW_ROLE").status == "fail"
+    assert v.blocking
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+def test_detail_structure_relation_enforced(tmp_path):
+    """明细行结构关系（qty×price≈amount 的连续结构列假设）不成立时，
+    费用角色不可信：出现费用候选即阻断，绝不猜配。"""
+    path = tmp_path / "kit_bad_shape.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    ws["A7"] = "Kit No"; ws["B7"] = "Part Code"; ws["C7"] = "Qty"
+    ws["D7"] = "Unit Price"; ws["E7"] = "T'Price"
+    ws["A8"] = "SYN-KIT-001"; ws["B8"] = "0P1"; ws["C8"] = 2
+    ws["D8"] = 10.5; ws["E8"] = 999.0      # 2×10.5 ≠ 999
+    ws["A9"] = "SYN-KIT-001"; ws["B9"] = "0P2"; ws["C9"] = 3
+    ws["D9"] = 4.25; ws["E9"] = 12.75
+    ws["A10"] = "APPLY TO CUTOMS CHARGE"; ws["E10"] = 30
+    ws["A11"] = "TOTAL"; ws["C11"] = 5
+    wb.save(path)
+    bundle = extract_workbook(str(path))
+    region = bundle.regions[0]
+    p = _kit_proposal(bundle, region)
+    for m in p["field_mappings"]:
+        m["op"]["rows"] = {"kind": "explicit", "first": 8, "last": 10}
+    v = validate_mapping(bundle, p)
+    assert v.check("FEE_ROW_ROLE").status == "fail"
+    assert v.blocking
+
+
+def test_profile_definition_digest_covers_execution_semantics():
+    """定义摘要覆盖 profile 全部执行语义键：fee_row_role 词表或
+    price_policy 版本变化（版本号不变）也必须改变摘要，旧确认重放
+    被显式拒绝。"""
+    import copy
+    from cater.core.mapping.frozen import profile_definition_digest
+    from cater.core.mapping.profiles import (PARTS_INVOICE_KIT_V1,
+                                             PARTS_INVOICE_V1)
+
+    base = profile_definition_digest(PARTS_INVOICE_KIT_V1)
+    tampered_vocab = copy.deepcopy(PARTS_INVOICE_KIT_V1)
+    tampered_vocab["fee_row_role"]["label_vocab"].append("misc fee")
+    assert profile_definition_digest(tampered_vocab) != base
+    tampered_policy = copy.deepcopy(PARTS_INVOICE_KIT_V1)
+    tampered_policy["price_policy"]["version"] = 2
+    assert profile_definition_digest(tampered_policy) != base
+    tampered_amount = copy.deepcopy(PARTS_INVOICE_KIT_V1)
+    tampered_amount["fee_row_role"]["amount_field"] = "unit_price"
+    assert profile_definition_digest(tampered_amount) != base
+    # 旧 profile 摘要稳定且与 kit profile 不同
+    assert profile_definition_digest(PARTS_INVOICE_V1) != base

@@ -56,23 +56,12 @@ def adapter_result_digest(adapter_result: dict) -> str:
 
 
 def profile_definition_digest(profile: dict) -> str:
-    """profile 语义定义摘要：冻结别名表/字段集合/身份语义。
-
-    只覆盖语义定义（版本化词表与字段契约），不含运行期状态。
+    """profile 语义定义摘要：覆盖 profile 字典的**全部键**（冻结别名表/
+    字段集合/身份语义/fee_row_role/price_policy/将来新增的执行语义键），
+    绝不使用易漏字段的固定旧键列表——任何影响执行语义的定义变化（即使
+    版本号未改）都会改变摘要，旧确认重放被显式拒绝。不含运行期状态。
     """
-    definition = {
-        "name": profile.get("name"),
-        "version": profile.get("version"),
-        "identity_field": profile.get("identity_field"),
-        "required": profile.get("required"),
-        "numeric": profile.get("numeric"),
-        "text": profile.get("text"),
-        "header_aliases": profile.get("header_aliases"),
-        "params_allowed": profile.get("params_allowed"),
-        # 费用行角色等新增语义键必须纳入定义摘要：语义变化无法藏在
-        # pin 之外（P2 三审架构决定）。
-        "fee_row_role": profile.get("fee_row_role"),
-    }
+    definition = {key: profile[key] for key in sorted(profile)}
     return _sha256_text(_canonical(definition))
 
 

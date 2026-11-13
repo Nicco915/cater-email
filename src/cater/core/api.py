@@ -268,9 +268,15 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
         "adapter_issues": list(adapter_result.get("issues") or []),
         "record_count": len(adapter_result["records"]),
         # 受控费用行（仅 kit profile 非空）：执行期必须与已确认解析的
-        # 费用事实逐行绑定核对（sheet/row/label/金额），见
-        # _consume_mapped_parts_records。
+        # 费用事实逐行绑定核对（资产 ID/hash+sheet+row+label+金额），
+        # 见 _consume_mapped_parts_records。
         "fee_rows": list(adapter_result.get("fee_rows") or []),
+        # 重放命中的真实资产身份（ID+哈希，绝不只按文件名认同；同名
+        # 不同资产/替换费用/伪造来源在执行期绑定核对时拒绝）。
+        "source_id": str(bundle.sources[0].source_id or "") if
+        bundle.sources else "",
+        "source_sha256": str(bundle.sources[0].sha256 or "") if
+        bundle.sources else "",
         "fields": sorted({name for r in adapter_result["records"]
                           for name in r["fields"]}),
         "filename": str(bundle.sources[0].filename or "") if
@@ -317,7 +323,8 @@ def _kit_layout_fee_rows(kit_invoice: dict) -> list:
     return rows
 
 
-def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
+def _consume_mapped_parts_records(parsed, mapping_verification, *,
+                                  confirmed_sources=None) -> None:
     """冻结映射重放记录实际驱动配件明细输出（P2 返工核心）。
 
     - 输出记录的映射字段（qty/unit_price/金额/净重/HS/品名/COO/规格…）
@@ -351,6 +358,29 @@ def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
     if filename and filename != selected_filename:
         _confirmed_fail(f"冻结映射重放资产 {filename!r} 与已确认发票页资产 "
                         f"{selected_filename!r} 不一致，拒绝执行")
+
+    # 真实资产身份绑定：重放命中的 bundle 资产 ID/hash 必须与已确认
+    # 快照中同名资产的哈希一致（绝不只按文件名认同——同名不同资产/
+    # 替换费用/伪造来源在此拒绝）。费用行与明细行同属该资产，行级
+    # 绑定在其后逐项执行。
+    mapping_sha = str(mapping_verification.get("source_sha256") or "")
+    if not mapping_sha:
+        _confirmed_fail("冻结映射复核缺少资产哈希绑定（source_sha256），"
+                        "拒绝执行（绝不在无资产身份证据时认同费用/明细）")
+    if confirmed_sources is not None:
+        confirmed_sha = ""
+        for source in confirmed_sources:
+            if isinstance(source, dict) \
+                    and str(source.get("filename") or "") == selected_filename:
+                confirmed_sha = str(source.get("sha256") or "")
+                break
+        if not confirmed_sha:
+            _confirmed_fail(f"已确认快照中没有资产 {selected_filename!r} 的"
+                            "哈希记录，无法绑定冻结映射来源，拒绝执行")
+        if mapping_sha != confirmed_sha:
+            _confirmed_fail("冻结映射重放资产哈希与已确认快照哈希不一致"
+                            f"（{mapping_sha} vs {confirmed_sha}）：同名"
+                            "替换/资产被篡改，拒绝执行")
 
     _consume_mapped_fee_rows(parsed, mapping_verification, kit_invoice,
                              selected_sheet, filename)
@@ -421,6 +451,37 @@ def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
     parsed.records = merged
 
 
+def _enforce_kit_profile_contract(parsed, mapping_verification) -> None:
+    """kit profile 执行语义钉（P2 三审契约）：显式 pin 的价格策略与
+    恰好一个费用角色必须在执行期由本票已确认事实满足——版本漂移/
+    未启用/费用缺失或多于一条一律技术拒绝：无效的 fee role 绝不降级
+    成“未启用策略”按原价继续 ready。"""
+    profile = mapping_verification.get("profile") or {}
+    if str(profile.get("name") or "") != "parts_invoice_kit_v1":
+        return
+    from .mapping import get_profile
+    definition = get_profile("parts_invoice_kit_v1")
+    policy = (definition.get("price_policy") or {})
+    kit_invoice = parsed.layout.get("kit_invoice") or {}
+    allocated = kit_invoice.get("allocated_final")
+    if not allocated or allocated.get("policy") != policy.get("name") or \
+            int(allocated.get("policy_version") or 0) != \
+            int(policy.get("version") or -1):
+        _confirmed_fail(
+            f"冻结映射 pin 的 profile parts_invoice_kit_v1 要求已批准价格"
+            f"策略 {policy.get('name')} v{policy.get('version')}，但本票"
+            f"策略事实为 {allocated and allocated.get('policy')!r}"
+            f" v{allocated and allocated.get('policy_version')!r}：无效"
+            "费用角色不得降级为未启用策略按原价交付，拒绝执行（请按当前"
+            " profile 版本重新 staging）")
+    fee_rows = _kit_layout_fee_rows(kit_invoice)
+    if len(fee_rows) != 1:
+        _confirmed_fail(
+            f"parts_invoice_kit_v1 要求恰好一个完整、唯一、可核算的费用"
+            f"角色，本票已确认费用行 {len(fee_rows)} 条：拒绝执行（费用"
+            "缺失/多费用不得猜配，请核对票证或退回已确认解析结果）")
+
+
 def _consume_mapped_fee_rows(parsed, mapping_verification, kit_invoice: dict,
                              selected_sheet: str, filename: str) -> int:
     """受控费用行绑定（P2 三审）：重放适配的费用行与本票已确认解析的
@@ -460,12 +521,31 @@ def _consume_mapped_fee_rows(parsed, mapping_verification, kit_invoice: dict,
         exp_label = " ".join(
             str(expected.get("label") or "").lower().split())
         exp_amount = to_decimal(expected.get("amount"))
-        if label != exp_label or amount is None or exp_amount is None \
-                or amount != exp_amount:
+        exp_qty = to_decimal(expected.get("qty"))
+        exp_price = to_decimal(expected.get("unit_price"))
+        value_mismatch = amount is None or exp_amount is None \
+            or amount != exp_amount
+        detail = f"金额 {amount} vs {exp_amount}"
+        # 原始数量/单价在适配器与解析器两侧都有时逐值绑定（费用行原
+        # I/J 语义，绝不与最终 O/P 列互相解释）。
+        if not value_mismatch and fee.get("qty") not in (None, "") \
+                and expected.get("qty") not in (None, ""):
+            fee_qty = to_decimal(fee.get("qty"))
+            if fee_qty != exp_qty:
+                value_mismatch = True
+                detail += f"；数量 {fee_qty} vs {exp_qty}"
+        if not value_mismatch and fee.get("unit_price") not in (None, "") \
+                and expected.get("unit_price") not in (None, ""):
+            fee_price = to_decimal(fee.get("unit_price"))
+            if fee_price != exp_price:
+                value_mismatch = True
+                detail += f"；单价 {fee_price} vs {exp_price}"
+        if label != exp_label or value_mismatch:
             _confirmed_fail(
                 f"第 {fee_row} 行冻结映射费用角色与已确认费用事实不符："
-                f"label {label!r} vs {exp_label!r}，金额 {amount} vs "
-                f"{exp_amount}：费用角色不可被映射篡改，拒绝执行")
+                f"label {label!r} vs {exp_label!r}；{detail}：费用角色"
+                "（含原始数量/单价/金额与资产哈希绑定）不可被映射篡改，"
+                "拒绝执行")
     return len(adapter_fees)
 
 
@@ -1536,7 +1616,9 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
             # 后续规范化仍可能改变业务值，最终核对必须位于**全部变更之后**
             # writer 之前（见 _finish_parts 的 verify_effective 接线，P2 三审），
             # 同一最终记录集同时驱动 checks/摘要/provenance/Excel。
-            _consume_mapped_parts_records(parsed, mapping_verification)
+            _consume_mapped_parts_records(
+                parsed, mapping_verification, confirmed_sources=sources)
+            _enforce_kit_profile_contract(parsed, mapping_verification)
             consumed = {
                 key: value for key, value in mapping_verification.items()
                 if key not in ("records", "adapter_issues")
