@@ -498,13 +498,22 @@ class MappingConfirmationService:
         采用依据是 staging 时服务端保存的完整 ValidationResult（逐条
         checks、无 blocking）；客户端当场提供的 checks 不构成依据。
         未提供 proposal_store 时本方法不可用。
+
+        ADV-3：本方法**不再提供公开采用旁路**——adopted=True 一律拒绝
+        （唯一采用路径是 confirm 事务内的 decide_proposal，带票域/mode/
+        lineage 全量复核）；adopted=False（显式拒绝）保留并审计。
         """
+        if adopted:
+            raise MappingConfirmationError(
+                "直接采用已封闭：adopted=True 只能由 batch confirm 事务"
+                "执行（per-ticket stage + 票域/mode/lineage 复核 + 建票"
+                "同一事务原子采用）。请使用 batch-confirm --staged。")
         if self.proposal_store is None:
             raise MappingConfirmationError(
                 "MappingConfirmationService 未配置 proposal_store，"
                 "不能登记提案决定")
         return self.proposal_store.decide_proposal(
-            proposal_id=proposal_id, adopt=adopted, actor=actor,
+            proposal_id=proposal_id, adopt=False, actor=actor,
             reason=reason)
 
     # ------------------------------------------------------------------
@@ -580,22 +589,36 @@ class MappingConfirmationService:
                 " staging 只接受模型作业登记的提案（人工规则走 rules 通道）")
 
         # 来源作业 lineage + 模式闸（shadow 登记的提案不可 stage）。
+        # 权威条件（P3 初审§2）：作业必须已成功完成且提案已发布
+        # （status='succeeded' 且 suggestion_status='recorded'），
+        # pending/running/failed/cancelled/rejected 一律拒绝——协调者已
+        # 复现仅排除 cancelled 时 pending 作业提案可直达采用链。
         job_id = None
         if self.model_jobs is not None:
             job_row = self.db.fetchone(
-                "SELECT id, mode, status FROM model_jobs"
-                " WHERE proposal_id = ?", (proposal_id,))
+                "SELECT id, mode, status, suggestion_status, input_complete"
+                " FROM model_jobs WHERE proposal_id = ?", (proposal_id,))
             if job_row is None:
                 raise MappingConfirmationError(
                     f"提案 {proposal_id} 无模型作业 lineage，拒绝 staging")
+            if int(job_row["input_complete"] or 0) != 1:
+                # ADV-2 纵深：闭包不全的作业结果即使历史遗留登记也不可
+                # 进入 staging（发布闸之外的第二道防线）。
+                raise MappingConfirmationError(
+                    f"提案 {proposal_id} 来源作业输入闭包不全"
+                    "（input_complete=0）：不可 staging，请补齐材料后重新分析")
             if str(job_row["mode"]) != "assisted":
                 raise MappingConfirmationError(
                     f"提案 {proposal_id} 来源作业为 {job_row['mode']} 模式："
                     "shadow 结果不得静默升级为本票采用，请在 assisted 模式"
                     "重新分析生成新版本")
-            if str(job_row["status"]) == "cancelled":
+            if str(job_row["status"]) != "succeeded" \
+                    or str(job_row["suggestion_status"]) != "recorded":
                 raise MappingConfirmationError(
-                    f"提案 {proposal_id} 来源作业已被取消，拒绝 staging")
+                    f"提案 {proposal_id} 来源作业状态为 "
+                    f"{job_row['status']}/{job_row['suggestion_status']}："
+                    "只有成功完成且提案已发布的作业可采用（pending/running/"
+                    "failed/cancelled/rejected 一律拒绝）")
             job_id = str(job_row["id"])
 
         # 提案原文不可变：重算 digest 必须与服务端登记一致。
@@ -629,8 +652,11 @@ class MappingConfirmationService:
             raise
         validation = block.pop("_validation")
 
-        # 首次 stage 原子发布：context+块+验证+资产清单同一事务写入，
-        # staged_context_json IS NULL 条件 + rowcount 防并发双 stage。
+        # 首次 stage 原子发布：context+块+验证+资产清单同一事务写入。
+        # ADV-4：UPDATE 带 status='pending' 条件——块构建（重提源+全量
+        # 重验证）耗时窗口内被并发决定的提案，staged 产物绝不落在
+        # 非 pending 行上；rowcount=0 时重读状态，非 pending 显式拒绝
+        # （绝不把竞态误当幂等成功），同上下文且仍 pending 才幂等返回。
         with self.db.transaction() as conn:
             cursor = conn.execute(
                 """
@@ -638,6 +664,7 @@ class MappingConfirmationService:
                    SET staged_context_json = ?, frozen_block_json = ?,
                        validation_json = ?, source_manifest_json = ?
                  WHERE proposal_id = ? AND staged_context_json IS NULL
+                       AND status = 'pending'
                 """,
                 (json.dumps(staged_context, ensure_ascii=False,
                             sort_keys=True, default=str),
@@ -649,6 +676,11 @@ class MappingConfirmationService:
             )
             if cursor.rowcount != 1:
                 fresh = self.proposal_store.get_proposal(proposal_id)
+                if fresh is not None and fresh.get("status") != "pending":
+                    raise MappingConfirmationError(
+                        f"提案 {proposal_id} 在 stage 构建期间被并发决定为 "
+                        f"{fresh['status']}：staged 产物拒绝写入非 pending 行"
+                        "（零覆盖、零事件），请基于当前状态重新处理")
                 existing = fresh.get("staged_context") if fresh else None
                 if existing == staged_context and \
                         isinstance(fresh.get("frozen_block"), dict):

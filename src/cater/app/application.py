@@ -230,6 +230,7 @@ class AppService:
         logger: JsonlLogger | None = None,
         reference_importer: Callable[[str], list[dict[str, Any]]] | None = None,
         model_provider: Any | None = None,
+        model_clock: Callable[[], str] | None = None,
         recover: bool = True,
     ) -> None:
         self.config = config
@@ -313,6 +314,7 @@ class AppService:
             registry=self.rule_registry,
             logger=self.logger,
             mode_provider=lambda: self.settings.current().ai_mode,
+            clock=model_clock,
         )
         ai_mode_provider = lambda: self.settings.current().ai_mode
         self.mapping_confirm.model_jobs = self.model_jobs

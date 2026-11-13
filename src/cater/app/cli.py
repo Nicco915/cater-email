@@ -1459,6 +1459,11 @@ def cmd_ai(args: argparse.Namespace) -> int:
                 print(f"作业不存在: {args.job_id}", file=sys.stderr)
                 return 1
             events = jobs.events(args.job_id)
+            # §6：CLI 出口与入库同标准——存储输入/结果/事件明细统一过
+            # 服务端脱敏（stored 已扫，这里是出口第二道，防历史数据）。
+            from cater.core.model.output import redact_tree
+            job, _jr = redact_tree(job)
+            events, _er = redact_tree(events)
             if args.json:
                 _emit_json({"job": job, "events": events})
             else:
@@ -1528,27 +1533,20 @@ def cmd_ai(args: argparse.Namespace) -> int:
                              if route.get("reason") else ""))
                 return 0
             try:
-                resolved = jobs.authorized_scope_for_candidate(
+                # 应用绑定提交：bundle/票域由服务端从当前 plan/候选推导，
+                # CLI 不携带证据或授权参数（P3 初审§4 入口权威）。
+                job = jobs.submit_document_understanding(
                     batch_id=args.batch_id,
                     plan_id=str(batch["current_plan_id"]),
-                    candidate_key=args.candidate)
+                    candidate_key=args.candidate, actor="cli")
             except (KeyError, ModelJobError) as exc:
                 print(f"候选证据不可用（未做任何写入）: {exc}",
                       file=sys.stderr)
                 return 1
-            scope = resolved["scope"]
-            job = jobs.submit_document_understanding(
-                bundle=resolved["bundle"], actor="cli",
-                batch_id=args.batch_id,
-                plan_id=str(batch["current_plan_id"]),
-                plan_fingerprint=str(resolved["plan"]["source_fingerprint"]),
-                plan_version=int(resolved["plan"]["version"]),
-                candidate_key=args.candidate,
-                allowed_source_ids=set(scope.get("source_ids") or []),
-                allowed_region_ids=set(scope.get("region_ids") or []))
             if args.json:
                 _emit_json(job)
             else:
+                scope = job.get("evidence_index") or {}
                 print(f"已提交文档理解作业 {job['id']}（模式 {job['mode']}，"
                       f"授权 region {len(scope.get('region_ids') or [])} 个），"
                       "结果仅供人工参考；采用必须经 stage-proposal "

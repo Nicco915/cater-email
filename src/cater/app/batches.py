@@ -1707,6 +1707,33 @@ class BatchService:
                 or recomputed != str(origin.get("proposal_digest")):
             _reject(f"staged 提案 {proposal_id} digest 绑定不符：payload/"
                     "origin/行摘要三者必须一致（提案不可变，绝不原地重签）")
+        # confirm 建票前复核 profile/validator/extractor/adapter pin：
+        # stage 后代码/受控定义漂移在此显式拒绝（零建票），不拖到
+        # core 重放才失败（独立审核 ADV-4/COV 限制项）。
+        from cater.core.evidence.bundle import EXTRACTOR_VERSION
+        from cater.core.mapping import (ADAPTER_SCHEMA_VERSION,
+                                        VALIDATOR_VERSION, get_profile,
+                                        profile_definition_digest)
+        profile_block = block.get("profile") or {}
+        profile_name = str(profile_block.get("name") or "")
+        profile_now = get_profile(profile_name)
+        if not profile_now.get("name") or \
+                profile_definition_digest(profile_now) != \
+                str(profile_block.get("definition_digest") or ""):
+            _reject(f"staged 提案 {proposal_id} 的 profile "
+                    f"{profile_name!r} 定义已漂移（stage 后受控别名表/结构"
+                    "定义变化）：请重新 staging")
+        if str(block.get("validator_version") or "") != str(VALIDATOR_VERSION):
+            _reject(f"staged 提案 {proposal_id} 的 validator 版本已漂移"
+                    f"（块 {block.get('validator_version')} != 当前 "
+                    f"{VALIDATOR_VERSION}）：请重新 staging")
+        if block.get("extractor_version") != EXTRACTOR_VERSION:
+            _reject(f"staged 提案 {proposal_id} 的 extractor 版本已漂移"
+                    "（stage 后证据提取器变化）：请重新 staging")
+        if int(block.get("adapter_version") or 0) != int(ADAPTER_SCHEMA_VERSION):
+            _reject(f"staged 提案 {proposal_id} 的 adapter schema 版本已"
+                    f"漂移（块 {block.get('adapter_version')} != 当前 "
+                    f"{ADAPTER_SCHEMA_VERSION}）：请重新 staging")
         staged_context = proposal.get("staged_context")
         if not isinstance(staged_context, dict):
             _reject(f"staged 提案 {proposal_id} 缺 staged_context（未经"
@@ -1730,14 +1757,23 @@ class BatchService:
         job_id = origin.get("job_id")
         if job_id:
             job = self.db.fetchone(
-                "SELECT status, mode FROM model_jobs WHERE id = ?",
-                (str(job_id),))
+                "SELECT status, mode, suggestion_status, proposal_id"
+                " FROM model_jobs WHERE id = ?", (str(job_id),))
             if job is None:
                 _reject(f"staged 提案 {proposal_id} 的 origin.job_id 不存在"
                         "（lineage 断裂）")
-            if str(job["status"]) == "cancelled":
-                _reject(f"staged 提案 {proposal_id} 来源作业已取消：拒绝"
-                        "采用（重分析请生成新提案）")
+            if str(job["status"]) != "succeeded" \
+                    or str(job["suggestion_status"]) != "recorded":
+                _reject(f"staged 提案 {proposal_id} 来源作业状态为 "
+                        f"{job['status']}/{job['suggestion_status']}：只有"
+                        "成功完成且已发布的作业可采用（pending/running/"
+                        "failed/cancelled/rejected 一律拒绝）")
+            if str(job["proposal_id"] or "") != proposal_id:
+                _reject(f"staged 提案 {proposal_id} 与来源作业响应关联不符"
+                        "（响应/提案绑定被替换）")
+            if str(job["mode"]) != "assisted":
+                _reject(f"staged 提案 {proposal_id} 来源作业为 "
+                        f"{job['mode']} 模式：shadow 不得静默升级采用")
         mode_provider = getattr(self, "ai_mode_provider", None)
         mode = "off"
         if mode_provider is not None:

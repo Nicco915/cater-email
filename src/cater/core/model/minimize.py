@@ -6,6 +6,11 @@
 - :func:`minimize_bundle` 只保留授权 source/region 内的单元格；闭包/索引
   不足显式 ``complete=False`` + ``incomplete_reasons``，绝不以截断上下文
   宣称全票完整；
+- **完整性是"对本票授权范围"而言的**（ADV-2 区分）：授权集**之外**的
+  source/region 被排除是可程序证明的授权裁剪，记入带版本的
+  ``scope_exclusion`` 审计事实（definition=authorized_scope_completeness），
+  不破坏 complete；授权集**之内**的证据丢失（coverage 不全、值裁剪、
+  预算超限、授权区域为空）才是 incomplete——采用侧一律 fail-closed；
 - 长字符串按上限裁剪并记 redactions；标识符/数值不动；
 - 每个单元格保留来源定位（sheet/cell 或 table/row/col + evidence_id），
   模型输出引用必须落回闭包（见 output.check_evidence_closure）；
@@ -20,7 +25,8 @@ from typing import Any, Optional
 
 from cater.core.evidence import EvidenceBundle
 
-MINIMIZER_VERSION = 1
+MINIMIZER_VERSION = 2
+SCOPE_EXCLUSION_VERSION = 1
 
 MAX_CHARS_PER_VALUE = 200
 MAX_TOTAL_CHARS = 150_000
@@ -63,11 +69,12 @@ def minimize_bundle(bundle: EvidenceBundle, *,
     - ``allowed_source_ids``：None = 全部来源（仅测试/探索）；应用路径必须
       传服务端从当前 plan/candidate/hash 算出的允许集；
     - ``allowed_region_ids``：None = 授权来源内全部区域；提供时只保留
-      该集合内的区域（同文件不同票的 region 隔离在此生效）；
-    - 返回 dict 含 ``complete``/``incomplete_reasons``：授权来源/区域
-      缺失、裁剪、超限、全局 incomplete 都会显式标记，调用方不得谎称
-      完整；``redact`` 可选 (text)->(text, hits) 扫描器（默认不扫描，
-      作业层统一扫描并计数）。
+      该集合内的区域（同文件不同票的 region 隔离在此生效）；显式空集合
+      = 拒绝全部访问（packet 无授权区域 → complete=False）；
+    - 返回 dict 含 ``complete``/``incomplete_reasons``（授权范围内证据
+      丢失：coverage 不全、裁剪、超限、授权区域为空）与
+      ``scope_exclusion``（授权范围外排除的版本化审计事实，ADV-2：
+      授权裁剪与授权内丢失是不同事实，前者不破坏 complete）。
     """
     if allowed_source_ids is not None \
             and (not isinstance(allowed_source_ids, set)
@@ -80,6 +87,8 @@ def minimize_bundle(bundle: EvidenceBundle, *,
 
     stats = {"cells": 0, "chars": 0, "redactions": 0}
     incomplete: list[str] = []
+    excluded_source_ids: list[str] = []
+    excluded_region_ids: list[str] = []
     if not bundle.coverage.get("complete"):
         incomplete.append("bundle_coverage_incomplete")
 
@@ -88,7 +97,9 @@ def minimize_bundle(bundle: EvidenceBundle, *,
     for source in bundle.sources:
         if allowed_source_ids is not None \
                 and source.source_id not in allowed_source_ids:
-            incomplete.append(f"source_omitted:{source.source_id}")
+            # 授权集之外的来源排除：可程序证明的授权裁剪（ADV-2），
+            # 记入 scope_exclusion 审计事实，不构成 incomplete。
+            excluded_source_ids.append(source.source_id)
             continue
         kept_source_ids.add(source.source_id)
         sources.append(source.to_dict())
@@ -99,10 +110,12 @@ def minimize_bundle(bundle: EvidenceBundle, *,
     total_chars = 0
     for region in bundle.regions:
         if region.source_id not in kept_source_ids:
+            if region.region_id not in excluded_region_ids:
+                excluded_region_ids.append(region.region_id)
             continue
         if allowed_region_ids is not None \
                 and region.region_id not in allowed_region_ids:
-            incomplete.append(f"region_omitted:{region.region_id}")
+            excluded_region_ids.append(region.region_id)
             continue
         if region.truncated:
             incomplete.append(f"region_truncated:{region.region_id}")
@@ -165,6 +178,12 @@ def minimize_bundle(bundle: EvidenceBundle, *,
         "regions": regions,
         "complete": not incomplete,
         "incomplete_reasons": sorted(set(incomplete)),
+        "scope_exclusion": {
+            "version": SCOPE_EXCLUSION_VERSION,
+            "definition": "authorized_scope_completeness",
+            "excluded_source_ids": sorted(excluded_source_ids),
+            "excluded_region_ids": sorted(excluded_region_ids),
+        },
         "stats": {"cells": stats["cells"], "chars": stats["chars"],
                   "redactions": stats["redactions"]},
     }
@@ -174,6 +193,7 @@ def minimize_bundle(bundle: EvidenceBundle, *,
         "bundle_digest": packet["bundle_digest"],
         "sources": packet["sources"],
         "regions": packet["regions"],
+        "scope_exclusion": packet["scope_exclusion"],
     })
     return packet
 

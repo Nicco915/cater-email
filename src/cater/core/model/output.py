@@ -232,6 +232,13 @@ def check_evidence_closure(payload: dict, *, evidence_ids: set,
         elif isinstance(node, list):
             for value in node:
                 _walk(value)
+        elif isinstance(node, str) and (
+                node.startswith("ev_") or node.startswith("reg_")
+                or node.startswith("src_")):
+            # 统一闭包：link/exclusion/内联结构里任何位置出现的受控 ID
+            # 引用都按同一闭包复核（独立审核 COV-2B 不对称消除——
+            # record 期之外的 complete 期同样拦截，双防线一致）。
+            _collect([node], "inline_ref")
 
     _walk(payload)
     scope = payload.get("candidate_scope") if isinstance(payload, dict) else None
