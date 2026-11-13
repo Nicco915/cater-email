@@ -5,7 +5,7 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 Claude|返工开发中|白天原树续接ctx_f92a8be7276b；4777d58/080d1b3保留未集成；继续实际输出/确认入口及全部审核要求|
+|P2 Claude|二审返工中|5cc63af 等 checkpoint 未集成；发现映射覆盖后业务核对缺失及公式证明缺陷，见 tasks/p2-review2.md；原树 Claude 继续|
 |P3 白天Claude|依赖P2|模型建议服务、fake和后台任务；真实外联另有Gate A|
 |P4 白天Claude|依赖P3|审核和逐字段追溯界面|
 |E DeepSeek10%|E.1–E.3已验收集成|最终83165fe；主树103项评测工具测试通过、5项反例拒绝；E.4独立集成抽查待P1/P2实现|
