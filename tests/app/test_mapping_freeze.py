@@ -71,6 +71,7 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False,
                        alt_description: bool = False,
                        alt_numeric_columns: bool = False,
                        allocated: bool = False,
+                       fake_total_last: bool = False,
                        parts: tuple = KIT_PARTS) -> dict:
     """写发票页；allocated=True 时追加费用行 + kit_allocated_final_v1
     无标题 M/N/O/P 公式链（列 13-16，M=L/L总×fee、N=J+M、
@@ -114,11 +115,18 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False,
         ws.cell(row, 2, hs)
         ws.cell(row, 3, coo)
         ws.cell(row, 4, part_code)
-        ws.cell(row, 5, f"SYN-ALT-DESC {part_code}" if alt_description
-                else "SYNTHETIC DESCRIPTION")
+        if fake_total_last and index == len(parts) - 1:
+            # E.4 NEG-2 合成结构：末行品名以 TOTAL 开头、数量列为非数值
+            # 文本，且之后无真实合计行——该行必须是明细（被保留并阻断），
+            # 绝不得被 TOTAL 分类吞掉。
+            ws.cell(row, 5, f"TOTAL SYNTHETIC SEAL KIT {part_code}")
+            ws.cell(row, 8, "ON REQUEST")
+        else:
+            ws.cell(row, 5, f"SYN-ALT-DESC {part_code}" if alt_description
+                    else "SYNTHETIC DESCRIPTION")
+            ws.cell(row, 8, int(qty))
         ws.cell(row, 6, qty_per_set)
         ws.cell(row, 7, KIT_SETS)
-        ws.cell(row, 8, int(qty))
         ws.cell(row, 9, float(price))
         ws.cell(row, 10, float(amount))
         ws.cell(row, 11, float(Decimal(unit_weight)))
@@ -152,9 +160,10 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False,
         amount_total += Decimal(KIT_FEE)
         row += 1
     total_row = row
-    ws.cell(row, 1, "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
-    ws.cell(row, 10, float(amount_total))
-    ws.cell(row, 12, float(net_total))
+    if not fake_total_last:
+        ws.cell(row, 1, "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
+        ws.cell(row, 10, float(amount_total))
+        ws.cell(row, 12, float(net_total))
 
     if allocated:
         # 测试侧按已批准口径独立重算缓存值（绝不复用被测实现）。
@@ -291,6 +300,7 @@ def kit_workbook_bytes(*, alt_part_code: bool = False,
                        alt_description: bool = False,
                        alt_numeric_columns: bool = False,
                        allocated: bool = False,
+                       fake_total_last: bool = False,
                        parts: tuple = KIT_PARTS) -> bytes:
     """单票配件（kit 结构）工作簿：Health Care Kit 发票页 + 箱单页。
 
@@ -308,7 +318,7 @@ def kit_workbook_bytes(*, alt_part_code: bool = False,
     cached = _write_kit_invoice(
         ws, alt_part_code=alt_part_code, alt_description=alt_description,
         alt_numeric_columns=alt_numeric_columns, allocated=allocated,
-        parts=parts)
+        fake_total_last=fake_total_last, parts=parts)
     _write_kit_packing(wb.create_sheet("Packing list"), parts=parts)
     buffer = io.BytesIO()
     wb.save(buffer)
@@ -328,6 +338,7 @@ def kit_workbook_bytes(*, alt_part_code: bool = False,
 
 def kit_mail(*, alt_part_code: bool = False, alt_description: bool = False,
              alt_numeric_columns: bool = False, allocated: bool = False,
+             fake_total_last: bool = False,
              parts: tuple = KIT_PARTS) -> bytes:
     return make_mail(
         sender="tester@example.com",
@@ -337,7 +348,7 @@ def kit_mail(*, alt_part_code: bool = False, alt_description: bool = False,
         attachments=(("kit.xlsx", kit_workbook_bytes(
             alt_part_code=alt_part_code, alt_description=alt_description,
             alt_numeric_columns=alt_numeric_columns, allocated=allocated,
-            parts=parts)),),
+            fake_total_last=fake_total_last, parts=parts)),),
     )
 
 
@@ -1438,3 +1449,39 @@ def test_kit_profile_without_allocated_policy_rejected(service, tmp_path):
         _run_confirmed(service, tmp_path, staged=staged, batch_id=batch_id,
                        plan=plan, key=key)
     assert not (tmp_path / "outputs" / "出口台账表体.xlsx").exists()
+
+
+def test_public_staging_rejects_fake_total_row_zero_write(service):
+    """E.4 NEG-2 公开 staging 链：3 行明细、末行 SYN-A103 品名以 TOTAL
+    开头且数量为非数值文本、之后无真实合计行。修复前 staging 通过、
+    validation 全 check pass 却只产出 2 条记录（TOTAL 分类吞行，靠
+    已截断的 consumed_ids 循环自证）；修复后 staging 显式拒绝（身份列
+    从完整可信范围判断，该行是明细并被 FIELD_TYPES 阻断），且零越权
+    写入：无提案登记、无任务、批次仍 open。"""
+    parts3 = KIT_PARTS + (("SYN-A103", "8503009090", "US", 1, "5.00",
+                           "1.0", "合成品名丙", "1|0|合成"),)
+    result = service.batches.import_eml_bytes(
+        kit_mail(parts=parts3, fake_total_last=True),
+        filename="kit-neg2.eml", actor="tester")
+    batch_id = result["batch"]["id"]
+    plan = result["plan"]
+    key = result["preview"]["candidates"][0]["candidate_id"]
+    service.rule_registry.create_rule(
+        rule_key="kit_fake_total_v1", name="映射规则 kit_fake_total_v1",
+        mapping_template=_rule_template(),
+        applies_to={"kind": "parts", "profile": "parts_invoice_v1"},
+        profile_pins=current_pins(["parts_invoice_v1"]),
+        test_source={"fixture": "tests/app/test_mapping_freeze.py"},
+        actor="operator-1", role="operator", reason="NEG-2 回归登记")
+    service.rule_registry.review_rule(
+        rule_key="kit_fake_total_v1", version=1, action="enable",
+        actor="reviewer-1", role="reviewer", reason="合成测试源通过")
+    with pytest.raises(MappingConfirmationError, match="唯一可用映射"):
+        service.mapping_confirm.stage(
+            batch_id, plan_id=str(plan["id"]), candidate_key=key,
+            rule_key="kit_fake_total_v1", rule_version=1,
+            actor="operator-1", reason="NEG-2 staging 必须拒绝")
+    # 拒绝路径零越权写入：批次仍 open、无任务、无提案登记。
+    assert service.batches.require_batch(batch_id)["status"] == "open"
+    assert service.batches.batch_tasks(batch_id) == []
+    assert service.proposal_store.list_proposals(batch_id=batch_id) == []

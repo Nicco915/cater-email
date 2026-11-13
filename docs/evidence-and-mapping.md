@@ -105,11 +105,34 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 伪造/未确认的表头边界被拦下后回退全区域覆盖：first/last 裁剪
 丢下任何有内容的行都由 ROW_COVERAGE 检出阻断，杜绝静默丢行。
 未声明任何表头行时唯一可信解释同样是全区域逐行覆盖。可信上界
-为区域已用行；TOTAL 行由 `_classify_total_row` 独立分类（含数值 +
-total 标签 + 不含消费身份值），结束明细块后进入尾注区；“Total …”
-开头的品名描述因含真实身份值不会被误判为终结行。TOTAL 之后的
-第二个数据型业务区域首版显式拒绝（不支持多区域表拼接）。任何
-bundle 全局 incomplete 由 GLOBAL_COVERAGE fail-closed 拦截。
+为区域已用行；TOTAL 行由 `_scan_total_rows` 独立分类（E.4 NEG-2
+返工，见下），结束明细块后进入尾注区；“Total …”开头的品名描述
+因含真实身份值不会被误判为终结行。TOTAL 之后的第二个数据型业务
+区域首版显式拒绝（不支持多区域表拼接）。任何 bundle 全局
+incomplete 由 GLOBAL_COVERAGE fail-closed 拦截。
+
+**TOTAL 共同判据（E.4 NEG-2 返工）**：独立复审发现伪 TOTAL 吞行——
+3 行明细、末行品名以 TOTAL 开头且 qty 为非数值文本、之后无真实
+合计行时，旧实现只产出 2 条记录且 validation 全 check pass；根因
+是行截断 Resolver 用“任意格文本含 total 即截止”的弱判据，而覆盖
+分类 `_classify_total_row` 的身份保护只排除**已消费**身份值——解析
+在疑似 TOTAL 处提前截止后末行身份根本不在该集合内，构成循环自证。
+修复：Resolver 的 `stop_at=total` 截断与验证器覆盖分类**共用**
+`_scan_total_rows`（同一结构锚、同一判据），身份列/数量/金额/单价
+锚全部来自提案映射在**完整证据网格**上的定位（不经已截断的解析
+结果）。判据：身份列非空且非 total 标签的行是明细行（绝不可能是
+合计行，未见过料号同理）；合计候选须 total 标签 + 非完整明细形状
+（数量与单价齐全是明细形状）+ 数值依据（数量锚点数值，或行内某
+数值等于上方明细/费用等业务行的逐列累计——words 合计行的金额=
+Σ明细+费用、数量合计写在身份列等真实版式由此确认）；身份列不可
+定位时 fail closed（不产出合计行，未知行交由覆盖阻断），绝不回退
+弱判据。数量锚点与明细合计是否一致仍交由 TOTAL_CONSISTENCY 独立
+核对（分类阶段不做总额巧合放行）。语义只收紧不假放：合法版式
+（真实 TOTAL/words 合计、Total 品名/料号、双表头、费用角色、
+TOTAL 后第二业务区域阻断、allocated 公共流程）行为不变，曾依赖
+吞行 bug 的提案/stage 现在显式拒绝；VALIDATOR_VERSION 保持 2——
+有效旧冻结块对合法输入重放结果逐字节一致（全量回归验证），
+bug 依赖载荷被显式拒绝而非保持错误行为，无静默 pin 跳过。
 
 **独立使用 vs 应用接线边界**：standalone 验证（无 trusted_scope）
 只接受 profile 注册别名可确认的语义表头，未知布局一律阻断——

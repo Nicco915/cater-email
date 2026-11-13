@@ -50,7 +50,16 @@ def _decimal_text(value: Any) -> Optional[str]:
 
 
 def _resolve_all(resolver: Resolver, proposal):
-    """按映射解析全部字段；返回值携带完整物理行身份。"""
+    """按映射解析全部字段；返回值携带完整物理行身份。
+
+    合计截断（stop_at=total）与验证器覆盖分类共用 _scan_total_rows 的
+    结构锚（身份列/锚点来自提案映射在完整证据网格上的定位），保证
+    build_standard_records 与 validate_mapping 对同一提案得出同一
+    明细边界（E.4 NEG-2：不得以已截断的解析结果自证覆盖完整）。
+    """
+    from .engine import _identity_field, _total_stop_contexts
+    stop_contexts = _total_stop_contexts(
+        proposal, resolver, _identity_field(proposal))
     resolved: dict[str, list] = {}
     for m in proposal.field_mappings:
         op = m["op"]
@@ -61,7 +70,9 @@ def _resolve_all(resolver: Resolver, proposal):
             value, _ = resolver.resolve_cell(op["region"], op)
             resolved[m["field"]] = [value] if value is not None else []
         else:
-            values, _, _first = resolver.resolve_column(op["region"], op)
+            values, _, _first = resolver.resolve_column(
+                op["region"], op,
+                stop_context=stop_contexts.get(op["region"]))
             resolved[m["field"]] = values
     return resolved
 

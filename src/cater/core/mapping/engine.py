@@ -74,30 +74,173 @@ def parse_finite_decimal(raw: Any) -> Optional[Decimal]:
     return d
 
 
-def _classify_total_row(row_cells, consumed_ids: set) -> bool:
-    """独立分类 TOTAL 行：必须同时满足
+def _num(row_cells, col: Optional[int]) -> Optional[Decimal]:
+    """该行某列的有限数值（列缺失/空/不可解析 → None）。"""
+    if col is None:
+        return None
+    cell = _cell_at_col(row_cells, col)
+    if cell is None:
+        return None
+    return parse_finite_decimal(cell.raw_value)
 
-    - 有非空单元格且其中至少一个可解析为数值（合计行带数量）；
-    - 有单元格文本以 ``total`` 词边界开头（标签）；
-    - 行内不含有已消费的明细身份值（含真实料号的行是明细行——
-      “Total …”开头的品名描述不得以行号顺序截断后续明细）。
 
-    任一不满足即不是 TOTAL 终结行，按明细/未解释行继续处理。
+def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
+                     qty_col: Optional[int], amount_col: Optional[int],
+                     price_col: Optional[int]) -> dict:
+    """Resolver 行截断与验证器覆盖分类**共用**的合计行判据扫描。
+
+    升序扫描，命中首条合计行即返回 ``{row: row_cells}``；合计角色必须由
+    结构/语义/数值三重独立依据共同确认，绝不依赖“已截断的已消费身份
+    集合”循环自证（E.4 NEG-2：末行品名以 TOTAL 开头且 qty 非数值时，
+    解析提前截止使该身份根本不在 consumed 集合内，旧判据据此吞行）。
+
+    判据（对每行，升序扫描）：
+    - 身份列非空且文本不以 total 词边界开头 → **明细行**：在完整可信
+      原始范围内判断（逐格读证据网格，不经已截断的解析结果），逐列
+      累计其数值，绝不可能是合计行（未见过料号同理）；
+    - 身份列为空（或身份文本本身是 total 标签）且行内无 total 标签
+      → 不是合计行：按业务行累计（费用行等——真实合计行常含费用，
+      Σ明细+费用=合计总额）；
+    - total 标签 + 数量锚点与单价锚点齐全 → **明细形状**（合计行从不
+      同时带数量与单价），按明细累计，不得当合计终结；
+    - total 标签 + 数量锚点有数值 → **合计行**（数量形态即合计角色；
+      与明细合计是否一致交由 TOTAL_CONSISTENCY 独立核对，分类阶段
+      不做总额巧合放行，也不误杀版式差异）；
+    - total 标签 + 行内某数值等于上方明细/业务行的逐列累计（同列，
+      或跨列——合计数值落在标签列/身份列等非常规列的真实版式）→
+      **合计行**（独立数值依据）；
+    - 其余（无任何独立数值依据）→ 不是合计行：歧义保留给覆盖检查
+      阻断，绝不吞行。
+
+    身份列不可定位（映射缺失/冲突）时不产出任何合计行——fail closed，
+    绝不回退到“任意格含 total 即截断”的弱判据（该弱判据正是本缺陷
+    的根源；此时覆盖检查会把未知行全部拦下）。
     """
-    non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
-    if not non_empty:
-        return False
-    if not any(parse_finite_decimal(c.raw_value) is not None
-               for c in non_empty):
-        return False
-    if not any(isinstance(c.raw_value, str) and _TOTAL_RE.match(c.raw_value)
-               for c in non_empty):
-        return False
-    for c in non_empty:
-        if isinstance(c.raw_value, str) and \
-                normalize_identifier(c.raw_value) in consumed_ids:
-            return False
-    return True
+    if identity_col is None:
+        return {}
+    # 逐列累计“上方应被合计”的数值：身份非空的明细行 + 身份列为空但
+    # 无 total 标签的业务行（如费用行——真实合计行常含费用，Σ明细+费用
+    # =合计总额）。身份列为空且带 total 标签的行是合计候选，不累计。
+    col_sums: dict[int, Decimal] = {}
+    col_have: dict[int, int] = {}
+
+    def _accumulate(cells) -> None:
+        for c in cells:
+            if c.raw_value in (None, ""):
+                continue
+            n = parse_finite_decimal(c.raw_value)
+            if n is None:
+                continue
+            col = _column_index(c.locator)
+            if col is None:
+                continue
+            col_sums[col] = col_sums.get(col, Decimal(0)) + n
+            col_have[col] = col_have.get(col, 0) + 1
+
+    for r in sorted(rows_map):
+        if r < first_row:
+            continue
+        row_cells = rows_map[r]
+        if not any(c.raw_value not in (None, "") for c in row_cells):
+            continue
+        id_cell = _cell_at_col(row_cells, identity_col)
+        id_raw = id_cell.raw_value if id_cell is not None else None
+        has_label = any(isinstance(c.raw_value, str)
+                        and _TOTAL_RE.match(c.raw_value)
+                        for c in row_cells if c.raw_value not in (None, ""))
+        if isinstance(id_raw, str) and id_raw.strip() \
+                and not _TOTAL_RE.match(id_raw):
+            # 真实身份值（料号/品名身份列）：完整可信范围内的明细行。
+            _accumulate(row_cells)
+            continue
+        if not has_label:
+            _accumulate(row_cells)
+            continue
+        # 合计候选行：结构/语义/数值三重独立依据共同确认。
+        price_shape_col = price_col if price_col not in (None, qty_col,
+                                                         amount_col) \
+            else None
+        if _num(row_cells, price_shape_col) is not None \
+                and _num(row_cells, qty_col) is not None:
+            # 数量+单价齐全的行是完整明细形状，不得当合计终结（合计行
+            # 从不同时带数量与单价；单价锚与数量/金额锚同列时该形状判别
+            # 无意义，交由数值依据判断）。该行按明细累计。
+            _accumulate(row_cells)
+            continue
+        if _num(row_cells, qty_col) is not None:
+            # 数量锚点有数值即具备合计的数值形态；与明细合计是否一致
+            # 交由 TOTAL_CONSISTENCY 独立核对（不在分类阶段做总额巧合
+            # 放行，也不在分类阶段误杀版式差异）。
+            return {r: row_cells}
+        matched = False
+        for c in row_cells:
+            if c.raw_value in (None, ""):
+                continue
+            n = parse_finite_decimal(c.raw_value)
+            if n is None:
+                continue
+            col = _column_index(c.locator)
+            # 独立数值依据：该行某列数值等于上方明细（含费用等业务行）
+            # 的累计——同列匹配（如 words 合计行的金额=Σ明细金额+费用），
+            # 或跨列匹配（合计数值落在标签列/身份列等非常规列，但等于
+            # 某个业务列的合计，如数量合计写在 Part Code 列）。
+            if col_have.get(col, 0) >= 1 \
+                    and _decimals_close_sum(col_sums[col], n):
+                matched = True
+                break
+            if any(have >= 1 and _decimals_close_sum(total, n)
+                   for have, total in
+                   ((col_have[c2], col_sums[c2]) for c2 in col_sums
+                    if c2 != col)):
+                matched = True
+                break
+        if matched:
+            return {r: row_cells}
+    return {}
+
+
+def _mapped_column_index(resolver, region_id: str, op: dict) -> Optional[int]:
+    """列映射 op 在该区域解析出的物理列（与 Resolver.resolve_column 的
+    定位规则一致；表头命中多列/缺失返回 None——不可猜测取一）。"""
+    if op.get("op") != OP_COLUMN:
+        return None
+    column = op["column"]
+    if column["kind"] == "index":
+        return int(column["index"])
+    grid = resolver._grid.get(region_id, {})
+    wanted = normalize_header(column["text"])
+    hits = sorted({c for (r, c), cell in grid.items()
+                   if r == column["header_row"]
+                   and normalize_header(cell.raw_value) == wanted})
+    return hits[0] if len(hits) == 1 else None
+
+
+def _total_stop_contexts(proposal, resolver, identity_field: str
+                         ) -> dict[str, dict]:
+    """每个区域构造合计判据所需的结构锚（Resolver 与验证器共用同一份）。
+
+    身份列 + qty/amount/price 锚点全部来自**提案的映射引用**在完整证据
+    网格上的定位；锚点缺失记 None，由判据 fail-closed 分支处理。
+    """
+    contexts: dict[str, dict] = {}
+    for m in proposal.field_mappings:
+        op = m["op"]
+        if op.get("op") != OP_COLUMN:
+            continue
+        region_id = op.get("region")
+        col = _mapped_column_index(resolver, region_id, op)
+        ctx = contexts.setdefault(region_id, {
+            "identity_col": None, "qty_col": None,
+            "amount_col": None, "price_col": None})
+        if m["field"] == identity_field:
+            ctx["identity_col"] = col
+        elif m["field"] == "qty":
+            ctx["qty_col"] = col
+        elif m["field"] == "amount":
+            ctx["amount_col"] = col
+        elif m["field"] == "unit_price":
+            ctx["price_col"] = col
+    return contexts
 
 
 def _norm_header_alias(text: Any) -> str:
@@ -443,6 +586,10 @@ class Resolver:
         self.cells_by_id = {}
         self._grid = {}        # region_id -> {(row, col): EvidenceCell}
         self._rows = {}        # region_id -> {row: [EvidenceCell]}
+        # 合计判据扫描记忆（Resolver 实例每次验证重建；证据束不可变，
+        # 同一边界上下文的扫描结果可安全复用，保证逐字段解析共用同一
+        # 截断边界——判据本身与验证器覆盖分类共用 _scan_total_rows）。
+        self._total_scans: dict = {}
         for region in bundle.regions:
             grid = {}
             rows = {}
@@ -504,7 +651,24 @@ class Resolver:
                           "（空单元格不能被引用为取值依据）"]
         return self._to_resolved(cell, pos[0], region_id), errors
 
-    def resolve_column(self, region_id: str, op: dict
+    def _total_scan(self, region_id: str, first_row: int,
+                    stop_context: Optional[dict]) -> dict:
+        """合计判据扫描（记忆化；上下文不可信/身份列缺失返回空→不截断）。"""
+        ctx = stop_context or {}
+        key = (region_id, first_row, ctx.get("identity_col"),
+               ctx.get("qty_col"), ctx.get("amount_col"),
+               ctx.get("price_col"))
+        if key not in self._total_scans:
+            self._total_scans[key] = _scan_total_rows(
+                self._rows.get(region_id, {}), first_row=first_row,
+                identity_col=ctx.get("identity_col"),
+                qty_col=ctx.get("qty_col"),
+                amount_col=ctx.get("amount_col"),
+                price_col=ctx.get("price_col"))
+        return self._total_scans[key]
+
+    def resolve_column(self, region_id: str, op: dict, *,
+                       stop_context: Optional[dict] = None
                        ) -> tuple[list, list[str], Optional[int]]:
         """返回 (values, errors, first_detail_row)。values 含 None 占位行。
 
@@ -552,13 +716,13 @@ class Resolver:
                                  for c in rows_map.get(r, []))]
             last = candidates[-1] if candidates else first - 1
             if rows["stop_at"] == "total":
-                for r in candidates:
-                    row_cells = rows_map.get(r, [])
-                    if any(isinstance(c.raw_value, str)
-                           and _TOTAL_RE.match(c.raw_value)
-                           for c in row_cells):
-                        last = r - 1
-                        break
+                # 与验证器覆盖分类共用同一合计判据（_scan_total_rows）：
+                # 身份列从完整可信网格判断（不经已截断的解析结果），
+                # 合计角色须有结构/语义/数值独立依据；身份列不可定位
+                # 时 fail closed 不截断（未知行交由覆盖检查阻断）。
+                totals = self._total_scan(region_id, first, stop_context)
+                if totals:
+                    last = min(totals) - 1
         values = []
         for r in range(first, last + 1):
             cell = grid.get((r, col))
@@ -799,7 +963,13 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                    action="" if not profile_problems else
                    "恰好引用一个已注册 profile，参数在受控白名单内"))
 
-    # 6) 逐字段解析（引用存在性/表头冲突/缓存缺失）
+    # 6) 逐字段解析（引用存在性/表头冲突/缓存缺失）。合计截断判据
+    # （stop_at=total）与下方覆盖分类共用 _scan_total_rows：身份列/锚点
+    # 来自提案映射在完整证据网格上的定位，绝不使用已截断的解析结果
+    # 自证（E.4 NEG-2 伪 TOTAL 吞行缺陷的根治边界）。
+    identity_field = _identity_field(proposal)
+    profile = _primary_profile(proposal)
+    stop_contexts = _total_stop_contexts(proposal, resolver, identity_field)
     resolved: dict[str, list] = {}
     resolve_errors: dict[str, list] = {}
     cache_missing: list = []
@@ -813,7 +983,9 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
             value, errors = resolver.resolve_cell(op["region"], op)
             values = [value] if value is not None else []
         else:
-            values, errors, _first = resolver.resolve_column(op["region"], op)
+            values, errors, _first = resolver.resolve_column(
+                op["region"], op,
+                stop_context=stop_contexts.get(op["region"]))
         if errors:
             resolve_errors[name] = errors
         resolved[name] = values
@@ -845,12 +1017,11 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 未声明任何表头行时唯一可信解释是全区域逐行覆盖（首行到已用
     # 末行）。可信上界 = 区域已用行，遇到 TOTAL 行结束明细块。范围
     # 内有内容但未归属、未排除的行一律阻断（不猜测删行）。
-    identity_field = _identity_field(proposal)
+    # identity_field/profile/stop_contexts 已在第 6 步前计算。
     # 语义表头别名表（版本化受控词表）：模型声明的 header 文本必须
     # 命中其映射字段在 profile 注册的别名，未知文本不构成可信明细
     # 边界。identity_links 的辅助身份字段（如 part_code_supp）语义上
     # 等同身份字段，共用其别名。
-    profile = _primary_profile(proposal)
     _alias_table = {} if profile is PROFILE_UNKNOWN else \
         (profile.get("header_aliases") or {})
     _link_aux: set = set()
@@ -959,6 +1130,13 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                 "last_row", max(consumed) if consumed else floor)
             content_rows = set()
             total_rows: dict[int, list] = {}
+            # 合计行判定与 Resolver 截断共用 _scan_total_rows（同一判据、
+            # 同一结构锚）：身份列从完整可信网格判断，合计角色须有
+            # 结构/语义/数值独立依据；不再使用“已截断的 consumed_ids”
+            # 循环自证（E.4 NEG-2 伪 TOTAL 吞行缺陷）。
+            region_totals = _scan_total_rows(
+                rows_map, first_row=floor,
+                **(stop_contexts.get(region_id) or {}))
             terminated = False
             for r in sorted(rows_map):
                 if r < floor or r > used_last:
@@ -972,8 +1150,7 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                     # 紧跟可信表头行的次表头行（结构+语义两层确认）：
                     # 属明细边界结构，不是内容行。
                     continue
-                if not terminated and \
-                        _classify_total_row(row_cells, consumed_ids):
+                if not terminated and r in region_totals:
                     total_rows[r] = row_cells  # TOTAL 行：不是明细
                     terminated = True
                     continue
