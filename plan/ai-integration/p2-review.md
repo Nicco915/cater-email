@@ -13,3 +13,9 @@
 worker 交付 e52584b/e3e4c13/fb92fa6，报告 app579 passed/7 skipped、core 缺商业夹具 51 项与基线一致；已修复前轮抽样/跨行、字面量资源、覆盖后核对与物理行消费。协调者发现最终 override 仍在生效核对之后：完整合成公开链修改单价为999，ready、effective_checks 全 pass，实际台账 H6=999；原始 AST 的实际零分母也可被有理恒等判等放过。上述均已独立复现。
 
 worker 主动报告 allocated 费用行被 ROW_COVERAGE 阻断，协调者独立复现。决定按版本化受控 kit 业务角色核算费用，保留覆盖/金额/fee-once/来源审计；不授权通用忽略/任意 exclusions。完整返工与 public e2e 验收要求见 tasks/p2-review3.md。主树仍只含已验收 P1/E 与计划；P2 不集成，P3 不启动，无需用户介入。
+
+### 三审交付 0297c0e 复核
+
+8203b95/f42597f/0297c0e 已交付。协调者从 /tmp 清除全部 CATER_* 后独立运行四组定向测试（final_formula、mapped_execution_checks、mapping_fee_role、mapping_freeze）：70 passed/2.49s；A/B 修复与 allocated 公开正例已覆盖。仍未验收：8cc25a2 约定的价格策略 pin、费用恰好1、完整 profile 定义摘要与资产ID/hash费用绑定尚未落实；费用业务列仍沿用映射最终 O 单价解释，测试为绕过限制删掉原费用行 I 单价，必须恢复原 I 非空结构并按原/最终两套语义验证，不能删源值迁就实现。
+
+当前原生 follow-up ctx_5b17a85ad82c 正在继续 8cc25a2 契约；上述具体差距已通过 mailbox 反馈，不另开实现树，不合入 P2、不启动 P3。

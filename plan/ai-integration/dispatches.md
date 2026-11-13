@@ -68,3 +68,5 @@ ctx_f92a8be7276b 已报告 checkpoint 843b852/4817cda/5cc63af；其原生 follow
 二审 worker_done 交付至 fb92fa6；协调者从 /tmp 清除 CATER_* 后独立运行 test_final_formula.py、test_mapped_execution_checks.py、test_mapping_freeze.py：50 passed/2.40s。另独立公开链反例证明最终 override 可写出999且全 pass，实际零分母公式仍完整匹配，allocated 费用行无法 staging。因此不验收、不 cherry-pick。
 
 三审任务书已提交80ee8ca，通过 send 给 ctx_c651eee3c8bc 原生续接：delivery=reopened，followUpOf=ctx_c651eee3c8bc，新 task_bfe9717bde44 / ctx_120ed6868ca1，agent Claude，terminal term_3e33b3d1d5ade4ab4c9b41ca252e621a，同 cater-ai-p2 worktree。先回报费用角色最小契约，继续修复最终值校验及实际公式求值，全部 checkpoint commit。P3-P5 仍需协调者验收集成门禁，不因早期 Task completed 提前开始。
+
+8203b95/f42597f/0297c0e 三审交付后，8cc25a2 的契约反馈由原生 follow-up task_7f7279e116c3 / ctx_5b17a85ad82c 继续，terminal 沿用 term_3e33b3d1d5ade4ab4c9b41ca252e621a、同一树。worker-show 确认 ready/live/working。协调者70项定向测试通过，但所报实现缺少策略pin、exact1、完整语义摘要/源资产绑定，并删去费用原单价正例源值；已向当前 dispatch 反馈具体差距。P2仍未验收。
