@@ -18,3 +18,5 @@
 固定9b8c576、只新增reviews/p3-independent，未改业务代码。11条verdict覆盖合法CLI正例及成对scope/引用防线；新增ADV-1A/1B（外部bundle到fake provider后才拒/空scope仍调用）、ADV-2（裁剪不完整输入可被采用）、ADV-3（遗留finalize公开adopt旁路）、ADV-4（stage决定竞态）四组发现。全部合成与离线fake，未发生真实数据外发。
 
 原P3树返工任务合并修复，完整边界与对ADV-2的首版fail-closed处理已追加p3-review1.md。独立审核资产尚未合入；原始报告事实保留，不以discovery脚本成功执行当安全回归通过。P4继续等待审核门禁。
+
+审核工具d2fe5e1已交付严格子进程执行器/manifest/checkout选择，但协调者4项独立判定调用证明仍误报PASS：拒绝+越权写、RuntimeError假拒绝、TypeError旁路错误、仅stage_error且其他观测缺失。具体事实与所有judge/观察器完整schema/坏状态优先要求已追加p3-audit-tool-handoff.md；继续同审核树补强，暂不集成资产。业务返工不受此工具交付状态影响。
