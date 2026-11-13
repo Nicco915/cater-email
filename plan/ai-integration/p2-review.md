@@ -16,6 +16,8 @@ P3可以从此已审核主树继续离线/fake工作；另派独立Claude E.4复
 
 独立审核资产本身待运行脚本环境隔离及修复后验收分支补强后再集成，历史报告/结果必须保留base与发现事实，不把修复后的PASS冒充原版结果。
 
+E.4工具8146ec9/be04c79的环境隔离已由协调者独立ENV-SENTINEL验证通过。二次代码复核发现NEG-2吞行分支可能将真实错误交付降为FINDING，以及硬编码“代码未变”的运行说明、FINDING默认exit0与probe未在污染期间执行等工具问题，已要求tasks/e4-audit-hardening2.md补齐。业务修复继续由原P2树负责；审核工具尚未集成，未用此退出码替代安全回归门禁。
+
 ## 初审：未通过
 
 源8999e88+1643f97，42个新增测试。未改主树、未集成。协调者在临时合成服务独立复现：缺少规则必需条件仍match1；parts mapping可stage进machine候选；伪造单条pass checks能adopt proposal；篡改资产后残留审批仍写新plan；常数最终价和任意显式fee可启用要求公式证明的allocated profile。代码审核还发现验证mapping记录未驱动实际输出、无标题公式布局无法识别、confirm原始块输入未绑定stage及CLI/Web确认闭环缺失。完整要求见tasks/p2-review1.md。
