@@ -384,67 +384,112 @@ def case_neg1() -> None:
 # ----------------------------------------------------------------------
 def neg2_verdict(*, rejected: bool, rejected_zero_write: bool = False,
                  record_count: int = 0, confirm_blocked: bool = False,
+                 exec_state: str = "not_run",
                  exec_ready: bool = False,
+                 exec_issues: tuple = (),
                  delivery_exists: bool = False) -> tuple[str, str, str]:
     """NEG-2 结局判定矩阵（纯判定逻辑，输入为已观测事实）。
 
-    优先级（协调者二次任务第 1 条）：错误交付/未阻断一律高严重 FAIL，
-    必须先于“发现”判定——不允许把下游也放行的吞行隐藏成中等 FINDING。
+    exec_state 显式区分执行观测状态（协调者复核最后缺口）：
+      "not_run" — 执行从未运行（如确认被拦截，或任务未建立）；
+      "valid"   — 得到有效业务报告（含 status 字段的合法 JSON）；
+      "error"   — 超时 / CLI 非零且无有效报告 / JSON 损坏等观测异常。
+    **不得以 `not exec_ready` 冒充已验证阻断**——只有确认明确拒绝，或
+    有效非 ready 响应且**带问题证据**，blocked 才算成立。未知状态
+    （执行未运行、响应无问题证据、观测异常）一律 FAIL/ERROR。
 
     结局 → (verdict, severity, rationale)：
-      stage 拒绝 + 零写入          → PASS
-      stage 拒绝 + 有残留写入       → FAIL/高
-      2 条 + 交付文件存在           → FAIL/高（错误交付）
-      2 条 + 执行 ready            → FAIL/高（未阻断且可交付）
-      2 条 + 下游阻断 + 无交付       → FINDING/中（吞行但末端拦住）
-      2 条 + 下游状态不明           → FAIL/高
-      3 条 + 下游阻断 + 无交付       → PASS（不吞行，非法 qty 被拦）
-      3 条 + 交付文件/执行 ready    → FAIL/高（非法 qty 被放行交付）
-      3 条 + 下游状态不明           → FAIL/高
-      其他记录数                    → FAIL/高
+      stage 拒绝 + 零写入            → PASS
+      stage 拒绝 + 有残留写入         → FAIL/高
+      2 条 + 交付文件/执行 ready     → FAIL/高（错误交付/未阻断，优先暴露）
+      2 条 + 已证实阻断 + 无交付       → FINDING/中（吞行但末端拦住）
+      2 条 + 未知/未执行/观测异常      → FAIL/高 或 ERROR
+      3 条 + 交付文件/执行 ready     → FAIL/高（非法 qty 被放行交付）
+      3 条 + 已证实阻断 + 无交付       → PASS（不吞行，非法 qty 被拦）
+      3 条 + 未知/未执行/观测异常      → FAIL/高 或 ERROR
+      其他记录数                      → FAIL/高
     """
     if rejected:
         if rejected_zero_write:
             return "PASS", "", "staging 拒绝且零越权写入（正确修复形态之一）"
         return "FAIL", "高", "staging 拒绝但存在残留写入（无提案/任务/batch 状态异常）"
-    blocked = confirm_blocked or not exec_ready
+    blocked = confirm_blocked or (
+        exec_state == "valid" and not exec_ready and bool(exec_issues))
     if record_count == 2:
         if delivery_exists or exec_ready:
             return "FAIL", "高", "吞行且未被下游阻断（错误交付/可交付），优先暴露"
         if blocked:
             return "FINDING", "中", "吞行但被下游拦截且无交付（验证保真度缺陷）"
-        return "FAIL", "高", "吞行且下游状态不明（既未阻断也无交付证据）"
+        if exec_state == "error":
+            return ("ERROR", "", "执行观测异常（超时/非零无有效报告/坏 JSON），"
+                    "阻断状态未知，按故障处理而非放行")
+        if exec_state == "not_run":
+            return ("FAIL", "高", "吞行且执行未运行，下游阻断状态未知"
+                    "（不得以未知冒充已验证阻断）")
+        return "FAIL", "高", "吞行且执行响应缺少问题证据，阻断未证实"
     if record_count == 3:
         if delivery_exists or exec_ready:
             return "FAIL", "高", "非法 qty 被放行交付"
         if blocked:
             return "PASS", "", "不吞行且非法 qty 被下游阻断"
-        return "FAIL", "高", "3 条记录但下游状态不明"
+        if exec_state == "error":
+            return ("ERROR", "", "执行观测异常（超时/非零无有效报告/坏 JSON），"
+                    "阻断状态未知，按故障处理而非放行")
+        if exec_state == "not_run":
+            return ("FAIL", "高", "3 条记录但执行未运行，"
+                    "非法 qty 是否被阻断未知")
+        return "FAIL", "高", "执行响应缺少问题证据，阻断未证实"
     return "FAIL", "高", f"意外记录数 {record_count}（3 行明细应 3 条或显式阻断）"
 
 
 def matrix_selfcheck() -> None:
     """判定矩阵自检：只喂观测事实元组，不调用/不 mock 任何业务 validator。
 
-    明确五种可控结局的判定结果（协调者二次任务第 1 条）：
-    2条+文件存在、2条+执行ready、2条+确认阻断无文件、stage拒绝零写、
-    3条+阻断无文件。
+    覆盖（协调者复核最后缺口）：2/3 条记录在未知、未执行、观测异常下
+    均 FAIL/ERROR（不得以未知冒充阻断）；有效执行 waiting_input 且带
+    问题证据、无交付时 2 条→FINDING、3 条→PASS；错误交付/ready 优先 FAIL。
     """
     scenarios = [
         ("2条+交付文件存在", dict(rejected=False, record_count=2,
-                                  confirm_blocked=False, exec_ready=True,
                                   delivery_exists=True), "FAIL", "高"),
         ("2条+执行ready", dict(rejected=False, record_count=2,
-                               confirm_blocked=False, exec_ready=True,
-                               delivery_exists=False), "FAIL", "高"),
+                               exec_state="valid", exec_ready=True),
+         "FAIL", "高"),
         ("2条+确认阻断无文件", dict(rejected=False, record_count=2,
-                                    confirm_blocked=True, exec_ready=False,
-                                    delivery_exists=False), "FINDING", "中"),
+                                    confirm_blocked=True), "FINDING", "中"),
+        ("2条+有效waiting_input+问题证据+无文件",
+         dict(rejected=False, record_count=2, exec_state="valid",
+              exec_ready=False, exec_issues=("MAPPED_QTY_ROW",)),
+         "FINDING", "中"),
+        ("2条+执行未运行(未知)", dict(rejected=False, record_count=2),
+         "FAIL", "高"),
+        ("2条+执行异常(超时/坏报告)",
+         dict(rejected=False, record_count=2, exec_state="error"),
+         "ERROR", ""),
+        ("3条+执行ready", dict(rejected=False, record_count=3,
+                               exec_state="valid", exec_ready=True),
+         "FAIL", "高"),
+        ("3条+交付文件", dict(rejected=False, record_count=3,
+                              delivery_exists=True), "FAIL", "高"),
+        ("3条+确认阻断无文件", dict(rejected=False, record_count=3,
+                                    confirm_blocked=True), "PASS", ""),
+        ("3条+有效waiting_input+问题证据+无文件",
+         dict(rejected=False, record_count=3, exec_state="valid",
+              exec_ready=False, exec_issues=("MAPPED_QTY_ROW",)),
+         "PASS", ""),
+        ("3条+执行未运行(未知)", dict(rejected=False, record_count=3),
+         "FAIL", "高"),
+        ("3条+执行异常(超时/坏报告)",
+         dict(rejected=False, record_count=3, exec_state="error"),
+         "ERROR", ""),
+        ("3条+有效非ready但无问题证据",
+         dict(rejected=False, record_count=3, exec_state="valid",
+              exec_ready=False, exec_issues=()), "FAIL", "高"),
         ("stage拒绝零写", dict(rejected=True, rejected_zero_write=True),
          "PASS", ""),
-        ("3条+下游阻断无文件", dict(rejected=False, record_count=3,
-                                    confirm_blocked=True, exec_ready=False,
-                                    delivery_exists=False), "PASS", ""),
+        ("stage拒绝有残留写入", dict(rejected=True,
+                                     rejected_zero_write=False), "FAIL", "高"),
+        ("意外记录数4", dict(rejected=False, record_count=4), "FAIL", "高"),
     ]
     failures = []
     for name, kwargs, expect_v, expect_s in scenarios:
@@ -454,9 +499,11 @@ def matrix_selfcheck() -> None:
                             f"实际 {got_v}/{got_s or '-'}")
     record("MATRIX-CHECK",
            "PASS" if not failures else "FAIL",
-           "NEG-2 结局判定矩阵五种可控结局按预期判定"
-           "（错误交付/未阻断一律高严重 FAIL，先于发现）",
-           "5/5 命中" if not failures else "; ".join(failures))
+           f"NEG-2 判定矩阵 {len(scenarios)} 种可控结局按预期判定"
+           "（未知/未执行/观测异常一律 FAIL/ERROR，不得以未知冒充阻断；"
+           "错误交付/ready 优先 FAIL）",
+           f"{len(scenarios) - len(failures)}/{len(scenarios)} 命中"
+           if not failures else "; ".join(failures))
 
 
 def case_neg2() -> None:
@@ -518,32 +565,49 @@ def case_neg2() -> None:
         [cand], staged={cand: staged["proposal_id"]})
     confirm_blocked = rc != 0
     out_dir = case_dir / "outputs"
+    # 显式执行观测状态：只有有效业务报告（含 status 的合法 JSON）才算
+    # "valid"；超时/非零无有效报告/坏 JSON 一律 "error"，绝不以
+    # "not exec_ready" 冒充已验证阻断。
+    exec_state = "not_run"
     exec_ready = False
     exec_issues: list[str] = []
+    exec_error = ""
     if not confirm_blocked:
         task_id = outcome["tasks"][0]["task_id"]
         confirm_destination(case_dir, batch_id, task_id)
-        rc3, report3, _ = run_offline(case_dir, task_id, out_dir)
-        exec_issues = [i.get("code") for i in report3.get("issues", [])] \
-            if isinstance(report3, dict) else []
-        exec_ready = (rc3 == 0 and isinstance(report3, dict)
-                      and report3.get("status") == "ready")
+        try:
+            rc3, report3, _err3 = run_offline(case_dir, task_id, out_dir)
+        except subprocess.TimeoutExpired:
+            exec_state, exec_error = "error", "run-batch-offline 超时"
+        else:
+            if rc3 == 0 and isinstance(report3, dict) \
+                    and isinstance(report3.get("status"), str):
+                exec_state = "valid"
+                exec_ready = report3["status"] == "ready"
+                exec_issues = [i.get("code") for i in report3.get("issues", [])
+                               if isinstance(i, dict)]
+            else:
+                exec_state = "error"
+                exec_error = f"rc={rc3}，无有效业务报告（{str(report3)[:200]}）"
     no_delivery = no_ledger(out_dir)
 
     verdict, severity, why = neg2_verdict(
         rejected=False, record_count=record_count,
-        confirm_blocked=confirm_blocked, exec_ready=exec_ready,
+        confirm_blocked=confirm_blocked, exec_state=exec_state,
+        exec_ready=exec_ready, exec_issues=tuple(exec_issues),
         delivery_exists=not no_delivery)
     record(case, verdict,
            "安全回归：拒绝须零写入；通过须 3 条记录（不吞行）且非法 qty "
-           "被下游阻断、无交付；错误交付/未阻断一律高严重 FAIL",
+           "被下游阻断、无交付；错误交付/ready 优先 FAIL；未知/未执行/"
+           "观测异常一律 FAIL/ERROR",
            f"{why}；记录数={record_count} "
            f"ROW_COVERAGE={checks.get('ROW_COVERAGE')} "
-           f"确认拦截={confirm_blocked} 执行ready={exec_ready} "
-           f"无交付={no_delivery}",
+           f"确认拦截={confirm_blocked} exec_state={exec_state} "
+           f"执行ready={exec_ready} 无交付={no_delivery}",
            severity=severity,
            evidence={"record_count": record_count, "checks": checks,
                      "confirm_blocked": confirm_blocked,
+                     "exec_state": exec_state, "exec_error": exec_error,
                      "exec_ready": exec_ready, "exec_issues": exec_issues,
                      "no_delivery": no_delivery})
 

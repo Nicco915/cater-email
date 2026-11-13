@@ -220,3 +220,27 @@ ENV-SENTINEL PASS、MATRIX-CHECK 5/5、门禁模式 exit 0（本次两次自检�
 按任务要求未重跑 8 个慢速 CLI 用例，30f669e 基线的完整证据仍是
 `results.json`（be04c79）与本报告正文；业务修复合入后由协调者在主树重跑
 完整 8 例，预期 NEG-2 转 PASS 且默认 exit 0。
+
+### A.7 判定矩阵最终修正：显式执行观测状态（2026-11-13）
+
+协调者复核发现 `blocked = confirm_blocked or not exec_ready` 把未知/未
+执行/CLI 异常当成已证实业务阻断，使未知→FAIL 分支永不可达（直接调用
+复现：未知状态下记录 2 返回 FINDING、记录 3 返回 PASS）。修正：
+
+- `neg2_verdict()` 引入显式 `exec_state ∈ {"not_run","valid","error"}`：
+  只有确认明确拒绝，或**有效业务报告**（含 status 的合法 JSON）非 ready
+  且**带问题证据**，blocked 才成立；`exec_ready` 仅为有效报告内的观测值，
+  不再参与“阻断”推导。
+- 超时 / CLI 非零无有效报告 / JSON 损坏 → **ERROR**（观测异常，按故障
+  处理）；执行未运行 / 有效响应但无问题证据 → **FAIL/高**。2 条与 3 条
+  记录在未知状态下均不得记 FINDING/PASS。
+- `case_neg2` 把实际执行事实（exec_state、ready、问题代码、交付文件、
+  确认拒绝）传入矩阵；确认明确拒绝、实际交付、ready 的原断言保留。
+- 矩阵自检扩至 **16 场景全部命中**（含 2/3 条未知→FAIL、观测异常→ERROR、
+  有效 waiting_input+问题证据+无文件 → 2 条 FINDING/3 条 PASS 的正向
+  矩阵），仍只喂观测事实元组，不 mock 业务 validator。
+- 协调者的原始复现调用在新签名下（`exec_state` 默认 `"not_run"`）对
+  记录 2/3 均返回 **FAIL/高**，缺口闭合。
+
+自检：`--selfcheck` → ENV-SENTINEL PASS、MATRIX-CHECK 16/16、门禁模式
+exit 0。仍未重跑 8 个慢速 CLI 用例；30f669e 基线历史结论不改动。
