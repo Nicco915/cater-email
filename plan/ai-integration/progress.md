@@ -5,8 +5,9 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 Claude|已验收集成；独审后续缺陷返工中|主树55dc5f0完整1138 passed/3 skipped；2c3f27e未通过数值SKU/Total前缀缺价变体审核，ctx_50da9c20fb82原树继续修前置校验|
-|P3 白天Claude|初审未通过，待原树返工|交付9b8c576未集成；独立复现off绕过、pending job可被采用、过期时间错误和坏源异常，见p3-review.md；真实provider仍待Gate A|
+|P2 Claude|后续缺陷补丁4179a04已交付待审|报告数值SKU/Total前缀变体和旧v2档重放通过，尚未协调者复核/集成；2c3f27e此前未通过记录保留|
+|P3 白天Claude|初审未通过，原树返工中|ctx_92e28b283b7f；9b8c576未集成，四项独立复现及任务书见p3-review.md；真实provider仍待Gate A|
+|P3独立审核 Claude|进行中|ctx_1d754d8dc78d，固定9b8c576的cater-ai-p3-audit独立树；只提交票域/留存审核脚本与报告，不改业务代码|
 |P4 白天Claude|依赖P3|审核和逐字段追溯界面|
 |E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|
 |P5 白天Claude|依赖P4和E|整合回归、旁路与实单验收|

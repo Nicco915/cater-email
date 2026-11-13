@@ -103,3 +103,13 @@ bd4054d交付后，协调者独立复现矩阵把未知执行状态当成已证�
 ctx_303635ebf901最终交付c0eda2f；协调者复核通过，将db9447f/8146ec9/be04c79/bd4054d/c0eda2f依序集成，主树终点bda6e4c。主树隔离selfcheck环境哨兵PASS、矩阵16/16，已验收审核工具，完整8例待P2业务修复后执行。worker-release返回released/closed_agent_terminal/transcript captured，审核worktree保留，未新开窗口；P2 ctx_fbff6ebec865与P3 ctx_f5a4149bddad继续原任务。
 
 P2 ctx_fbff6ebec865交付2c3f27e，协调者独立复现两个相邻吞行变体，不集成；0f408f2追加任务书。同树Claude原生reopened为task_bb76de39b671 / ctx_50da9c20fb82，terminal term_ddab1a0cc6d9acde86044ca07f247e79。普通parts/allocated kit旧schema2合成冻结档案已由协调者在旧main生成，独立目录runtime/ai-orchestration/legacy-v2-synthetic-xvxfj7fb；只读复制此目录的授权已明确给P2及P3（P3消息msg_c5110a4dccea），不授权商业runtime。P3仍原任务，TOTAL判据不重复修，协调者最终衔接。
+
+## P3 初审返工与独立审核启动
+
+P3交付9b8c576。首次worker_done缺dispatchId被Orca生命周期校验拒绝，随后ctx_f5a4149bddad正确补报succeeded并补全正文；未reset/丢历史。协调者独立复现off模式参数绕过、pending job伪validated可stage/confirm并ready且provider_calls=0、provider时钟+601秒仍接受、坏源触发UnboundLocalError。b9a6a94保存完整初审任务；不cherry-pick、不启动P4。
+
+原树返工原生follow-up task_923e0f16b86f / ctx_92e28b283b7f，沿用term_54aa6be3-3e4d-4fdc-9206-bd966110df87与cater-ai-p3；先回原子发布/时钟必要修订，继续合成离线commit。原P3 Task的completed不代表验收；即使P4在原依赖DAG中ready，也不得越过本轮返工审核门禁。
+
+并行独立P3审核：task_4b6aecb354aa / ctx_1d754d8dc78d，terminal term_ab1861e7-42de-4341-9e22-c3f0f6b36d8e；新 `/Users/nz/orca/workspaces/cater/cater-ai-p3-audit`，base精确9b8c576（待审P3代码，不是主树集成）。原生new-child/Claude/setup skip，state ready、keptOpen；完整任务书tasks/p3-independent-audit.md通过spec-file投递，仅可提交reviews/p3-independent，不改业务代码，不读取商业/凭据，不真实联网。
+
+本轮随后收到P2 msg_9c9e68211544交付4179a04，报告修复两个变体并旧v2档重放一致；目前仅收到报告，协调者尚未复核/集成，完整8例与主树回归仍待执行。下轮先核对P2补丁，继续处理P3正式回报；不轮询worker。
