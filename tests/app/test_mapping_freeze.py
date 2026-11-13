@@ -21,6 +21,7 @@ from pathlib import Path
 import openpyxl
 import pytest
 
+from cater.app.confirmed_input import build_confirmed_request
 from cater.app.errors import ValidationError
 from cater.app.mapping_confirm import MappingConfirmationError
 from cater.app.registry import current_pins
@@ -66,7 +67,14 @@ def _machine_references() -> dict:
     }
 
 
-def _write_kit_invoice(ws, *, alt_part_code: bool = False) -> None:
+def _write_kit_invoice(ws, *, alt_part_code: bool = False,
+                       alt_description: bool = False,
+                       alt_numeric_columns: bool = False,
+                       allocated: bool = False,
+                       parts: tuple = KIT_PARTS) -> dict:
+    """写发票页；allocated=True 时追加费用行 + kit_allocated_final_v1
+    无标题 M/N/O/P 公式链（列 13-16，M=L/L总×fee、N=J+M、
+    O=ROUND(N/H,2)、P=H×O），返回需注入的公式缓存值 {单元格: 文本}。"""
     ws["G6"] = f"INVOICE NO.: {KIT_INVOICE_NO}\n\nPRICE EFF DATE: NOV 03, 2026"
     headers = [
         "Health Care Kit No", "CHN HS Code", "COO", "Part Code",
@@ -78,6 +86,9 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False) -> None:
         # 第二合法身份列（文本取值，与 Part Code 列不同）：身份分歧反例。
         # "Item No" 是注册别名（item no），不与 kit part_code 别名碰撞。
         ws.cell(10, 15, "Item No")
+    if alt_description:
+        # 第二合法品名列（注册别名 description）：不同合法列映射正例。
+        ws.cell(10, 5, "Description")
     ws["I11"] = "IN USD"
     ws["K11"] = "单件净重"
     ws["L11"] = "总净重"
@@ -85,22 +96,26 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False) -> None:
     ws["R11"] = "中文品名"
     ws["S11"] = "申报要素"
 
-    from decimal import Decimal
+    from decimal import Decimal, ROUND_HALF_UP
 
+    cached: dict[str, str] = {}
+    row_nets: list[Decimal] = []
     row = 12
     amount_total = Decimal("0")
     net_total = Decimal("0")
     for index, (part_code, hs, coo, qty_per_set, unit_price, unit_weight,
-                name, spec) in enumerate(KIT_PARTS):
+                name, spec) in enumerate(parts):
         qty = Decimal(qty_per_set) * KIT_SETS
         price = Decimal(unit_price)
         amount = price * qty
         net = Decimal(unit_weight) * qty
+        row_nets.append(net)
         ws.cell(row, 1, "SYN-KIT-001")
         ws.cell(row, 2, hs)
         ws.cell(row, 3, coo)
         ws.cell(row, 4, part_code)
-        ws.cell(row, 5, "SYNTHETIC DESCRIPTION")
+        ws.cell(row, 5, f"SYN-ALT-DESC {part_code}" if alt_description
+                else "SYNTHETIC DESCRIPTION")
         ws.cell(row, 6, qty_per_set)
         ws.cell(row, 7, KIT_SETS)
         ws.cell(row, 8, int(qty))
@@ -113,16 +128,104 @@ def _write_kit_invoice(ws, *, alt_part_code: bool = False) -> None:
         ws.cell(row, 19, spec)
         if alt_part_code:
             ws.cell(row, 15, f"{part_code}-ALT{index}")
+        if alt_numeric_columns:
+            # 无表头数值列（仅按列索引可被规则引用）：
+            # 20=数量+1（只改数量）；21=金额+1（只改金额）；
+            # 22=净重+0.5（只改净重）；23=单价×2 与 24=金额×2
+            # （行间自洽但 Σ金额=2×TOTAL，违反已确认总量锚点）。
+            ws.cell(row, 20, int(qty) + 1)
+            ws.cell(row, 21, float(amount + 1))
+            ws.cell(row, 22, float(net + Decimal("0.5")))
+            ws.cell(row, 23, float(price * 2))
+            ws.cell(row, 24, float(amount * 2))
         amount_total += amount
         net_total += net
         row += 1
 
+    fee_row = None
+    if allocated:
+        fee_row = row
+        ws.cell(row, 1, "APPLY TO CUTOMS CHARGE")
+        ws.cell(row, 8, 1)
+        ws.cell(row, 9, float(KIT_FEE))
+        ws.cell(row, 10, float(KIT_FEE))
+        amount_total += Decimal(KIT_FEE)
+        row += 1
+    total_row = row
     ws.cell(row, 1, "TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS")
     ws.cell(row, 10, float(amount_total))
     ws.cell(row, 12, float(net_total))
 
+    if allocated:
+        # 测试侧按已批准口径独立重算缓存值（绝不复用被测实现）。
+        fee = Decimal(KIT_FEE)
+        for index, net in enumerate(row_nets):
+            r = 12 + index
+            m = fee * net / net_total
+            n = Decimal(str(parts[index][4])) * (Decimal(parts[index][3])
+                                                 * KIT_SETS) + m
+            o = (n / (Decimal(parts[index][3]) * KIT_SETS)) \
+                .quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            p_total = (Decimal(parts[index][3]) * KIT_SETS) * o
+            ws.cell(r, 13, f"=L{r}/L${total_row}*$J${fee_row}")
+            ws.cell(r, 14, f"=J{r}+M{r}")
+            ws.cell(r, 15, f"=ROUND(N{r}/H{r},2)")
+            ws.cell(r, 16, f"=H{r}*O{r}")
+            cached[f"M{r}"] = str(m)
+            cached[f"N{r}"] = str(n)
+            cached[f"O{r}"] = str(o)
+            cached[f"P{r}"] = str(p_total)
+    return cached
 
-def _write_kit_packing(ws) -> None:
+
+def _inject_cached_values(path, sheet_title: str,
+                          cached: dict[str, str]) -> None:
+    """把公式缓存值注入 xlsx（openpyxl 不能同时保存公式与缓存值）。
+
+    与 tests/core/test_kit_confirmed.py 的同名助手同构：真实 Excel 由
+    Excel 计算并写入 <v> 缓存；合成 fixture 用相同的 xlsx 结构
+    （<c><f/><v/></c>）补写，data_only 读取即可拿到缓存值。
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    with zipfile.ZipFile(path) as zf:
+        payload = {name: zf.read(name) for name in zf.namelist()}
+    rel_targets = {rel.get("Id"): rel.get("Target")
+                   for rel in ET.fromstring(
+                       payload["xl/_rels/workbook.xml.rels"])}
+    sheet_target = None
+    sheets = ET.fromstring(payload["xl/workbook.xml"]).find(
+        f"{{{ns_main}}}sheets")
+    for sheet in sheets:
+        if sheet.get("name") == sheet_title:
+            target = rel_targets[sheet.get(f"{{{ns_rel}}}id")].lstrip("/")
+            sheet_target = target if target.startswith("xl/") \
+                else "xl/" + target
+            break
+    assert sheet_target, f"sheet {sheet_title!r} not found in workbook"
+    xml_text = payload[sheet_target].decode("utf-8")
+    import re as _re
+    for ref, value in cached.items():
+        pattern = _re.compile(
+            r'(<c r="' + ref + r'"[^>]*>)(<f[^>]*>.*?</f>)'
+            r'(?:<v\s*/>|<v></v>)?(</c>)')
+        xml_text, count = pattern.subn(
+            lambda m: m.group(1) + m.group(2) + f"<v>{value}</v>" + m.group(3),
+            xml_text)
+        assert count == 1, f"缓存注入失败：{ref}"
+    payload[sheet_target] = xml_text.encode("utf-8")
+    import io as _io
+    buffer = _io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in payload.items():
+            zf.writestr(name, data)
+    Path(path).write_bytes(buffer.getvalue())
+
+
+def _write_kit_packing(ws, *, parts: tuple = KIT_PARTS) -> None:
     from decimal import Decimal
 
     headers = [
@@ -163,7 +266,7 @@ def _write_kit_packing(ws) -> None:
     qty_total = Decimal("0")
     net_total = Decimal("0")
     for part_code, hs, coo, qty_per_set, unit_price, unit_weight, name, \
-            spec in KIT_PARTS:
+            spec in parts:
         qty = Decimal(qty_per_set) * KIT_SETS
         net = Decimal(unit_weight) * qty
         ws.cell(row, 1, "SYN-KIT-001")
@@ -184,62 +287,113 @@ def _write_kit_packing(ws) -> None:
     ws.cell(row, 11, float(net_total))
 
 
-def kit_workbook_bytes(*, alt_part_code: bool = False) -> bytes:
+def kit_workbook_bytes(*, alt_part_code: bool = False,
+                       alt_description: bool = False,
+                       alt_numeric_columns: bool = False,
+                       allocated: bool = False,
+                       parts: tuple = KIT_PARTS) -> bytes:
     """单票配件（kit 结构）工作簿：Health Care Kit 发票页 + 箱单页。
 
     候选类别为 parts；发票页 D/H/I 列表头同时命中 kit 解析器别名与
     parts_invoice_v1 profile 注册别名（模板语义表头定位两层复核）。
-    alt_part_code 增加第二合法身份列（文本取值，身份分歧反例）。
+    alt_part_code 增加第二合法身份列（文本取值，身份分歧反例）；
+    alt_description 给 Description 列加表头（第二合法品名列正例）；
+    alt_numeric_columns 增加无表头数值列 20-24（按列索引映射的反例）；
+    allocated 增加费用行与 kit_allocated_final_v1 无标题公式链（含
+    注入的公式缓存值）。
     """
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Invoice"
-    _write_kit_invoice(ws, alt_part_code=alt_part_code)
-    _write_kit_packing(wb.create_sheet("Packing list"))
+    cached = _write_kit_invoice(
+        ws, alt_part_code=alt_part_code, alt_description=alt_description,
+        alt_numeric_columns=alt_numeric_columns, allocated=allocated,
+        parts=parts)
+    _write_kit_packing(wb.create_sheet("Packing list"), parts=parts)
     buffer = io.BytesIO()
     wb.save(buffer)
-    return buffer.getvalue()
+    if not cached:
+        return buffer.getvalue()
+    # 公式缓存值必须在保存后注入（openpyxl 不能同时写公式与缓存）。
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as fh:
+        fh.write(buffer.getvalue())
+        tmp_path = Path(fh.name)
+    try:
+        _inject_cached_values(tmp_path, "Invoice", cached)
+        return tmp_path.read_bytes()
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
-def kit_mail(*, alt_part_code: bool = False) -> bytes:
+def kit_mail(*, alt_part_code: bool = False, alt_description: bool = False,
+             alt_numeric_columns: bool = False, allocated: bool = False,
+             parts: tuple = KIT_PARTS) -> bytes:
     return make_mail(
         sender="tester@example.com",
         subject="配件发票",
         text="见附件配件发票与箱单。",
         html="<html><body><p>一套配件票，请见附件。</p></body></html>",
         attachments=(("kit.xlsx", kit_workbook_bytes(
-            alt_part_code=alt_part_code)),),
+            alt_part_code=alt_part_code, alt_description=alt_description,
+            alt_numeric_columns=alt_numeric_columns, allocated=allocated,
+            parts=parts)),),
     )
+
+
+def _header_op(text: str) -> dict:
+    return {"op": "column",
+            "column": {"kind": "header", "text": text},
+            "rows": {"kind": "after_header", "stop_at": "total"}}
+
+
+def _index_op(index: int) -> dict:
+    return {"op": "column",
+            "column": {"kind": "index", "index": int(index)},
+            "rows": {"kind": "after_header", "stop_at": "total"}}
+
+
+def _rule_from_mappings(header_map: dict[str, str],
+                        index_map: dict[str, int], *,
+                        identity_strategy: str | None = None) -> dict:
+    """按 字段→表头文本 / 字段→列索引 构造规则模板（合成测试用）。"""
+    field_mappings = []
+    for field in ("part_code", "qty", "unit_price", "amount", "net_weight",
+                  "unit_weight", "hs_code", "product_name", "coo", "spec"):
+        if field in index_map:
+            op = _index_op(index_map[field])
+        elif field in header_map:
+            op = _header_op(header_map[field])
+        else:
+            continue
+        field_mappings.append({"field": field, "role": "detail", "op": op})
+    template = {
+        "schema_version": 1,
+        "candidate_scope_kind": "parts",
+        "profile_refs": ["parts_invoice_v1"],
+        "field_mappings": field_mappings,
+    }
+    if identity_strategy:
+        template["identity_strategy"] = identity_strategy
+    return template
 
 
 def _rule_template(*, unit_price_text: str = "Unit Price",
                    unit_price_index: int | None = None,
-                   part_code_text: str = "Part Code"):
+                   part_code_text: str = "Part Code",
+                   product_name_text: str | None = None,
+                   index_mappings: dict[str, int] | None = None,
+                   identity_strategy: str | None = None):
+    header_map = {"part_code": part_code_text, "qty": "Qty"}
+    index_map = dict(index_mappings or {})
     if unit_price_index is not None:
-        unit_price_op = {"op": "column",
-                         "column": {"kind": "index",
-                                    "index": int(unit_price_index)},
-                         "rows": {"kind": "after_header", "stop_at": "total"}}
+        index_map["unit_price"] = unit_price_index
     else:
-        unit_price_op = {"op": "column",
-                         "column": {"kind": "header", "text": unit_price_text},
-                         "rows": {"kind": "after_header", "stop_at": "total"}}
-    return {
-        "schema_version": 1,
-        "candidate_scope_kind": "parts",
-        "profile_refs": ["parts_invoice_v1"],
-        "field_mappings": [
-            {"field": "part_code", "role": "detail",
-             "op": {"op": "column",
-                    "column": {"kind": "header", "text": part_code_text},
-                    "rows": {"kind": "after_header", "stop_at": "total"}}},
-            {"field": "qty", "role": "detail",
-             "op": {"op": "column",
-                    "column": {"kind": "header", "text": "Qty"},
-                    "rows": {"kind": "after_header", "stop_at": "total"}}},
-            {"field": "unit_price", "role": "detail", "op": unit_price_op},
-        ],
-    }
+        header_map["unit_price"] = unit_price_text
+    if product_name_text:
+        header_map["product_name"] = product_name_text
+    return _rule_from_mappings(header_map, index_map,
+                               identity_strategy=identity_strategy)
 
 
 @pytest.fixture
@@ -788,7 +942,8 @@ def test_rule_update_after_confirm_does_not_affect_replay(
 
 def _stage_alt_rule(service, batch_id, plan, key, *, rule_key,
                     unit_price_text="Unit Price", unit_price_index=None,
-                    part_code_text="Part Code", mail=None):
+                    part_code_text="Part Code", product_name_text=None,
+                    index_mappings=None, identity_strategy=None, mail=None):
     """导入合成票 + 启用规则 + staging（可指定映射到不同的合法列）。"""
     if mail is not None:
         result = service.batches.import_eml_bytes(
@@ -801,7 +956,10 @@ def _stage_alt_rule(service, batch_id, plan, key, *, rule_key,
         mapping_template=_rule_template(
             unit_price_text=unit_price_text,
             unit_price_index=unit_price_index,
-            part_code_text=part_code_text),
+            part_code_text=part_code_text,
+            product_name_text=product_name_text,
+            index_mappings=index_mappings,
+            identity_strategy=identity_strategy),
         applies_to={"kind": "parts", "profile": "parts_invoice_v1"},
         profile_pins=current_pins(["parts_invoice_v1"]),
         test_source={"fixture": "tests/app/test_mapping_freeze.py"},
@@ -830,20 +988,7 @@ def _confirm_and_payload(service, batch_id, plan, key, staged):
     return task_id, snap_dir, payload
 
 
-def test_mapped_records_drive_output_e2e(service, tmp_path):
-    """合成 e2e（公开入口 -> 实际 Excel 内容）：映射故意指向不同的合法
-    列——unit_price 映射到 T'Price 金额列（第 10 列，行金额=单价×数量，
-    与 Unit Price 列取值不同）。最终台账必须采用冻结映射列值；原值与
-    来源单元格可追溯，旧解析列值不得出现在最终文件中。未映射字段
-    （数量/净重/HS/品名/COO/规格）仍由已确认解析器取值并照常通过全部
-    packing/identity/金额核对。"""
-    from decimal import Decimal
-    from cater.app.confirmed_input import build_confirmed_request
-
-    batch_id, plan, key, staged = _stage_alt_rule(
-        service, None, None, None, rule_key="kit_amount_price_v1",
-        unit_price_index=10, mail=kit_mail())
-
+def _run_confirmed(service, tmp_path, *, staged, batch_id, plan, key):
     task_id, snap_dir, payload = _confirm_and_payload(
         service, batch_id, plan, key, staged)
     out_dir = tmp_path / "outputs"
@@ -851,46 +996,209 @@ def test_mapped_records_drive_output_e2e(service, tmp_path):
         payload, snapshot_path=str(snap_dir), task_id=task_id,
         destination=DESTINATION, references=_machine_references(),
         output_dir=out_dir)
-    response = process_job(request)
+    return process_job(request), out_dir
+
+
+def test_mapped_records_drive_output_e2e(service, tmp_path):
+    """合成 e2e（公开入口 -> 实际 Excel 内容）：映射指向不同的**合法**
+    列——product_name 映射到 Description 列（注册别名，取值与中文品名
+    列不同且满足原字段质量要求），unit_price/qty/身份照常。所有交叉核对
+    仍成立 → ready；台账品名列必须采用冻结映射列值（可见采用），
+    provenance 追溯到映射来源单元格；未映射数值字段仍由已确认解析器
+    取值（H 列单价=原单价），且覆盖后生效值经 effective_checks 全部
+    重新核对通过。"""
+    from decimal import Decimal
+
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_alt_desc_v1",
+        product_name_text="Description",
+        mail=kit_mail(alt_description=True))
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
     assert response["status"] == "ready", response["issues"]
 
     marker = response["layout"]["mapping_confirmation"]
     assert marker["verified"] is True
     assert marker["records_consumed"] == len(KIT_PARTS)
-    assert "unit_price" in marker["fields_consumed"]
+    assert "product_name" in marker["fields_consumed"]
+    effective = {(c["rule"], c["record_key"]): c["result"]
+                 for c in marker["effective_checks"]}
+    assert effective and all(r == "pass" for r in effective.values()), \
+        [c for c in marker["effective_checks"] if c["result"] != "pass"]
 
-    # 重开最终交付文件：台账单价列采用冻结映射列（T'Price 行金额）。
+    # 重开最终交付文件：台账品名列（U）采用冻结映射列（Description）。
     ledger = out_dir / "出口台账表体.xlsx"
     assert ledger.is_file()
     wb = openpyxl.load_workbook(ledger)
     ws = wb["导入模板"]
     for idx, part in enumerate(KIT_PARTS):
-        qty = Decimal(part[3]) * KIT_SETS
-        mapped_price = Decimal(part[4]) * qty   # T'Price 行金额
-        cell = ws.cell(6 + idx, 8)              # H 列 unit_price
-        assert abs(Decimal(str(cell.value)) - mapped_price) < Decimal("1e-9"), \
-            f"台账 H{6 + idx} 未采用冻结映射列值：{cell.value} != {mapped_price}"
-        # 旧解析列值绝不得出现在最终文件中
-        assert abs(Decimal(str(cell.value)) - Decimal(part[4])) > Decimal("1e-9")
-    # 未映射字段照常来自已确认解析（数量 = qty_per_set * sets）
+        assert ws.cell(6 + idx, 21).value == f"SYN-ALT-DESC {part[0]}"
+        # 未映射数值字段回退已确认解析：单价 = 原单价（绝不“写出不同
+        # 数值”冒充语义正确）
+        assert abs(Decimal(str(ws.cell(6 + idx, 8).value))
+                   - Decimal(part[4])) < Decimal("1e-9")
+    # 数量 = qty_per_set × sets（回退解析值）
     assert float(ws.cell(6, 4).value) == KIT_PARTS[0][3] * KIT_SETS
     wb.close()
 
-    # 原值可追溯：provenance 记录映射列的实际来源单元格（J 列明细行）
+    # 映射取值 provenance 追溯到 Description 列（E 列明细行）
     provenance = response["provenance"]
     mapped_srcs = [
         p for p in provenance
-        if p.get("record_key") == "SYN-P001" and p.get("field") == "unit_price"
+        if p.get("record_key") == "SYN-P001" and p.get("field") == "product_name"
     ]
     assert mapped_srcs, "映射取值的 provenance 缺失"
     assert str((mapped_srcs[0].get("source") or {}).get("cell") or "") \
-        .startswith("J"), "映射取值未追溯到重放来源单元格"
-    assert mapped_srcs[0]["value"] not in (None, "")
+        .startswith("E"), "映射取值未追溯到重放来源单元格"
+    assert mapped_srcs[0]["value"] == "SYN-ALT-DESC SYN-P001"
+
+
+def test_mapped_amount_column_as_unit_price_blocks(service, tmp_path):
+    """P2 二审阻断反例（保留原错误场景，必须阻断）：把 J 列 T'Price
+    行金额误映射为 unit_price —— SYN-P001 原单价 10.50×6=63.00 被当成
+    单价导出是错误业务结果。生效值核对（单价×数量=行金额等）必须拦截：
+    不 ready、无交付文件。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_amount_price_v1",
+        unit_price_index=10, mail=kit_mail())
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] != "ready"
+    codes = [i["code"] for i in response["issues"]]
+    assert "MAPPED_RECORD_CHECK_FAILED" in codes
+    marker = response["layout"]["mapping_confirmation"]
+    failed = [c for c in marker["effective_checks"] if c["result"] == "fail"]
+    assert any(c["rule"] == "MAPPED_AMOUNT_ROW" for c in failed)
+    # 绝不允许产生可交付文件
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_qty_only_change_blocks(service, tmp_path):
+    """只改数量（映射到 数量+1 的无表头列）：行算术/每套×套数/数量守恒
+    全部失效 → 阻断，无交付文件。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_qty_alt_v1",
+        index_mappings={"qty": 20}, mail=kit_mail(alt_numeric_columns=True))
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] != "ready"
+    assert "MAPPED_RECORD_CHECK_FAILED" in [i["code"]
+                                            for i in response["issues"]]
+    marker = response["layout"]["mapping_confirmation"]
+    failed_rules = {c["rule"] for c in marker["effective_checks"]
+                    if c["result"] == "fail"}
+    assert "MAPPED_QTY_ROW" in failed_rules or \
+        "MAPPED_INVOICE_QTY_CONSERVED" in failed_rules
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_net_weight_only_change_blocks(service, tmp_path):
+    """只改行净重（映射到 净重+0.5 的无表头列）：单件净重×数量与净重
+    合计/箱单锚点失效 → 阻断。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_net_alt_v1",
+        index_mappings={"net_weight": 22},
+        mail=kit_mail(alt_numeric_columns=True))
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] != "ready"
+    assert "MAPPED_RECORD_CHECK_FAILED" in [i["code"]
+                                            for i in response["issues"]]
+    marker = response["layout"]["mapping_confirmation"]
+    failed_rules = {c["rule"] for c in marker["effective_checks"]
+                    if c["result"] == "fail"}
+    assert "MAPPED_WEIGHT_ROW" in failed_rules or \
+        "MAPPED_INVOICE_NET_TOTAL" in failed_rules
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_self_consistent_pair_violating_total_blocks(
+        service, tmp_path):
+    """多字段自洽但违反已确认总量：单价×2 与金额×2 行间完全自洽
+    （2p×q=2pq），但 Σ金额=2×TOTAL ≠ 发票 TOTAL 行 → 总量锚点核对
+    必须阻断（绝不能放行自平衡假账）。"""
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_double_pair_v1",
+        index_mappings={"unit_price": 23, "amount": 24},
+        mail=kit_mail(alt_numeric_columns=True))
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] != "ready"
+    assert "MAPPED_RECORD_CHECK_FAILED" in [i["code"]
+                                            for i in response["issues"]]
+    marker = response["layout"]["mapping_confirmation"]
+    failed_rules = {c["rule"] for c in marker["effective_checks"]
+                    if c["result"] == "fail"}
+    assert "MAPPED_INVOICE_AMOUNT_TOTAL" in failed_rules
+    # 行间自洽：金额行核对必须仍然通过（只有总量锚点拦截）
+    amount_rows = [c for c in marker["effective_checks"]
+                   if c["rule"] == "MAPPED_AMOUNT_ROW"]
+    assert amount_rows and all(c["result"] == "pass" for c in amount_rows)
+    assert not (out_dir / "出口台账表体.xlsx").exists()
+
+
+def test_mapped_duplicate_part_code_rows_preserved(service, tmp_path):
+    """P1 row_keyed 承诺：同料号不同物理行（数量/单价/属性不同）分别
+    映射、分别输出并溯源，绝不按料号 dict 合并或拒绝。"""
+    from decimal import Decimal
+
+    parts = KIT_PARTS + (("SYN-P001", "8414809090", "US", 3, "7.75",
+                          "0.5", "合成品名三", "1|1|合成"),)
+    batch_id, plan, key, staged = _stage_alt_rule(
+        service, None, None, None, rule_key="kit_dup_row_v1",
+        identity_strategy="row_keyed",
+        mail=kit_mail(parts=parts))
+
+    response, out_dir = _run_confirmed(
+        service, tmp_path, staged=staged, batch_id=batch_id, plan=plan,
+        key=key)
+    assert response["status"] == "ready", response["issues"]
+    marker = response["layout"]["mapping_confirmation"]
+    assert marker["records_consumed"] == 3
+
+    ledger = out_dir / "出口台账表体.xlsx"
+    assert ledger.is_file()
+    wb = openpyxl.load_workbook(ledger)
+    ws = wb["导入模板"]
+    # 两行 SYN-P001 各自保留独立数量/单价（6×10.50 与 9×7.75）
+    assert ws.cell(6, 2).value == "SYN-P001"
+    assert float(ws.cell(6, 4).value) == 6
+    assert abs(Decimal(str(ws.cell(6, 8).value)) - Decimal("10.50")) \
+        < Decimal("1e-9")
+    assert ws.cell(8, 2).value == "SYN-P001"
+    assert float(ws.cell(8, 4).value) == 9
+    assert abs(Decimal(str(ws.cell(8, 8).value)) - Decimal("7.75")) \
+        < Decimal("1e-9")
+    wb.close()
+    # 两行单价 provenance 分别追溯到各自物理行单元格
+    cells = {str((p.get("source") or {}).get("cell"))
+             for p in response["provenance"]
+             if p.get("field") == "unit_price" and p.get("record_key")
+             == "SYN-P001"}
+    assert {"I12", "I14"} <= cells
+
+
+# 注：allocated（费用行版式）+ 冻结映射的生效核对正/负例在
+# tests/core/test_mapped_execution_checks.py 覆盖（真实解析器驱动同一
+# _consume/_verify 边界）。app 级暂无法构造：stage 的 ROW_COVERAGE 将
+# 费用行判为未归属内容行且不接受排除，边界已报告协调者；kit_mail 的
+# allocated 版式装置保留待边界解决后恢复 e2e。
 
 
 def test_core_rejects_mapped_identity_divergence(service, tmp_path):
     """映射身份列与已确认解析明细身份不一致（映射指向别的合法身份列）
-    -> 执行期整体技术拒绝（绝不给旧解析结果盖已验证章）。"""
+    -> 执行期逐物理行身份核对必须整体技术拒绝（绝不给旧解析结果盖已验
+    证章）。"""
     from cater.app.confirmed_input import build_confirmed_request
 
     batch_id, plan, key, staged = _stage_alt_rule(
@@ -904,8 +1212,8 @@ def test_core_rejects_mapped_identity_divergence(service, tmp_path):
         payload, snapshot_path=str(snap_dir), task_id=task_id,
         destination=DESTINATION, references=_machine_references(),
         output_dir=tmp_path / "outputs")
-    # …但执行期身份多重集合交叉核对必须拒绝
-    with pytest.raises(ConfirmedInputError, match="身份不一致"):
+    # …但执行期身份核对必须拒绝
+    with pytest.raises(ConfirmedInputError, match="不一致，拒绝执行"):
         process_job(request)
     assert not list((tmp_path / "outputs").glob("*.xlsx")) or \
         not any((tmp_path / "outputs").iterdir())

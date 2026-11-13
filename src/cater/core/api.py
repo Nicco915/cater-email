@@ -21,6 +21,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -273,11 +275,16 @@ def _verify_frozen_mapping(mapping: dict, sources: list) -> dict:
 
 
 # 冻结映射可驱动（覆盖）的配件明细字段：映射重放值来自按冻结规则重放的
-# 证据单元格，直接决定最终输出；未映射字段仍取自已确认解析器（其
-# packing/identity/金额核对照常执行，绝不被映射替代）。
+# 证据单元格，直接决定最终输出；未映射字段仍取自已确认解析器。适配器
+# 标准名与 kit 解析器字段名不一致的做显式同名对齐（绝不在覆盖时制造
+# 第二个金额字段逃避核对）：台账行金额以解析器字段 "total_price" 为准。
+_ADAPTER_TO_PARSER_FIELD = {"amount": "total_price"}
 _MAPPED_PARTS_FIELDS = ("qty", "unit_price", "amount", "net_weight",
                         "unit_weight", "hs_code", "product_name", "coo",
                         "spec")
+
+# 身份来源单元格定位（如 "A15"）→ 物理行号。
+_CELL_REF_RE = re.compile(r"^[A-Za-z]{1,3}([0-9]{1,7})$")
 
 
 def _adapter_field_source(src_dict, filename: str) -> Source:
@@ -294,57 +301,291 @@ def _adapter_field_source(src_dict, filename: str) -> Source:
 def _consume_mapped_parts_records(parsed, mapping_verification) -> None:
     """冻结映射重放记录实际驱动配件明细输出（P2 返工核心）。
 
-    - 输出记录的映射字段（qty/unit_price/净重/HS/品名/COO/规格…）直接取
-      自 ``_verify_frozen_mapping`` 对实际快照资产按冻结规则重放适配的
-      标准记录，原值与来源单元格随行留痕（provenance 可追溯）；
-    - 行身份交叉核对：重放记录的身份集合必须与已确认解析器（kit_confirmed，
-      继续执行 packing/identity/金额全部核对）的明细身份多重集合一致，
-      任何多出/缺失/重复即整体技术拒绝——绝不出现“映射校验无关区域、
-      旧解析结果照原样交付盖已验证章”的假交付；
+    - 输出记录的映射字段（qty/unit_price/金额/净重/HS/品名/COO/规格…）
+      直接取自 ``_verify_frozen_mapping`` 对实际快照资产按冻结规则重放
+      适配的标准记录，原值与来源单元格随行留痕（provenance 可追溯）；
+    - 配对按可信物理行身份（实际资产 + sheet + 物理行 + 冻结 row_id），
+      **绝不**按料号建字典：P1 的 row_keyed 已允许同料号的不同物理行，
+      重复料号、不同数量/价格/属性必须分别留在最终输出与溯源；缺行、多
+      行、同一物理行重复、错 sheet/资产、row_id 与身份单元格行不一致、
+      逐行身份分歧都整体技术拒绝——绝不出现“映射校验无关区域、旧解析
+      结果照原样交付盖已验证章”的假交付，也不按列表顺序猜配；
     - 未映射字段回退到已确认解析器取值（映射未声明的列没有被重授权，
-      仍由既有可信解析与核对负责）。
+      仍由既有可信解析与核对负责）。覆盖生效后必须经
+      ``_verify_effective_parts_records`` 重新执行业务核对（旧解析核对
+      只覆盖映射前的解析列值）。
     """
     records = mapping_verification.get("records") or []
     if not records:
         _confirmed_fail("冻结映射重放未产生任何标准记录，拒绝执行")
     filename = str(mapping_verification.get("filename") or "")
-    mapped: dict[str, dict] = {}
+    kit_invoice = parsed.layout.get("kit_invoice") or {}
+    selected_sheet = kit_invoice.get("selected_sheet")
+    selected_filename = kit_invoice.get("selected_filename")
+    if not selected_sheet or not selected_filename:
+        _confirmed_fail("已确认解析缺少发票页定位，冻结映射无法按物理行"
+                        "配对，拒绝执行")
+    if filename and filename != selected_filename:
+        _confirmed_fail(f"冻结映射重放资产 {filename!r} 与已确认发票页资产 "
+                        f"{selected_filename!r} 不一致，拒绝执行")
+
+    mapped_by_row: dict[int, dict] = {}
     for rec in records:
         fields = rec.get("fields") or {}
-        identity = fields.get("part_code")
-        if not identity or identity.get("value") in (None, ""):
+        identity = fields.get("part_code") or {}
+        if identity.get("value") in (None, ""):
             _confirmed_fail("冻结映射重放记录缺少 part_code 身份，拒绝执行")
-        key = normalize_identifier(identity["value"])
-        if key in mapped:
-            _confirmed_fail(
-                f"冻结映射重放记录身份重复 {key!r}（row_id="
-                f"{rec.get('row_id')}）：映射未区分重复料号行，拒绝执行")
-        mapped[key] = fields
+        locator = (identity.get("sources") or [None])[0] or {}
+        sheet = locator.get("sheet")
+        cell = str(locator.get("cell") or "")
+        match = _CELL_REF_RE.match(cell)
+        if not sheet or match is None:
+            _confirmed_fail("冻结映射重放记录的身份来源缺少 sheet/单元格"
+                            "定位，无法绑定物理行，拒绝执行")
+        physical_row = int(match.group(1))
+        row_id = str(rec.get("row_id") or "")
+        row_id_tail = row_id.rsplit("|", 1)[-1]
+        if not row_id_tail.isdigit() or int(row_id_tail) != physical_row:
+            _confirmed_fail(f"冻结映射重放记录 row_id={row_id!r} 与其身份"
+                            f"单元格 {cell} 的物理行不一致，拒绝执行")
+        if sheet != selected_sheet:
+            _confirmed_fail(f"冻结映射重放记录位于 sheet {sheet!r}，与已"
+                            f"确认发票页 {selected_sheet!r} 不一致（拒绝"
+                            "跨区域猜配），拒绝执行")
+        if physical_row in mapped_by_row:
+            _confirmed_fail(f"冻结映射重放记录物理行重复（第 {physical_row} "
+                            "行出现多次），拒绝执行")
+        mapped_by_row[physical_row] = rec
 
-    parser_records = list(parsed.records)
-    parser_keys = [normalize_identifier(r.part_code) for r in parser_records]
-    if sorted(mapped) != sorted(parser_keys):
-        only_mapped = sorted(set(mapped) - set(parser_keys))
-        only_parser = sorted(set(parser_keys) - set(mapped))
-        _confirmed_fail(
-            "冻结映射重放记录与已确认解析明细身份不一致：仅映射有 "
-            f"{only_mapped}，仅解析有 {only_parser}：映射与本票明细不对应，"
-            "拒绝执行（绝不给旧结果盖已验证章）")
+    parser_by_row: dict[int, object] = {}
+    for rec in parsed.records:
+        if rec.row_index in parser_by_row:
+            _confirmed_fail(f"已确认解析明细物理行重复（第 {rec.row_index} "
+                            "行），拒绝执行")
+        parser_by_row[rec.row_index] = rec
+    only_mapped = sorted(set(mapped_by_row) - set(parser_by_row))
+    only_parser = sorted(set(parser_by_row) - set(mapped_by_row))
+    if only_mapped or only_parser:
+        _confirmed_fail("冻结映射重放记录与已确认解析明细物理行不一一对应："
+                        f"仅映射有行 {only_mapped}，仅解析有行 {only_parser}"
+                        "：映射与本票明细不对应，拒绝执行（绝不给旧结果盖"
+                        "已验证章）")
 
     merged: list[PartRecord] = []
-    for rec, key in zip(parser_records, parser_keys):
+    for rec in parsed.records:
+        key = rec.row_index
+        mfields = mapped_by_row[key].get("fields") or {}
+        identity = mfields.get("part_code") or {}
+        if normalize_identifier(identity.get("value")) != \
+                normalize_identifier(rec.part_code):
+            _confirmed_fail(f"第 {key} 行冻结映射身份 "
+                            f"{identity.get('value')!r} 与已确认解析身份 "
+                            f"{rec.part_code!r} 不一致，拒绝执行")
         fields = dict(rec.fields)
         for name in _MAPPED_PARTS_FIELDS:
-            fv = mapped[key].get(name)
+            fv = mfields.get(name)
             if fv is None or fv.get("value") in (None, ""):
                 continue
-            fields[name] = FieldValue(
+            fields[_ADAPTER_TO_PARSER_FIELD.get(name, name)] = FieldValue(
                 raw=fv.get("raw"), value=fv.get("value"),
                 source=_adapter_field_source(
                     (fv.get("sources") or [None])[0], filename))
         merged.append(PartRecord(part_code=rec.part_code, fields=fields,
                                  row_index=rec.row_index))
     parsed.records = merged
+
+
+def _verify_effective_parts_records(parsed, issues: list) -> list[dict]:
+    """对冻结映射覆盖后的**生效**配件明细重新执行受影响业务核对。
+
+    旧解析器的金额/重量/数量/合计核对只覆盖映射前的解析列值；映射字段赢
+    之后，实际写入台账的生效值必须在同一可信执行边界（core）重新核对，
+    批准映射不能豁免业务约束（P2 二审）：
+
+    - 逐行算术：单价×数量=行金额、单件净重×数量=行净重、
+      每套数量×套数=总数量（数量与整机套数关系）；
+    - 必填与格式：HS 编码格式、品名/申报要素/COO 非空；
+    - 合计锚点：发票 TOTAL 行金额/净重（已确认事实，非明细自校验）、
+      明细数量守恒（Σ生效数量 == 已确认数量合计，total_qty 即明细和，
+      不是独立 TOTAL 单元格，按守恒语义核对）；
+    - 已批准最终价策略（kit_allocated_final_v1）：按冻结策略对生效值重算
+      J=N−M、O=ROUND(N/数量,2)、P=数量×O、行分摊 M=fee×L_r/L_total、
+      fee 只计算一次；绝不把最终 ΣP 强比原 TOTAL（授权舍入差保留），也
+      禁止覆盖回原价却保留 allocated 通过标记；
+    - 箱单交叉核对：Σ生效净重 == 箱单零件净重（若已确认箱单提供锚点）。
+
+    全部通过返回 check 明细列表；任一失败登记阻断问题（状态不得 ready、
+    不产生交付文件），绝不退回旧值继续交付。
+    """
+    try:
+        from .parsing.kit_confirmed import HS_CODE_VALUE_RE, _price_equal, \
+            _round2
+    except ImportError as exc:
+        raise ConfirmedInputError(
+            f"已确认配件解析组件不可用：{exc}") from exc
+    from .numbertext import MAX_DP_PRICE, MAX_DP_QTY, MAX_DP_WEIGHT, \
+        decimals_close, to_decimal
+
+    def _value(rec, name):
+        fv = rec.fields.get(name)
+        if fv is None or fv.value in (None, ""):
+            return None
+        return fv.value
+
+    def _dec(rec, name):
+        return to_decimal(_value(rec, name))
+
+    checks: list[dict] = []
+    failures: list[str] = []
+
+    def _record(rule: str, key, ok: bool, detail: str) -> None:
+        checks.append({"rule": rule, "record_key": key,
+                       "result": "pass" if ok else "fail", "detail": detail})
+        if not ok:
+            failures.append(f"{rule}[{key}]: {detail}")
+
+    kit_invoice = parsed.layout.get("kit_invoice") or {}
+    allocated = kit_invoice.get("allocated_final") or None
+    allocated_rows = (allocated or {}).get("rows") or {}
+    fee_total = to_decimal((allocated or {}).get("fee_total"))
+    total_amount = to_decimal(kit_invoice.get("total_amount"))
+    total_net = to_decimal(kit_invoice.get("total_net"))
+    total_qty = to_decimal(kit_invoice.get("total_qty"))
+    kit_packing = parsed.layout.get("kit_packing") or {}
+    packing_net = to_decimal(kit_packing.get("parts_net_weight"))
+
+    sum_amount = Decimal("0")
+    sum_net = Decimal("0")
+    sum_qty = Decimal("0")
+    for rec in parsed.records:
+        key = rec.part_code
+        qty = _dec(rec, "qty")
+        price = _dec(rec, "unit_price")
+        amount = _dec(rec, "total_price")
+        unit_weight = _dec(rec, "unit_weight")
+        net = _dec(rec, "net_weight")
+        sane = qty is not None and qty > 0 \
+            and price is not None and price >= 0 \
+            and amount is not None and amount >= 0 \
+            and net is not None and net >= 0
+        _record("MAPPED_FIELD_SANE", key, sane,
+                "生效记录数量/单价/金额/净重缺失或非正/负值")
+        if not sane:
+            continue
+        sum_qty += qty
+        sum_amount += amount
+        sum_net += net
+        row_values = allocated_rows.get(rec.row_index) \
+            or allocated_rows.get(str(rec.row_index))
+        if row_values:
+            # 已批准最终价策略持有单价口径：O=ROUND(N/数量,2)、P=数量×O，
+            # 行算术按最终口径核对（绝不把最终价强行等同原发票总额）。
+            fl_anchor = to_decimal(row_values.get("final_line_total"))
+            _record("MAPPED_AMOUNT_ROW", key,
+                    fl_anchor is not None
+                    and _price_equal(price * qty, fl_anchor),
+                    f"最终单价{price}×数量{qty}={price * qty} vs "
+                    f"最终行金额{fl_anchor}（allocated 策略口径）")
+        else:
+            _record("MAPPED_AMOUNT_ROW", key,
+                    _price_equal(price * qty, amount),
+                    f"单价{price}×数量{qty}={price * qty} vs 行金额{amount}")
+        _record("MAPPED_WEIGHT_ROW", key,
+                unit_weight is not None
+                and decimals_close(unit_weight * qty, net,
+                                   MAX_DP_WEIGHT),
+                f"单件净重{unit_weight}×数量{qty} vs 行净重{net}")
+        qty_per_set = _dec(rec, "qty_per_set")
+        sets = _dec(rec, "sets")
+        if qty_per_set is not None and sets is not None:
+            _record("MAPPED_QTY_ROW", key,
+                    decimals_close(qty_per_set * sets, qty, MAX_DP_QTY),
+                    f"每套数量{qty_per_set}×套数{sets}="
+                    f"{qty_per_set * sets} vs 总数量{qty}")
+        hs = str(_value(rec, "hs_code") or "")
+        _record("MAPPED_HS_FORMAT", key,
+                bool(hs) and bool(HS_CODE_VALUE_RE.match(hs)),
+                f"HS 编码 {hs!r} 缺失或格式无效")
+        for name, label in (("product_name", "品名"),
+                            ("spec", "申报要素"), ("coo", "COO")):
+            _record(f"MAPPED_{name.upper()}_PRESENT", key,
+                    bool(str(_value(rec, name) or "").strip()),
+                    f"生效记录缺少{label}（映射覆盖后不得为空）")
+        if row_values:
+            fee = to_decimal(row_values.get("fee_allocated"))
+            amended = to_decimal(row_values.get("amended_line_total"))
+            fu = to_decimal(row_values.get("final_unit_price"))
+            fl = to_decimal(row_values.get("final_line_total"))
+            # 最终价策略启用时，单价字段由已批准策略持有（O=ROUND(N/qty)）：
+            # 禁止映射把单价覆盖回原价却保留 allocated 通过标记。
+            _record("MAPPED_ALLOCATED_PRICE", key,
+                    fu is not None and _price_equal(price, fu),
+                    f"生效单价{price} ≠ 已批准最终申报单价{fu}（禁止覆盖回"
+                    "原价保留 allocated 通过）")
+            _record("MAPPED_ALLOCATED_J", key,
+                    amended is not None and fee is not None
+                    and _price_equal(amount, amended - fee),
+                    f"生效行金额{amount} ≠ amended{amended}−分摊{fee}"
+                    "（原 I/J 与最终链必须分别成立）")
+            _record("MAPPED_ALLOCATED_O", key,
+                    amended is not None and fu is not None
+                    and _price_equal(_round2(amended / qty), fu),
+                    f"最终单价{fu} ≠ ROUND({amended}/{qty}, 2)")
+            _record("MAPPED_ALLOCATED_P", key,
+                    fu is not None and fl is not None
+                    and _price_equal(qty * fu, fl),
+                    f"最终行金额{fl} ≠ 数量{qty}×最终单价{fu}")
+            _record("MAPPED_ALLOCATED_M", key,
+                    fee is not None and fee_total is not None
+                    and total_net is not None
+                    and decimals_close(fee, fee_total * net / total_net,
+                                       MAX_DP_PRICE),
+                    f"分摊{fee} ≠ 费用{fee_total}×行净重{net}/总净重{total_net}"
+                    "（费用只计算一次）")
+
+    # 合计锚点与解析器同一口径：费用行金额/净重计入 TOTAL 行核对，但不
+    # 属于任何明细记录。allocated 模式下 TOTAL 行 = ΣJ + 费用（原发票总额），
+    # 生效 ΣJ 必须加回 fee_total 再比对——绝不把最终 ΣP 强行比成原 TOTAL，
+    # 授权舍入差由策略层单独持有。
+    fee_net = Decimal("0")
+    for fee_row in kit_invoice.get("fee_rows") or []:
+        fee_net += to_decimal(fee_row.get("net_weight")) or Decimal("0")
+    expected_amount = sum_amount + (fee_total or Decimal("0")) \
+        if allocated_rows else sum_amount
+    if total_amount is not None:
+        _record("MAPPED_INVOICE_AMOUNT_TOTAL", None,
+                _price_equal(expected_amount, total_amount),
+                f"生效行金额合计{sum_amount}"
+                + (f"+费用{fee_total}" if allocated_rows else "")
+                + f"={expected_amount} vs TOTAL 行{total_amount}")
+    if total_net is not None:
+        _record("MAPPED_INVOICE_NET_TOTAL", None,
+                decimals_close(sum_net + fee_net, total_net, MAX_DP_WEIGHT),
+                f"生效净重合计{sum_net}+费用行净重{fee_net}={sum_net + fee_net}"
+                f" vs TOTAL 行{total_net}")
+    if total_qty is not None:
+        # total_qty 是已确认解析的明细数量守恒锚点（qty_cell_sum），
+        # 不是独立 TOTAL 单元格；生效数量必须与之守恒。
+        _record("MAPPED_INVOICE_QTY_CONSERVED", None,
+                decimals_close(sum_qty, total_qty, MAX_DP_QTY),
+                f"生效数量合计{sum_qty} vs 已确认数量合计{total_qty}")
+    if packing_net is not None:
+        _record("MAPPED_PACKING_NET_CROSSCHECK", None,
+                decimals_close(sum_net, packing_net, MAX_DP_WEIGHT),
+                f"生效净重合计{sum_net} vs 箱单零件净重{packing_net}")
+
+    if failures:
+        shown = "；".join(failures[:8])
+        if len(failures) > 8:
+            shown += f"；等 {len(failures)} 项"
+        issues.append(Issue(
+            code="MAPPED_RECORD_CHECK_FAILED",
+            message="冻结映射生效记录业务核对失败：" + shown,
+            required_action="冻结映射与本票已确认事实（行算术/合计/箱单/最终价"
+                            "策略）不一致：请重审规则列映射或退回已确认解析"
+                            "结果；批准映射不能豁免业务约束，绝不以映射覆盖"
+                            "业务核对"))
+    return checks
 
 
 def _confirmed_mail_rows(confirmed_rows: list, mail: dict) -> list:
@@ -527,13 +768,27 @@ def _classify(sources: list, mail: dict, aliases=None) -> str:
     return "unsupported"
 
 
-def _apply_overrides(records_fields: dict, overrides: list, issues: list) -> None:
-    """应用原发起人确认的修正；record_key 无法对齐的记录不静默覆盖。"""
+def _apply_overrides(records_fields: dict, overrides: list, issues: list,
+                     ambiguous_keys: Optional[set] = None) -> None:
+    """应用原发起人确认的修正；record_key 无法对齐的记录不静默覆盖。
+
+    重复料号（同一 record_key 对应多个物理行）的修正无法唯一定位，登记
+    OVERRIDE_AMBIGUOUS 阻断问题，绝不 dict 静默覆盖其中一行（P2 二审）。"""
     for ov in overrides or []:
         key = str(ov.get("record_key", "")).strip()
         field = ov.get("field")
         value = ov.get("value")
         src = Source(type="override", message_id=ov.get("source_message_id"))
+        if key and key in (ambiguous_keys or ()):
+            issues.append(Issue(
+                code="OVERRIDE_AMBIGUOUS",
+                record_key=key or None,
+                field=field,
+                message=f"修正项 record_key={key!r} 对应多个物理行，无法唯"
+                        "一定位，未应用（请按物理行精确指定后再修正）",
+                sources=[src],
+                required_action="请确认修正对应的物理行/料号与字段名"))
+            continue
         target = records_fields.get(key)
         if target is None or not field:
             issues.append(Issue(
@@ -866,8 +1121,19 @@ def _finish_parts(task_id, destination, parsed, country_index,
             message="缺少目的国，台账最终目的国列无法填写",
             required_action="请回复 目的国：<国家名>"))
 
-    record_map = {r.part_code: r.fields for r in parsed.records}
-    _apply_overrides(record_map, overrides, issues)
+    record_map: dict[str, dict] = {}
+    ambiguous_keys: set[str] = set()
+    for r in parsed.records:
+        if r.part_code in ambiguous_keys:
+            continue
+        if r.part_code in record_map:
+            # 重复料号的修正无法唯一定位：不得按 part_code dict 静默
+            # 覆盖其中一行（_apply_overrides 登记 OVERRIDE_AMBIGUOUS）。
+            ambiguous_keys.add(r.part_code)
+            record_map.pop(r.part_code)
+        else:
+            record_map[r.part_code] = r.fields
+    _apply_overrides(record_map, overrides, issues, ambiguous_keys)
 
     rows, json_records, provenance, normalizations = build_parts_rows(
         parsed.records, country_index, destination,
@@ -1163,9 +1429,13 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
         cleared = apply_residue_reviews(parsed.issues, candidate)
         if mapping_verification is not None:
             # 冻结映射的消费点（P2 返工）：重放标准记录实际驱动配件明细
-            # 输出（映射字段赢，未映射字段回退已确认解析；身份多重集合
-            # 不一致即技术拒绝）。绝不只把 verified 章盖在旧解析结果上。
+            # 输出（映射字段赢，未映射字段回退已确认解析；物理行一一配对、
+            # 身份逐行核对）。覆盖生效后**立即**对生效值重新执行业务核对
+            # （旧解析核对只覆盖映射前列值，绝不能当新值已核对的证明）：
+            # 任一失败登记阻断问题，不得 ready、不产生交付文件。
             _consume_mapped_parts_records(parsed, mapping_verification)
+            effective_checks = _verify_effective_parts_records(
+                parsed, issues)
             consumed = {
                 key: value for key, value in mapping_verification.items()
                 if key not in ("records", "adapter_issues")
@@ -1173,6 +1443,7 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
             consumed["records_consumed"] = mapping_verification["record_count"]
             consumed["fields_consumed"] = mapping_verification["fields"]
             consumed["residue_reviews_cleared"] = cleared
+            consumed["effective_checks"] = effective_checks
             parsed.layout["mapping_confirmation"] = consumed
         elif cleared:
             parsed.layout["mapping_confirmation"] = {
