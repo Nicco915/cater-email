@@ -84,3 +84,14 @@ P3沿用既有白天Task task_78d8dca79fb4，从本次验收后主树新建独�
 - P2最后worker ctx_5b17a85ad82c已worker-release返回already_released/transcript captured，原树与commit保留；没有启动重复P2开发窗口。后续发现缺陷按具体报告再派发，不预先关闭其他窗口。
 
 两个独立任务已派发，协调者结束当前轮，等待Orca正式回报；不循环check或轮询终端。P4/P5仍pending。
+
+## P3 修订契约与 E.4 后续
+
+msg_f83608f3ae18首次设计经7fa792f审核，msg_ee1188db9400修订设计经a498c2c批准：服务端成对资产/region授权、互斥origin mapping块v3、不可变本票proposal staging/原子confirm，兼容旧v2规则块；幂等/lease/mode/迟到响应与秘密边界见p3-contract-review.md。P3仍ctx_f5a4149bddad，先交付a7371cb provider checkpoint未集成，继续离线实现。
+
+E.4 ctx_438d0660a81e交付db9447f（原base30f669e，1正例+6负例）；发现NEG-2伪TOTAL前置吞行，末端仍阻断，协调者独立复现。报告本身还需运行器环境隔离与修复后断言补强后再集成。原报告历史结果不覆盖。
+
+- P2缺陷返工：send原ctx_5b17a85ad82c原生reopened为task_ca540336854d / ctx_fbff6ebec865，terminal term_1b68fd8b143cb225136bd97dcedfc713；同cater-ai-p2树，不碰P3迁移/票域，完整任务书tasks/p2-total-audit-fix.md（06c00e0）。
+- E.4审核工具补强：send原ctx_438d0660a81e原生follow-up为task_baf7966a452a / ctx_95375de7a77b，terminal term_5e579dcd-abd4-4445-9de1-f888fb5d1bb0；同cater-ai-p2-audit树，仅改reviews/p2-independent，不改业务代码。
+
+三个并行任务全部Claude、独立工作树，各自commit不push。P3不私下合并P2返工；协调者审核并集成，P4/P5仍受全部相关审核门禁，不因旧Task completed忽略新发现。当前不涉及商业授权新歧义，无需用户介入。

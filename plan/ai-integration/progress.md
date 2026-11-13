@@ -5,10 +5,10 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 Claude|已验收集成|主树55dc5f0；独立77项定向及公开链反例/实际Excel核对通过，完整1138 passed/3 skipped；见p2-review.md|
-|P3 白天Claude|开发中|task_78d8dca79fb4 / ctx_f5a4149bddad，cater-ai-p3独立树、base30f669e；离线模型建议/fake/持久任务，真实provider仍待Gate A|
+|P2 Claude|已验收集成；独审后续缺陷修复中|主树55dc5f0完整1138 passed/3 skipped；E.4发现伪TOTAL吞行但末端阻断，ctx_fbff6ebec865原树修前置校验，见p2-review.md|
+|P3 白天Claude|开发中|ctx_f5a4149bddad、base30f669e；a7371cb provider checkpoint未集成；修订scope+本票stage契约已批准，真实provider仍待Gate A|
 |P4 白天Claude|依赖P3|审核和逐字段追溯界面|
-|E 独立评测|E.1–E.3历史DeepSeek已验收；E.4本轮Claude复审中|ctx_438d0660a81e，cater-ai-p2-audit独立树；P2公开链对抗审核与P3并行，资产83165fe/工具103项通过不替代实现复审|
+|E 独立评测|E.4报告已交付，审核工具补强中|db9447f：1正例/5负例阻断/1伪TOTAL保真度发现；ctx_95375de7a77b补环境隔离和修复后断言，未集成审核资产|
 |P5 白天Claude|依赖P4和E|整合回归、旁路与实单验收|
 
 旧stage5任务均已停止，不重复启动。所有“待启动/依赖”不代表已经完成。真实模型供应商、数据外发范围与预算待Gate A确认；暂无真实模型调用。
