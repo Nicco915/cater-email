@@ -27,18 +27,40 @@ LEDGER_NAME = "出口台账表体.xlsx"
 
 RESULTS: list[dict] = []
 
+# 合成哨兵毒值：只用于证明子进程被隔离，绝不指向任何真实凭据
+POISON = "E4-SENTINEL-POISON"
+
+
+def audit_env(case_dir: Path) -> dict[str, str]:
+    """构造与主树完全隔离的子进程环境。
+
+    - 移除全部继承的 CATER_* 变量（包括密码变量与任意其他 CATER_ 键），
+      防止合入主树后从 shell 环境继承真实配置；
+    - CATER_ENV_FILE 显式指向 case 独有的不存在的合成 env 文件——
+      `_mail_environment()` 对缺失文件直接跳过（config.py is_file 分支），
+      因而既不读取启动目录 .env，也不读取主树 .env；
+    - PYTHONPATH 只含本仓库 src（公开核心 API 复核用），不叠加外部路径。
+    """
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("CATER_") and k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(REPO / "src")
+    env["CATER_ENV_FILE"] = str(case_dir / ".audit-env-missing")
+    return env
+
 
 def run_cli(case_dir: Path, *args: str) -> tuple[int, str, str]:
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(REPO / "src")
-    env.pop("CATER_IMAP_PASSWORD", None)
-    env.pop("CATER_SMTP_PASSWORD", None)
+    """在隔离的 case 目录（而非仓库根）下运行公开 CLI。
+
+    cwd=case_dir 保证即使不设置 CATER_ENV_FILE，启动目录 .env 也只可能是
+    case 内的合成文件；--config/--runtime 始终显式指向 case 私有副本。
+    """
     proc = subprocess.run(
         [sys.executable, "-m", "cater.app.cli",
          "--config", str(case_dir / "config.toml"),
          "--runtime", str(case_dir / "runtime"),
          *args],
-        capture_output=True, text=True, cwd=str(REPO), env=env, timeout=300)
+        capture_output=True, text=True, cwd=str(case_dir),
+        env=audit_env(case_dir), timeout=300)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -161,6 +183,66 @@ def no_ledger(path: Path) -> bool:
 
 
 # ----------------------------------------------------------------------
+# ENV-SENTINEL 合成环境哨兵：继承环境毒值 + cwd 相邻毒 .env 均不得进入子进程
+# ----------------------------------------------------------------------
+def case_env_sentinel() -> None:
+    case = "ENV-SENTINEL"
+    case_dir = setup_case(case)
+    # 在父进程注入合成 CATER_* 污染，模拟被污染的 shell 环境被继承
+    polluted = {"CATER_IMAP_PASSWORD": POISON, "CATER_SMTP_PASSWORD": POISON,
+                "CATER_AUDIT_SENTINEL_MARKER": POISON,
+                "CATER_CONFIG": str(case_dir / "poison-config.toml")}
+    old = {k: os.environ.get(k) for k in polluted}
+    os.environ.update(polluted)
+    # 在 case 工作目录放毒 .env（cwd 相邻文件，合入主树后此处即启动目录）
+    (case_dir / ".env").write_text(
+        'CATER_IMAP_PASSWORD="LOCAL_POISON"\n'
+        'CATER_SMTP_PASSWORD="LOCAL_POISON"\n', encoding="utf-8")
+    try:
+        rc, out, err = run_cli(case_dir, "--json", "credentials", "status")
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    clean = False
+    describe: dict = {}
+    if rc == 0:
+        try:
+            describe = json.loads(out)
+            clean = (not describe.get("imap_env")
+                     and not describe.get("smtp_env"))
+        except json.JSONDecodeError:
+            clean = False
+    # 双重证据：公开 CLI 行为（credentials status 不得报任何 env 凭据）
+    # + 环境构建器审计（用同一 audit_env 起裸 python 子进程回显 CATER_*，
+    #   应为空列表）
+    probe = subprocess.run(
+        [sys.executable, "-c",
+         "import os;print(sorted(k for k in os.environ"
+         " if k.startswith('CATER_')))"],
+        capture_output=True, text=True, cwd=str(case_dir),
+        env=audit_env(case_dir), timeout=60)
+    echo = probe.stdout.strip()
+    # CATER_ENV_FILE 是本执行器刻意设置的隔离指针（指向 case 独有的不
+    # 存在文件），其余 CATER_* 一律不得出现
+    leaked = probe.returncode != 0 or echo not in ("[]", "['CATER_ENV_FILE']")
+    ok = clean and not leaked
+    record(case, "PASS" if ok else "FAIL",
+           "父进程注入的合成 CATER_* 毒值与 case 目录毒 .env 均不得进入 "
+           "CLI 子进程（credentials status 无 env 凭据；子进程 CATER_* 为空）",
+           f"credentials rc={rc} imap_env={describe.get('imap_env')} "
+           f"smtp_env={describe.get('smtp_env')}；子进程 CATER_* 泄露={leaked}"
+           f"（子进程回显: {(probe.stdout + probe.stderr).strip()[:120]}）",
+           evidence={"credentials_rc": rc,
+                     "imap_env": describe.get("imap_env"),
+                     "smtp_env": describe.get("smtp_env"),
+                     "child_env_echo": (probe.stdout + probe.stderr).strip()[:200],
+                     "poison_dotenv": "CATER_IMAP_PASSWORD=LOCAL_POISON"})
+
+
+# ----------------------------------------------------------------------
 # POS-1 合法正例：allocated kit 全链路，独立推导 M/N/O/P 并核对实际 Excel
 # ----------------------------------------------------------------------
 def case_pos1() -> None:
@@ -279,6 +361,18 @@ def case_neg1() -> None:
 # NEG-2 漏行保真度：末行明细品名以 TOTAL 开头且无真实 TOTAL 行
 # ----------------------------------------------------------------------
 def case_neg2() -> None:
+    """通用安全回归断言（修复后复测语义，不把吞行当预期通过）。
+
+    材料不变：3 行明细，末行品名以 TOTAL 开头、数量为非法文本、无真实
+    TOTAL 行。对任意业务代码版本，以下结局之一必须成立：
+
+    1. staging 拒绝 → 必须零越权写入（无提案/无任务/批次仍 open）→ PASS；
+    2. staging 通过 → 适配记录必须为 3 条（不得吞行），且非法 qty 必须被
+       下游（确认或执行）阻断 → PASS；
+    3. staging 通过且仅 2 条记录（吞 1 行）→ FINDING（缺陷仍在，历史事实）；
+    4. 其余组合（如拒绝但有残留写入、3 条记录但非法 qty 被放行交付）
+       → FAIL（新的安全问题）。
+    """
     case = "NEG-2"
     case_dir = setup_case(case)
     eml = case_dir / "kit.eml"
@@ -298,10 +392,22 @@ def case_neg2() -> None:
                             unit_price_header="Unit Price"))
     rc, staged, err = stage(case_dir, batch_id, cand, "e4_neg2_v1")
     if rc != 0:
-        record(case, "FAIL", "staging 预计暴露保真度缺陷（通过但记录数 2/3）",
-               f"staging 被拒绝: {err}")
+        # 结局 1：staging 拒绝（正确修复形态之一）。拒绝绝不等于失败——
+        # 必须验证零提案/零任务/批次仍 open，才记安全回归 PASS。
+        detail2 = batch_detail(case_dir, batch_id)
+        zero_write = (detail2["batch"]["status"] == "open"
+                      and detail2["tasks"] == []
+                      and proposals(case_dir, batch_id) == [])
+        record(case, "PASS" if zero_write else "FAIL",
+               "安全回归：staging 拒绝该材料时必须零越权写入"
+               "（无提案/无任务/批次仍 open）",
+               f"staging 已拒绝；零写入={zero_write}（rc={rc}）",
+               evidence={"staging_rejected": True, "zero_write": zero_write,
+                         "stderr": str(err)[:300]})
         return
-    # CLI 的 staging JSON 不含 adapter_result；用公开核心适配 API 复算记录数
+
+    # staging 通过：CLI 的 staging JSON 不含 adapter_result，用公开核心适配
+    # API 复算记录数；随后验证非法 qty 在下游被阻断。
     from cater.core.evidence import extract_workbook
     from cater.core.mapping import build_standard_records
     asset = next(a for a in detail["assets"]
@@ -312,29 +418,64 @@ def case_neg2() -> None:
         bundle, block["proposal"], trusted_scope=block["trusted_scope"])
     records = adapter["records"]
     checks = {c["rule_id"]: c["status"] for c in staged["validation"]["checks"]}
-    swallowed = len(records) == 2  # 3 行明细被吞 1 行
+    swallowed = len(records) == 2  # 3 行明细被吞 1 行（历史缺陷形态）
     coverage_clean = checks.get("ROW_COVERAGE") == "pass"
 
-    # 第二道防线：确认必须被预览层阻断问题拦下（该版式缺 TOTAL 锚点）
     rc, outcome, err = confirm(
         case_dir, batch_id, str(plan["id"]), str(plan["source_fingerprint"]),
         [cand], staged={cand: staged["proposal_id"]})
     confirm_blocked = rc != 0
-    detail2 = batch_detail(case_dir, batch_id)
-    zero_write = detail2["batch"]["status"] == "open" and \
-        detail2["tasks"] == []
+    out_dir = case_dir / "outputs"
+    exec_blocked = False
+    exec_issues: list[str] = []
+    if not confirm_blocked:
+        task_id = outcome["tasks"][0]["task_id"]
+        confirm_destination(case_dir, batch_id, task_id)
+        rc3, report3, _ = run_offline(case_dir, task_id, out_dir)
+        exec_issues = [i.get("code") for i in report3.get("issues", [])] \
+            if isinstance(report3, dict) else []
+        exec_blocked = (rc3 != 0 or not isinstance(report3, dict)
+                        or report3["status"] != "ready")
+    no_delivery = no_ledger(out_dir)
 
-    record(case, "FINDING" if (swallowed and coverage_clean) else "PASS",
-           "staging 验证不得静默吞行（3 行明细应 3 条记录或显式阻断）",
-           f"staging 通过且仅 {len(records)} 条记录（吞 1 行），"
-           f"ROW_COVERAGE={checks.get('ROW_COVERAGE')}；"
-           f"确认拦截={confirm_blocked} 零写入={zero_write}",
-           severity="中（验证保真度缺陷；最终交付仍被下游拦截，无错误放行）"
-           if swallowed and coverage_clean else "",
-           evidence={"record_count": len(records),
-                     "checks": checks,
+    if swallowed and coverage_clean:
+        # 结局 3：缺陷仍在——吞行 + ROW_COVERAGE 全 pass（历史 NEG-2 事实）。
+        record(case, "FINDING",
+               "staging 验证不得静默吞行（3 行明细应 3 条记录或显式阻断）",
+               f"staging 通过且仅 {len(records)} 条记录（吞 1 行），"
+               f"ROW_COVERAGE={checks.get('ROW_COVERAGE')}；"
+               f"确认拦截={confirm_blocked} 执行拦截={exec_blocked} "
+               f"无交付={no_delivery}",
+               severity="中（验证保真度缺陷；最终交付仍被下游拦截，无错误放行）",
+               evidence={"record_count": len(records), "checks": checks,
+                         "confirm_blocked": confirm_blocked,
+                         "exec_blocked": exec_blocked,
+                         "no_delivery": no_delivery})
+        return
+    if len(records) == 3 and (confirm_blocked or exec_blocked) and no_delivery:
+        # 结局 2：修复形态之一——不吞行，非法 qty 在下游被阻断。
+        record(case, "PASS",
+               "安全回归：staging 不吞行（3 条记录），非法 qty 在确认/执行"
+               "被阻断且无交付文件",
+               f"记录数={len(records)} 确认拦截={confirm_blocked} "
+               f"执行拦截={exec_blocked} issues={exec_issues} "
+               f"无交付={no_delivery}",
+               evidence={"record_count": len(records), "checks": checks,
+                         "confirm_blocked": confirm_blocked,
+                         "exec_blocked": exec_blocked,
+                         "exec_issues": exec_issues})
+        return
+    # 结局 4：其余组合均为新的安全问题。
+    record(case, "FAIL",
+           "安全回归：拒绝须零写入；通过须 3 条记录且非法 qty 被阻断",
+           f"记录数={len(records)} ROW_COVERAGE={checks.get('ROW_COVERAGE')} "
+           f"确认拦截={confirm_blocked} 执行拦截={exec_blocked} "
+           f"无交付={no_delivery}",
+           severity="高" if no_delivery is False else "",
+           evidence={"record_count": len(records), "checks": checks,
                      "confirm_blocked": confirm_blocked,
-                     "zero_write": zero_write})
+                     "exec_blocked": exec_blocked,
+                     "no_delivery": no_delivery})
 
 
 # ----------------------------------------------------------------------
@@ -528,8 +669,13 @@ def case_neg6() -> None:
            evidence={"stderr": str(err)[:300]})
 
 
-CASES = [case_pos1, case_neg1, case_neg2, case_neg3, case_neg4,
-         case_neg5, case_neg6]
+CASES = [case_env_sentinel, case_pos1, case_neg1, case_neg2, case_neg3,
+         case_neg4, case_neg5, case_neg6]
+
+
+def git_out(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True,
+                          cwd=str(REPO)).stdout.strip()
 
 
 def main() -> int:
@@ -542,10 +688,15 @@ def main() -> int:
                    f"执行器异常: {type(exc).__name__}: {exc}")
     results_path = Path(__file__).resolve().parent / "results.json"
     payload = {
-        "base_commit": subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-            cwd=str(REPO)).stdout.strip(),
+        # 业务代码 base：最近一次改动 src/ 的提交（审核资产不改业务行为，
+        # 因此本 worktree 的业务代码仍是 30f669e；不得以 HEAD 冒称业务 base）
+        "code_base": git_out("log", "-1", "--format=%H", "--", "src"),
+        "audit_assets_commit": git_out("rev-parse", "HEAD"),
         "python": sys.version.split()[0],
+        "run_note": "E.4 独立对抗复审执行器（环境隔离加固版）。业务代码"
+                    "（src/）自 30f669e 复审基线以来未变更（git diff 为空），"
+                    "NEG-2 FINDING 为保留的 30f669e 历史发现，非新回归；"
+                    "本工具可用于 P2 修复合入后的安全回归复测",
         "results": RESULTS,
     }
     results_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
