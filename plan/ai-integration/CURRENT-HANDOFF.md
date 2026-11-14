@@ -29,6 +29,8 @@ P3此前六项要求详见tasks/p3-review2.md：模式/政策代次撤销、每�
 
 ## 接下来执行
 
+补充执行资源：协调者通过Orca登记只作读取/离线审核的基线树 /Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925（worktree身份wt2:local:39f13815-f244-440c-8a8e-0378b93e8b70），精确HEAD2925cef1f8e7e2038e47c1fe14e4b912a054dddd、创建后status干净、setup skip、无实施agent。已发送审计任务作--checkout基线；禁止编辑/提交/自行移除。此前worker尝试raw git worktree add /tmp/p3-clean-2925cef的权限提示由协调者拒绝，实际未执行；本次用Orca管理生命周期，不需要用户介入。原P3采用权威8af867b已checkpoint提交，正式交付/验收仍待完成。
+
 最新实际复核：2925cef已独立修好两处最终窗口，但v4对干净实际树完整11条业务门禁exit1：ADV-4 stage后公开decide可直接adopted/任务0（真实权限旁路）；ADV-1A/1B旧bundle参数TypeError、COV脚本旧API崩溃导致缺3case（工具适配错误）。不合入P3。续修任务书分别tasks/p3-adoption-authority-review.md与tasks/p3-audit-public-api-review.md；协调者明确批准ID-only应用绑定接口删除旧原型bundle/allowlists签名，但TypeError不能单独充当业务拒绝。新Task/Dispatch见上表；两者已实际读取新交接并工作。采用权限设计msg_57d784fc7c22已审方向可行，代码未验收。
 
 1. 核对P3新交付和当前HEAD，独立重放两项最终窗口与必要旧反例；不把worker自报/Task完成等同验收。

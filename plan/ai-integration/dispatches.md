@@ -1,5 +1,9 @@
 # 派发与依赖登记
 
+## 2925cef精确复核基线资源（2026-11-14）
+
+P3采用权威worker提交权限已按已有用户授权单次放行，产生8af867b，尚未正式交付/验收。审计worker因原P3树dirty请求raw git worktree add /tmp/p3-clean-2925cef；协调者拒绝未执行，按Orca工作树管理要求创建已登记子树cater-p3-audit-baseline-2925（parent=cater-ai-p3-audit，setup skip，无agent）。Orca worktree identity=wt2:local:39f13815-f244-440c-8a8e-0378b93e8b70，path=/Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925，HEAD2925cef1f8e7e2038e47c1fe14e4b912a054dddd，status干净。只给当前审计ctx_48d04318ebd8作只读--checkout基线，不编辑/提交/自行清理；后续由协调者通过Orca管理，原worker分工不变。
+
 ## 当前P3复核续修（2026-11-14，实际2925cef门禁）
 
 已完成ctx_eafa1dcfdc44交付2925cef，两个最终窗口独立重放修好；v4对实际干净树完整门禁exit1，发现模型提案独立decide采用旁路与旧API工具不适配。原终端确认idle后分别manual dispatch：实现task_33f485cceb49 / ctx_d61ec1f998df，审计task_e8f4d2223d80 / ctx_48d04318ebd8；依赖各自已完成Task，沿用原DSH进程/树，完整新文件preamble已读取执行，不复用旧IDs。所有P3仍未合入；真实Gate A/P4/P5未开启。实现能力设计已收到并审核方向，代码验收另行完成。
