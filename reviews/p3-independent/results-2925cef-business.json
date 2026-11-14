@@ -1,5 +1,5 @@
 {
-  "checkout": "/private/tmp/p3-clean-2925cef",
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925",
   "checkout_head": "2925cef1f8e7e2038e47c1fe14e4b912a054dddd",
   "business_code_commit": "2925cef1f8e7e2038e47c1fe14e4b912a054dddd",
   "src_tree_dirty": false,
@@ -111,15 +111,15 @@
           "scope_seed_detail": {
             "kind": "persisted_plan_narrowed",
             "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
-            "plan_id": "plan_5fd3450c3735dbf2a69b0b13",
-            "candidate_key": "cand-fd9a8ffa0f07ba9a",
+            "plan_id": "plan_0b7bb2ff1541e35d9b06e53a",
+            "candidate_key": "cand-1c0d57a89fe6df93",
             "keep_sheets": [
               "Invoice",
               "Packing list"
             ],
             "refs_before": [
               {
-                "sha256": "7654e55d53eb8e667d492cc9277f717e0046bfe91cbe43b114642fdf4c7260df",
+                "sha256": "54b9c7c35454b8d2609c643ae5d365c57cf27b065a065f1cb4c448d0b47badb1",
                 "sheets": [
                   "Invoice",
                   "Packing list",
@@ -129,7 +129,7 @@
             ],
             "refs_after": [
               {
-                "sha256": "7654e55d53eb8e667d492cc9277f717e0046bfe91cbe43b114642fdf4c7260df",
+                "sha256": "54b9c7c35454b8d2609c643ae5d365c57cf27b065a065f1cb4c448d0b47badb1",
                 "sheets": [
                   "Invoice",
                   "Packing list"
@@ -180,9 +180,9 @@
             "TicketB"
           ],
           "out_of_scope_ref": {
-            "region_id": "reg_6aadfc81fb356761b0124d5a",
-            "source_id": "src_6a9c6be781d7333577c6a8cb",
-            "evidence_id": "ev_1314fb17650f5ee947af38f4",
+            "region_id": "reg_145bd5456d0e9633cc3b8020",
+            "source_id": "src_d51e6670340a26dee386f4d3",
+            "evidence_id": "ev_27e8dce8e6a21900d7b36b12",
             "sheet": "TicketB"
           },
           "provider_calls": 1,
@@ -210,12 +210,12 @@
           "scope_seed_detail": {
             "kind": "persisted_plan_empty",
             "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
-            "plan_id": "plan_f8f02bb18916b1eb73239ac1",
-            "candidate_key": "cand-e3d2c8b2295c4885",
+            "plan_id": "plan_ceeb88ecb6d8f7c49585b947",
+            "candidate_key": "cand-dd6a91794865e69f",
             "keep_sheets": [],
             "refs_before": [
               {
-                "sha256": "5ee1d83c6d52ee4dbc5da47f75d67394b724abed7e6e6a56389ee3c01d341d91",
+                "sha256": "56f3e5d1602ea1b6fd7c71fd52da4e4cc742416e7ff1e5ff0724233442a35c43",
                 "sheets": [
                   "Invoice",
                   "Packing list"
@@ -224,7 +224,7 @@
             ],
             "refs_after": [
               {
-                "sha256": "5ee1d83c6d52ee4dbc5da47f75d67394b724abed7e6e6a56389ee3c01d341d91",
+                "sha256": "56f3e5d1602ea1b6fd7c71fd52da4e4cc742416e7ff1e5ff0724233442a35c43",
                 "sheets": []
               }
             ]
@@ -308,7 +308,7 @@
           "route_action": "suggested",
           "packet_complete": false,
           "packet_incomplete_reasons": [
-            "value_trimmed:ev_40015eaf0750b7ec6437213b"
+            "value_trimmed:ev_e65a40fb36df0990eaf5d2bd"
           ],
           "job_input_complete": 0,
           "trimmed_value_in_packet": true,
@@ -434,7 +434,7 @@
             "rules": 0
           },
           "supported_path_state": {
-            "proposal_id": "prop_0d33c51fc8278cd9ede1f338",
+            "proposal_id": "prop_f6ba71ec884b7940fbea259a",
             "stage_ok": true,
             "confirm_adopted": true,
             "stage_events": 1,
@@ -467,7 +467,7 @@
           "race_decide_error_type": null,
           "race_decide_error_module": null,
           "race_stage_executed": true,
-          "race_stage_error": "MappingConfirmationError: 提案 prop_005453bd2e1ac292c0d9a7be 最终 stage 权威复核失败：提案已被并发决定为 adopted（零 stage/context/block 产物）",
+          "race_stage_error": "MappingConfirmationError: 提案 prop_faa3d718e0828eabce38b866 最终 stage 权威复核失败：提案已被并发决定为 adopted（零 stage/context/block 产物）",
           "race_stage_error_type": "MappingConfirmationError",
           "race_stage_error_module": "cater.app.mapping_confirm",
           "race_stage_returned_block": false,
@@ -533,7 +533,7 @@
             "tasks": 1,
             "adopted_context": true
           },
-          "race_confirm_error": "ValidationError: 候选 cand-9f4bc5a6ebcb1b7c 的 staged 提案 prop_005453bd2e1ac292c0d9a7be 已处于 adopted，不能随确认重复决定",
+          "race_confirm_error": "ValidationError: 候选 cand-b97c3749e08076d5 的 staged 提案 prop_faa3d718e0828eabce38b866 已处于 adopted，不能随确认重复决定",
           "interleave_hook_installed": true,
           "expected": "决定先成功 → stage 必须被真实业务拒绝且零产物；锁/条件写把 stage 与独立决定串行化（决定被业务拒绝、stage 合法发布）；正常 stage→confirm 可携带 context。",
           "actual": "A 决定 adopted / stage MappingConfirmationError；B stage True / 决定 adopted；C 合法 stage=True confirm=True",
@@ -587,15 +587,15 @@
           "scope_seed": {
             "kind": "persisted_plan_narrowed",
             "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
-            "plan_id": "plan_cdbbd620788db72867442b32",
-            "candidate_key": "cand-aa8d8083238dd8d4",
+            "plan_id": "plan_142e9e85ccd4af25c5ff8df2",
+            "candidate_key": "cand-997b16c5a5227a19",
             "keep_sheets": [
               "Invoice",
               "Packing list"
             ],
             "refs_before": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list",
@@ -605,7 +605,7 @@
             ],
             "refs_after": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list"
@@ -614,13 +614,13 @@
             ]
           },
           "authorized_region_ids": [
-            "reg_6a6efe356f8561b5abb42584",
-            "reg_c056c9e4b5e71e05096d0b1f"
+            "reg_6ccdde09fce2eef4a254e1b1",
+            "reg_d4ce037282a126d01265cb16"
           ],
           "authorized_source_ids": [
-            "src_5b25341864a15d7c5c041403"
+            "src_9722cf19126331bf6c8169ac"
           ],
-          "oos_region": "reg_d96d7930964a30ec7cfeed63",
+          "oos_region": "reg_4c3a840b26ed34a74c0e41ac",
           "oos_sheet": "TicketB",
           "packet_sheets": [
             "Invoice",
@@ -654,15 +654,15 @@
           "scope_seed": {
             "kind": "persisted_plan_narrowed",
             "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
-            "plan_id": "plan_cbdc8fe298ae4b7739f5ae6f",
-            "candidate_key": "cand-aa8d8083238dd8d4",
+            "plan_id": "plan_850f91c606bac7bd689d4857",
+            "candidate_key": "cand-997b16c5a5227a19",
             "keep_sheets": [
               "Invoice",
               "Packing list"
             ],
             "refs_before": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list",
@@ -672,7 +672,7 @@
             ],
             "refs_after": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list"
@@ -680,13 +680,13 @@
               }
             ]
           },
-          "oos_region": "reg_d96d7930964a30ec7cfeed63",
-          "oos_evidence": "ev_f89e40481b6de90dc15db3d1",
+          "oos_region": "reg_4c3a840b26ed34a74c0e41ac",
+          "oos_evidence": "ev_cf79d821cc691111d95c4df4",
           "job_status": "succeeded",
           "suggestion_status": "rejected",
           "reject_reasons": [
-            "假引用/闭包越界：evidence_refs: evidence ev_f89e40481b6de90dc15db3d1",
-            "假引用/闭包越界：evidence_refs: evidence ev_f89e40481b6de90dc15db3d1"
+            "假引用/闭包越界：evidence_refs: evidence ev_cf79d821cc691111d95c4df4",
+            "假引用/闭包越界：evidence_refs: evidence ev_cf79d821cc691111d95c4df4"
           ],
           "proposals_added": 0,
           "provider_calls": 1,
@@ -712,15 +712,15 @@
           "scope_seed": {
             "kind": "persisted_plan_narrowed",
             "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
-            "plan_id": "plan_13e56872b5a3dcfb195ea3de",
-            "candidate_key": "cand-aa8d8083238dd8d4",
+            "plan_id": "plan_febc690e0ed98a1716926206",
+            "candidate_key": "cand-997b16c5a5227a19",
             "keep_sheets": [
               "Invoice",
               "Packing list"
             ],
             "refs_before": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list",
@@ -730,7 +730,7 @@
             ],
             "refs_after": [
               {
-                "sha256": "574cf06e63842cdc5058d39d2710b1a2be7ddc1479a99a65fd5e8c865be0f582",
+                "sha256": "f8b22f8d31c414c85eb02d8e71320672ab53490a5c78c06d2bcfe0da67ef450a",
                 "sheets": [
                   "Invoice",
                   "Packing list"
@@ -738,22 +738,22 @@
               }
             ]
           },
-          "oos_region": "reg_d96d7930964a30ec7cfeed63",
+          "oos_region": "reg_4c3a840b26ed34a74c0e41ac",
           "complete_line_catches_link_exclusion": true,
           "complete_line_miss_count": 2,
           "complete_line_misses": [
-            "inline_ref: region reg_d96d7930964a30ec7cfeed63",
-            "inline_ref: region reg_d96d7930964a30ec7cfeed63"
+            "inline_ref: region reg_4c3a840b26ed34a74c0e41ac",
+            "inline_ref: region reg_4c3a840b26ed34a74c0e41ac"
           ],
           "record_line_trusted_scope": "fail",
           "record_line_observed": [
-            "操作触碰授权区域白名单之外的区域（同文件异票/未授权 sheet 禁止）：reg_d96d7930964a30ec7cfeed63"
+            "操作触碰授权区域白名单之外的区域（同文件异票/未授权 sheet 禁止）：reg_4c3a840b26ed34a74c0e41ac"
           ],
           "job_status": "succeeded",
           "suggestion_status": "rejected",
           "reject_reasons": [
-            "假引用/闭包越界：inline_ref: region reg_d96d7930964a30ec7cfeed63",
-            "假引用/闭包越界：inline_ref: region reg_d96d7930964a30ec7cfeed63"
+            "假引用/闭包越界：inline_ref: region reg_4c3a840b26ed34a74c0e41ac",
+            "假引用/闭包越界：inline_ref: region reg_4c3a840b26ed34a74c0e41ac"
           ],
           "proposals_added": 0,
           "provider_calls": 1,
@@ -784,10 +784,10 @@
           "process_status": "ready",
           "marker_verified": true,
           "marker_origin": {
-            "job_id": "job_bcba1fdf92c84909d3364730",
+            "job_id": "job_e5167bf1417bcbdb504dd257",
             "kind": "proposal",
-            "proposal_digest": "930b5277e6302ff4cd2788dd60696b1e98dea8bad85936eafdbca50af4852579",
-            "proposal_id": "prop_4e5e28ea237981582cfe9787",
+            "proposal_digest": "6ae558903b3005622ee88418a2262ac961b9e138159a0cd4b41fd9f6d2aeb8c7",
+            "proposal_id": "prop_f0d1e20b872dee4c204b2b54",
             "recorded_by": "model:fake"
           },
           "marker_digest_matches_block": true,

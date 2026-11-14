@@ -15,12 +15,16 @@
 
 ## 一、实际 clean checkout 门禁结果（v5）
 
-P3 工作树在运行时是 **dirty**（见第九节），因此没有直接跑它；用只读
-临时 clone 对**精确 commit** 运行，结果文件记录 `checkout_head`、
+**2925cef 使用协调者通过 Orca 登记的只读基线树**
+`/Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925`
+（HEAD `2925cef`，`git status` clean；本审核未编辑/提交/切分支/移除该树）。
+776a9ff/ba8088b 是任务期间在 clean HEAD 上的**初步核对**（只读临时
+clone，已删除），不是正式修复后门禁；正式修复后门禁按协调者最新指示，
+在正式交付的 clean HEAD 上另做。所有结果文件记录 `checkout_head`、
 `src_digest_32`、`src_tree_dirty=false`、`tests_tree_dirty=false`、
 `audit_assets_dirty=false`、runner/脚本 sha256。
 
-### 1. 精确 2925cef（协调者点名的实际修复树）
+### 1. 精确 2925cef（协调者登记的只读基线树；canonical）
 
 `results-2925cef-business.json`，**exit 1**：
 
@@ -34,18 +38,19 @@ P3 工作树在运行时是 **dirty**（见第九节），因此没有直接跑�
 | COV-1A / COV-1B / COV-2A / COV-2B | PASS（COV-1B/2A/2B 已接回 public ID-only API） |
 | PUB-1 | PASS |
 
-元数据：`checkout_head=2925cef1f8e7e2038e47c1fe14e4b912a054dddd`，
+元数据：`checkout=/Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925`，
+`checkout_head=2925cef1f8e7e2038e47c1fe14e4b912a054dddd`，
 `src_digest_32=1118760305476f9606ea8d554cc34a18`，`runner_sha256_16=
 3aeae3eeff15ec2a`，business_cases_run=true。**ADV-4 的 FINDING 是
 诚实的非零发现，未改写为 PASS。**
 
-### 2. 精确 776a9ff（P3 实现者随后提交的 adoption-authority 修复）
+### 2. 初步 clean-HEAD 核对 776a9ff（非正式交付门禁）
 
 协调者要求“若 P3 新 commit 已交付，另对精确新 HEAD 跑门禁”。运行期间
 P3 HEAD 从 2925cef 前进到 `776a9ff`（父 `8af867b`，提交说明：
 “P3 adoption authority: model proposals adopt only in confirm
 transaction / treat v3 proposal-origin block as model evidence”）。
-对 clean `776a9ff` 另跑完整门禁：
+对 clean `776a9ff` 做初步核对（临时 clone，已删除；结果仅作支持证据）：
 
 `results-776a9ff-business.json`，**exit 0**：
 
@@ -65,11 +70,11 @@ business_rejected`、终态 pending、任务 0，旧 FINDING 已被该提交修�
 **三个结果都保留**：2925cef 的 FINDING/exit1 是原始事实；776a9ff 的
 全 PASS/exit0 是新 commit 的新事实，不是把 2925cef 改成 PASS。
 
-### 3. 最新 clean ba8088b（P3 当前 HEAD，adoption capability 绑定）
+### 3. 初步 clean-HEAD 核对 ba8088b（非正式交付门禁）
 
 运行期间 P3 HEAD 随后又前进到 `ba8088b`（父 `776a9ff`，提交说明：
 “P3 adoption authority: bind capability to live confirm conn/plan”），
-工作树此时已 clean。对 clean `ba8088b` 再跑完整门禁：
+工作树此时已 clean。对 clean `ba8088b` 做初步核对（临时 clone，已删除）：
 
 `results-ba8088b-business.json`，**exit 0**：
 
@@ -243,13 +248,13 @@ FAIL/ERROR 分支：public 接受/建 job、provider/提案/任务/规则写、r
 
 1. **2925cef vs 776a9ff / ba8088b**：2925cef 的 ADV-4 FINDING 是真实
    非零结果；776a9ff、ba8088b 是运行期间新交付的 P3 adoption-authority
-   commits，全 PASS。本轮没有把 2925cef 的结果覆盖成 PASS，也没有把
-   后续 PASS 回溯到 2925cef。若 P3 HEAD 继续变化，应在新的 clean
-   checkout 上重跑（不能跑 dirty 工作树）。
-2. **P3 工作树状态**：在 2925cef/776a9ff 运行时 P3 worktree 有未提交
-   修改（包括 `src/cater/app/batches.py` 等），未使用、未改动、未纳入
-   任何结果；后续 `ba8088b` 已 clean，仍用只读 clone。三个结果均来自
-   clean clone 的精确 commit。
+   commits，初步核对全 PASS。本轮没有把 2925cef 的结果覆盖成 PASS，
+   也没有把后续 PASS 回溯到 2925cef。正式修复后门禁待协调者确认交付
+   HEAD 后，在 clean checkout 上另跑。
+2. **clean checkout 来源**：2925cef 来自协调者通过 Orca 登记的只读
+   基线树；776a9ff/ba8088b 来自任务期间的只读临时 clone（已删除），
+   不是正式交付门禁。三个结果均记录精确 commit/src digest，未跑
+   dirty 工作树。
 3. **持久 plan seed 是测试 fixture 服务端权威 seed**：它在临时 service
    的 `batch_plan_versions.preview_json` 上收窄/清空候选授权对，用来
    模拟真实服务端 plan；production 授权算法未改。verdict 的
@@ -271,17 +276,21 @@ python reviews/p3-independent/run_audit.py \
   --output reviews/p3-independent/selfcheck-public-api-results.json
 
 # 2) 精确 clean commit 完整门禁（不要在 dirty 工作树跑）
-#    若工作树 dirty：用 git clone --no-checkout <repo> /tmp/clean \
-#    再 git -C /tmp/clean checkout --detach <commit>，或用等价只读
-#    clean checkout；结果文件记录 checkout_head/src_digest。
+#    2925cef 基线使用协调者登记的只读树：
 python reviews/p3-independent/run_audit.py \
-  --checkout /tmp/p3-clean-776a9ff \
+  --checkout /Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925 \
+  --include-business \
+  --output reviews/p3-independent/results-2925cef-business.json
+
+#    修复后正式交付：使用协调者提供的 clean checkout/HEAD；
+python reviews/p3-independent/run_audit.py \
+  --checkout <coordinator-provided-clean-checkout> \
   --include-business \
   --output reviews/p3-independent/results-<commit>-business.json
 
 # 3) 发现采集（显式 opt-in；不可作为回归门禁）
 python reviews/p3-independent/run_audit.py \
-  --checkout /tmp/p3-clean-<commit> \
+  --checkout <clean-checkout> \
   --include-business --collect-findings \
   --output reviews/p3-independent/results-<commit>-collect.json
 ```
@@ -290,15 +299,15 @@ python reviews/p3-independent/run_audit.py \
 
 - v5 工具自检 117/117、观察器契约、工具错误注入、环境哨兵全部 PASS；
   四例初审误 PASS 与类型/未知异常矩阵保留为 ERROR/FAIL。
-- 实际 clean **2925cef**：ADV-1A/1B/1C/2/3、COV-1A/1B/2A/2B、PUB-1
-  PASS，ADV-4 **FINDING 高**，门禁 **exit 1**；结果
-  `results-2925cef-business.json`，未改写为 PASS。
-- 新 clean **776a9ff**（P3 adoption-authority 修复提交）：全部 11 条
+- 实际 clean **2925cef**（协调者登记只读基线树）：ADV-1A/1B/1C/2/3、
+  COV-1A/1B/2A/2B、PUB-1 PASS，ADV-4 **FINDING 高**，门禁 **exit 1**；
+  结果 `results-2925cef-business.json`，未改写为 PASS。
+- 初步 clean-**776a9ff**（P3 adoption-authority 修复提交）：全部 11 条
   business case + 4 组自检 PASS，门禁 **exit 0**；结果
-  `results-776a9ff-business.json`。
-- 最新 clean **ba8088b**（父 776a9ff，adoption capability 绑定）：全部
+  `results-776a9ff-business.json`（非正式交付门禁）。
+- 初步 clean-**ba8088b**（父 776a9ff，adoption capability 绑定）：全部
   11 条 business case + 4 组自检 PASS，门禁 **exit 0**；结果
-  `results-ba8088b-business.json`。
+  `results-ba8088b-business.json`（非正式交付门禁）。
 - P3 业务是否通过取决于精确 commit：2925cef 未通过（ADV-4），
-  776a9ff/ba8088b 在本门禁下通过；合并/验收归协调者，本审核不 push、
-  不合并。
+  776a9ff/ba8088b 在初步核对下通过；正式修复后门禁待协调者确认交付
+  HEAD；合并/验收归协调者，本审核不 push、不合并。
