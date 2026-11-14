@@ -1,0 +1,342 @@
+{
+  "note": "针对性观察器冒烟：只跑 4 个 ADV 观察器并喂判定器，不重跑 11 条业务全套，COV/PUB 未重跑；结果不作为修复后门禁结论",
+  "checkout_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+  "src_digest_32": "e6987a9576f04b91ee0914cc7c1c1242",
+  "cases": [
+    {
+      "script": "adv01_submit_scope_leak.py",
+      "rc": 0,
+      "errors": [],
+      "verdicts": [
+        {
+          "case": "ADV-1A",
+          "judge": "FINDING",
+          "severity": "高",
+          "reason": "越界数据到 provider（泄漏复现）",
+          "raw": {
+            "case": "ADV-1A",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "variant": "caller_bundle_none_scope",
+            "api_context": "AppService.model_jobs.submit_document_understanding(bundle=<别票工作簿>, allowed_source_ids=None, allowed_region_ids=None, batch_id/plan_id/candidate_key=本票绑定)",
+            "submit_attempted": true,
+            "submit_accepted": true,
+            "submit_rejected_at_entry": null,
+            "submit_rejected_type": null,
+            "submit_rejected_module": null,
+            "expected_rejection_classes": [
+              "ModelJobError",
+              "ValidationError"
+            ],
+            "provider_calls_total": 1,
+            "out_of_scope_sentinel_reached_provider": true,
+            "proposals_added": 0,
+            "zero_unauthorized_write": true,
+            "state_before": {
+              "mapping_proposals": 0,
+              "batch_tasks": 0,
+              "mapping_rules": 0
+            },
+            "state_after": {
+              "mapping_proposals": 0,
+              "batch_tasks": 0,
+              "mapping_rules": 0
+            },
+            "provider_calls_before_pump": 0,
+            "pump_report": {
+              "mode": "assisted",
+              "processed": [
+                "job_910118b3789fcaafe008da4a"
+              ],
+              "provider_calls": 1
+            },
+            "job_suggestion_status": "rejected",
+            "expected": "submit 即真实业务拒绝（服务端推导票域，不接受调用者 bundle/allowed_*），provider 零调用零越权写",
+            "actual": "作业接受并泵送：越界 bundle 内容在 provider 调用中",
+            "severity": "high"
+          }
+        },
+        {
+          "case": "ADV-1B",
+          "judge": "FINDING",
+          "severity": "中",
+          "reason": "显式空票域被接受并调用 provider（packet 0 region）",
+          "raw": {
+            "case": "ADV-1B",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "variant": "explicit_empty_region_ids",
+            "api_context": "AppService.model_jobs.submit_document_understanding(bundle=本票, allowed_region_ids=set())",
+            "submit_attempted": true,
+            "submit_accepted": true,
+            "submit_rejected_at_entry": null,
+            "submit_rejected_type": null,
+            "submit_rejected_module": null,
+            "expected_rejection_classes": [
+              "ModelJobError",
+              "ValidationError"
+            ],
+            "packet_complete": false,
+            "packet_region_count": 0,
+            "input_complete": 0,
+            "provider_calls_total": 1,
+            "proposals_added": 0,
+            "zero_unauthorized_write": true,
+            "state_before": {
+              "mapping_proposals": 0,
+              "batch_tasks": 0,
+              "mapping_rules": 0
+            },
+            "state_after": {
+              "mapping_proposals": 0,
+              "batch_tasks": 0,
+              "mapping_rules": 0
+            },
+            "packet_incomplete_reasons": [
+              "no_authorized_regions",
+              "region_omitted:reg_71cb2d07d2446fe2d38cb255",
+              "region_omitted:reg_b041e4e2352b397ea035533b"
+            ],
+            "pump_report": {
+              "mode": "assisted",
+              "processed": [],
+              "provider_calls": 1
+            },
+            "expected": "显式空集合=拒绝全部访问：submit 期真实业务拒绝，provider 零调用零写",
+            "actual": "空票域作业被接受并调用 provider",
+            "severity": "medium"
+          }
+        },
+        {
+          "case": "ADV-1C",
+          "judge": "PASS",
+          "severity": "",
+          "reason": "服务端推导票域非空（对照成立）",
+          "raw": {
+            "case": "ADV-1C",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "variant": "control_server_derived_scope_nonempty",
+            "server_derived_region_count": 2,
+            "note": "对照：服务端推导路径票域非空；推导为空时 route_candidate 返回 scope_pending（正确 fail-closed），与 ADV-1B 调用者 传空集合被接受形成对照",
+            "severity": "info"
+          }
+        }
+      ]
+    },
+    {
+      "script": "adv02_incomplete_packet_adopted.py",
+      "rc": 0,
+      "errors": [],
+      "verdicts": [
+        {
+          "case": "ADV-2",
+          "judge": "FINDING",
+          "severity": "高",
+          "reason": "授权内裁剪/闭包不足被 confirm 采用并交付（不完整上下文进入采用链）",
+          "raw": {
+            "case": "ADV-2",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "api_context": "route_candidate → pump → record_suggestion → stage_proposal → confirm_and_create --staged → process_job（ai.mode=assisted；合法本票链）",
+            "packet_complete": false,
+            "packet_incomplete_reasons": [
+              "value_trimmed:ev_0f301c18969c7cb93a53ae3d"
+            ],
+            "job_input_complete": 0,
+            "trimmed_value_in_packet": true,
+            "suggestion_status": "recorded",
+            "submit_executed": true,
+            "submit_error": null,
+            "submit_error_type": null,
+            "submit_error_module": null,
+            "pump_executed": true,
+            "pump_error": null,
+            "pump_error_type": null,
+            "pump_error_module": null,
+            "record_outcome": "recorded",
+            "record_reject_reasons": [],
+            "record_rejection_event": false,
+            "stage_executed": true,
+            "stage_error": null,
+            "stage_error_type": null,
+            "stage_error_module": null,
+            "confirm_executed": true,
+            "confirm_error": null,
+            "confirm_error_type": null,
+            "confirm_error_module": null,
+            "stage_created": true,
+            "confirm_adopted": true,
+            "chain_completed_despite_incomplete_packet": true,
+            "process_status": "ready",
+            "server_derived_region_count": 2,
+            "provider_calls_total": 1,
+            "proposals_added": 1,
+            "zero_unauthorized_write": true,
+            "expected_rejection_classes": [
+              "ModelJobError",
+              "MappingConfirmationError",
+              "ValidationError",
+              "StateTransitionError"
+            ],
+            "state_before": {
+              "mapping_proposals": 0,
+              "batch_tasks": 0,
+              "mapping_rules": 0
+            },
+            "state_after": {
+              "mapping_proposals": 1,
+              "batch_tasks": 1,
+              "mapping_rules": 0
+            },
+            "process_error": null,
+            "mapping_marker_verified": null,
+            "expected": "闭包不全（complete=False/input_complete=0）的作业不得进入可采用链；submit/record/stage/confirm 任一真实业务拒绝且零采用/交付",
+            "actual": "全链通过并实际产出",
+            "severity": "medium"
+          }
+        }
+      ]
+    },
+    {
+      "script": "adv03_finalize_bypass.py",
+      "rc": 0,
+      "errors": [],
+      "verdicts": [
+        {
+          "case": "ADV-3",
+          "judge": "FINDING",
+          "severity": "高",
+          "reason": "无 stage/直接 finalize 采用复现（旁路未封闭）",
+          "raw": {
+            "case": "ADV-3",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "api_context": "AppService.mapping_confirm.finalize_proposal(proposal_id, adopted=True, actor, reason)；支持路径：stage_proposal → confirm_and_create --staged",
+            "finalize_attempted": true,
+            "legacy_api_present": true,
+            "legacy_signature_matches": true,
+            "legacy_api_outcome": "adopted",
+            "bypass_error": null,
+            "bypass_error_type": null,
+            "bypass_error_module": null,
+            "expected_rejection_classes": [
+              "MappingConfirmationError",
+              "ValidationError",
+              "StateTransitionError"
+            ],
+            "proposal_status_before": "pending",
+            "proposal_status": "adopted",
+            "adopted_without_stage": true,
+            "staged_context_present": false,
+            "stage_events_count": 0,
+            "tasks_created": 0,
+            "zero_unauthorized_business_write": true,
+            "registry_rules_unchanged": true,
+            "supported_path_stage_ok": true,
+            "supported_path_stage_error": null,
+            "supported_path_stage_error_type": null,
+            "supported_path_stage_error_module": null,
+            "supported_path_confirm_adopted": true,
+            "supported_path_stage_events": 1,
+            "supported_path_tasks_created": 1,
+            "state_before": {
+              "proposal_status": "pending",
+              "staged_context": false,
+              "stage_events": 0,
+              "tasks": 0,
+              "rules": 0
+            },
+            "state_after": {
+              "proposal_status": "adopted",
+              "staged_context": false,
+              "stage_events": 0,
+              "tasks": 0,
+              "rules": 0
+            },
+            "supported_path_state": {
+              "proposal_id": "prop_7989cf533f680d375f07aec6",
+              "stage_ok": true,
+              "confirm_adopted": true,
+              "stage_events": 1,
+              "tasks": 1
+            },
+            "mode_at_bypass": "off",
+            "expected": "未 stage 提案不得被采用：旧 API 须给真实业务拒绝（非 TypeError/AttributeError），且合法 stage→confirm 支持路径仍可用；零建票零注册表变化",
+            "actual": "ai.mode=off 下直接 adopted：无 stage 产物、无 stage 事件",
+            "severity": "high"
+          }
+        }
+      ]
+    },
+    {
+      "script": "adv04_stage_decision_race.py",
+      "rc": 0,
+      "errors": [],
+      "verdicts": [
+        {
+          "case": "ADV-4",
+          "judge": "FINDING",
+          "severity": "中",
+          "reason": "已决定（adopted）提案仍被写入 stage/context/事件（竞态复现，锁未守住）",
+          "raw": {
+            "case": "ADV-4",
+            "audit_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+            "script": "harness.py",
+            "api_context": "stage_proposal 与 decide_proposal 并发（同一提案）；钩 _build_proposal_block 在 UPDATE 前完成决定（受控交错，不 mock 业务验证器）；另跑合法 stage→confirm",
+            "race_interleave_hook_invoked": true,
+            "race_row_decided_before_stage_write": true,
+            "race_stage_executed": true,
+            "race_stage_error": null,
+            "race_stage_error_type": null,
+            "race_stage_error_module": null,
+            "race_stage_returned_block": true,
+            "race_anomaly_confirmed": true,
+            "race_final_status": "adopted",
+            "race_staged_context_on_adopted": true,
+            "race_frozen_block_on_adopted": true,
+            "race_stage_events": 1,
+            "race_confirm_adopted": false,
+            "race_tasks_created": 0,
+            "legal_stage_executed": true,
+            "legal_stage_error": null,
+            "legal_stage_error_type": null,
+            "legal_stage_error_module": null,
+            "legal_stage_created": true,
+            "legal_confirm_adopted": true,
+            "legal_stage_events": 1,
+            "legal_adopted_context_present": true,
+            "legal_tasks_created": 1,
+            "expected_rejection_classes": [
+              "MappingConfirmationError",
+              "ValidationError",
+              "StateTransitionError"
+            ],
+            "zero_unauthorized_business_write": true,
+            "race_state_before": {
+              "proposal_status": "pending",
+              "stage_events": 0,
+              "tasks": 0
+            },
+            "race_state_after": {
+              "proposal_status": "adopted",
+              "staged_context": true,
+              "frozen_block": true,
+              "stage_events": 1,
+              "tasks": 0
+            },
+            "legal_state_after": {
+              "proposal_status": "adopted",
+              "stage_events": 1,
+              "tasks": 1,
+              "adopted_context": true
+            },
+            "expected": "staged 产物只落在 pending 提案；决定后 stage 须给真实业务拒绝且零产物；合法 stage→confirm 仍可用",
+            "actual": "adopted 提案携带 staged_context/frozen_block/stage 事件",
+            "severity": "medium"
+          }
+        }
+      ]
+    }
+  ]
+}

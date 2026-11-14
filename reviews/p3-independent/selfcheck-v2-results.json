@@ -1,0 +1,80 @@
+{
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p3-audit",
+  "checkout_head": "34f82e07d71da8ee8716e59ab84453090f958b70",
+  "business_code_commit": "acb42b2756c5a420a16b99f5e79d3237d9db5723",
+  "src_tree_dirty": false,
+  "tests_tree_dirty": false,
+  "src_digest_32": "e6987a9576f04b91ee0914cc7c1c1242",
+  "tests_app_digest_32": "4a2983fb3609e40f94f1e61fce9f4179",
+  "src_matches_review_baseline": true,
+  "audit_assets_dirty": false,
+  "runner_sha256_16": "b829f1ed60c78713",
+  "dynamic_note": "业务代码（src/，最后变更 acb42b2）与首轮审核基线 9b8c576 逐字节一致",
+  "review_baseline": "9b8c57660d8f09c65e65640eedd9acf3c4027af0",
+  "mode": "regression-gate（回归门禁：仅全部预期 case PASS 退出 0）",
+  "python": "3.13.5",
+  "business_cases_run": false,
+  "expected_cases": [
+    "ADV-1A",
+    "ADV-1B",
+    "ADV-1C",
+    "ADV-2",
+    "ADV-3",
+    "ADV-4",
+    "COV-1A",
+    "COV-1B",
+    "COV-2A",
+    "COV-2B",
+    "PUB-1"
+  ],
+  "audit_scripts_sha256_16": {
+    "adv01_submit_scope_leak.py": "6d74664ab77d90fe",
+    "adv02_incomplete_packet_adopted.py": "fe997e809ba5865d",
+    "adv03_finalize_bypass.py": "b4356676067ade31",
+    "adv04_stage_decision_race.py": "f072606319942449",
+    "cov01_scope_pairs_and_refs.py": "5b8b633aed6abb47",
+    "harness.py": "71973d2c63e2bb3b",
+    "pub01_public_chain.py": "db39b47cd2336fae",
+    "run_all.sh": "86d7a47a843b23cf",
+    "run_audit.py": "b829f1ed60c78713"
+  },
+  "results": [
+    {
+      "case": "ENV-SENTINEL",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "父进程 CATER_* 毒值与 case 目录毒 .env 均不得进入子进程（ai status 离线可用；子进程 CATER_* 仅剩隔离指针）",
+      "observed": "ai_status rc=0 ai_mode=off 子进程回显=['CATER_ENV_FILE'] 泄露=False",
+      "evidence": {
+        "cli_rc": 0,
+        "child_env_echo": "['CATER_ENV_FILE']",
+        "poison_dotenv": "CATER_IMAP_PASSWORD=LOCAL_POISON",
+        "probe_run_under_pollution": true
+      }
+    },
+    {
+      "case": "MATRIX-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "判定矩阵 83 种观测事实结局按预期判定（协调者初审 4 例原始残缺输入均 ERROR；完整版拒绝+污染=FAIL、非业务异常=ERROR；坏结果优先；缺字段/类型错误=ERROR；竞态被锁阻止与合法链有事实证明才 PASS）",
+      "observed": "83/83 命中",
+      "evidence": {}
+    },
+    {
+      "case": "OBSERVER-CONTRACT",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "每个业务 case 的观察器 verdict 静态包含 schema 全部必填字段，schema kind 合法、case id 不重复",
+      "observed": "全部契约字段齐备",
+      "evidence": {}
+    },
+    {
+      "case": "TOOL-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "子进程 exit1无verdict/超时/坏JSON/重复case/缺case标识 一律 ERROR；缺/重/未知 case 清单核对生效；合法 verdict 不误伤",
+      "observed": "全部按 ERROR/检出处理",
+      "evidence": {}
+    }
+  ]
+}
