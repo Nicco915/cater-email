@@ -1,5 +1,9 @@
 # 派发与依赖登记
 
+## P4协调交接失败与用户授权重派（2026-11-14）
+
+agent launch确已创建term_30efa0f6-972d-4eba-8889-65582a77dabb并交付提示，但其按旧交接执行--takeover-legacy被拒（98bc03b1-6bb9-4848-be74-d79ef7d9f0c1，Legacy takeover is only available for the automatically adopted Run）。新session按约停止且无文件/Task/Run修改，不能将prompt已送达等同协调权已移交。旧协调在用户“交付任务失败了，重新派遣一下”明确授权后恢复处理；run-show --full证明legacy=0、owner仍旧terminal、consumer_generation=1。修正为在同一空闲新session执行普通run-use并只读核对，再完成两步交接后才启动P4。不新开第三协调session、不reset/重做P3、不重复派发P4。
+
 ## P3离线验收与P4新协调交接（2026-11-14）
 
 P3最后Task task_33f485cceb49 / ctx_d61ec1f998df与独审task_e8f4d2223d80 / ctx_48d04318ebd8已完成并验收。业务15checkpoint到main7f9b22a，audit14checkpoint到main1e8473a；完整映射和回执p3-integration.json。实际main42a09e6完整1301 passed/3 skipped（pwsh）、P3业务11/11+117矩阵/环境自检、P2兼容8/8均exit0。最后1e8473a只更新历史证据元数据，无源码/测试/runner变化。

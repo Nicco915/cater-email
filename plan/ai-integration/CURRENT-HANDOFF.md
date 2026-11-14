@@ -6,7 +6,7 @@
 
 所有未完成及后续实施/返工/独审均DeepSeek Harness，Codex负责计划、派发、监控、审核和集成。独立worktree，完成改动commit，默认不push。重大业务/外部选择直接中断询问；日常已授权提交不重复问用户。用户要求下一阶段换新协调session。
 
-主树 /Users/nz/Downloads/cater；Run run_44a2168ffbe2。旧协调term_1ae216ab-fb52-4262-9db4-480522306950在成功启动新session后停止工具/派发。新协调必须在自己的live terminal执行run-use --takeover-legacy并核对owner/mail，再开始P4；完整命令和失败处理在next-session-p4.md。不可reset/新Run/双协调。
+主树 /Users/nz/Downloads/cater；Run run_44a2168ffbe2（legacy=0）。第一次交接误用了--takeover-legacy，CLI拒绝且P4未派发，原owner仍term_1ae216ab-fb52-4262-9db4-480522306950。用户已授权重新派遣，复用空闲新session term_30efa0f6-972d-4eba-8889-65582a77dabb；先在其自己的live终端执行普通 `orca orchestration run-use --id run_44a2168ffbe2 --json`，只读核对owner/consumer_generation并回显，暂不派发。旧协调验证握手成功、保存交接后发最终继续指令并停止工具；新协调再开始P4。完整步骤在next-session-p4.md。不可reset/新Run/双协调。
 
 ## 已验收与当前代码
 

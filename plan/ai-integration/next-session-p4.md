@@ -1,11 +1,17 @@
 # 新协调session接管P4（2026-11-14）
 
-你是新的唯一协调者，用户明确要求阶段边界换新session监控分发。旧协调者已完成本阶段审核/集成/验证，将在成功启动你后停止派发和工具操作。你不是实施worker，不创建新Run或重做P3。
+你是目标新协调者，用户明确要求阶段边界换新session监控分发。旧协调者已完成本阶段审核/集成/验证；本次按下面的握手步骤核实接管后才退出派发。你不是实施worker，不创建新Run或重做P3。
+
+## 2026-11-14重派修正
+
+首次新session term_30efa0f6-972d-4eba-8889-65582a77dabb已启动，但旧文档误用--takeover-legacy，CLI拒绝：Legacy takeover is only available for the automatically adopted Run（request98bc03b1-6bb9-4848-be74-d79ef7d9f0c1）。目标Run的legacy=0，原owner仍旧term_1ae216ab-fb52-4262-9db4-480522306950，P4未启动，未改文件/重置Run。用户已明确要求重新派遣，复用同一个已空闲的新session，不再新开协调者。
+
+本次先只执行普通run-use（不带legacy选项），再run-current/run-show --full核对owner和consumer_generation；结果回显即可，不改文件/派P4。若成功，保持idle等旧协调者验证并给出最终“继续P4”交接提示，之后才执行下面第3—4步。若失败，给出真实CLI错误，不重复错误flag、不自行reset/新建Run。
 
 ## 先接管再派发
 
 1. 读本文件、CURRENT-HANDOFF.md、README.md、contracts.md、p3-review.md、p3-integration.json；按本机SKILL.md加载Orca orchestration/orca-cli版本匹配指南。凭据/.env/商业input/output/runtime不是恢复上下文。
-2. 在你自己的live终端执行 `orca orchestration run-use --id run_44a2168ffbe2 --takeover-legacy --json`，核对owner/mail指向你的真实句柄；不得以旧term_1ae216ab-fb52-4262-9db4-480522306950作from。接管失败则停止派发并直接向用户报告具体错误，禁止reset/新Run/双协调。
+2. 在你自己的live终端执行 `orca orchestration run-use --id run_44a2168ffbe2 --json`，再以run-current/run-show --full核对owner/mail指向你的真实句柄；不得以旧term_1ae216ab-fb52-4262-9db4-480522306950作from。本Run是legacy=0，不使用--takeover-legacy。握手成功并收到最终继续指令后才派P4；接管失败记录具体错误，禁止reset/新Run/双协调。
 3. 记录接管回执，更新CURRENT-HANDOFF当前owner并commit。可把自己命名“P4协调 · DeepSeek实施”。再check处理邮件；旧worker均完成并已关闭，不重复拉起。
 4. 从已审核最新main为P4建新Orca child worktree，复用ready Task task_dd57d3f2ffa8。其旧Claude标题/inline spec被2026-11-14全部DeepSeek授权覆盖；完整当前任务书是tasks/p4-deepseek.md。P5 task_f97cb6249b87仍pending依赖P4/E，不提前启动。
 
