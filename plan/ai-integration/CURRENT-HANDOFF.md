@@ -12,7 +12,7 @@ Run: `run_44a2168ffbe2`。当前协调终端 `term_1ae216ab-fb52-4262-9db4-48052
 
 |范围|Task|当前 Dispatch|当前终端|worktree|
 |---|---|---|---|---|
-|p2|task_0a27fc294f37|ctx_8131d4af9a6d|term_90a696ff-3be2-4014-b93c-f74ad3a3bcb1|/Users/nz/orca/workspaces/cater/cater-ai-p2|
+|p2|task_41529181a99d|ctx_46fee4c0f357|term_90a696ff-3be2-4014-b93c-f74ad3a3bcb1|/Users/nz/orca/workspaces/cater/cater-ai-p2|
 |p3|task_6fbf9d3d3fbb|ctx_22d5ae9f764a|term_5a59618d-6bf0-4454-9522-164a742ceac0|/Users/nz/orca/workspaces/cater/cater-ai-p3|
 |audit|task_ab344e5d7298|ctx_595d7b56f9c7|term_453b96f2-3c88-4e45-a613-34c4179b1558|/Users/nz/orca/workspaces/cater/cater-ai-p3-audit|
 
@@ -25,6 +25,10 @@ Run: `run_44a2168ffbe2`。当前协调终端 `term_1ae216ab-fb52-4262-9db4-48052
 旧 Claude Dispatch 依次 ctx_11477b107a7d / ctx_d1728bc797b5 / ctx_09aa2d62a87d 已逐一 worker-stop，均 stopped、closed_agent_terminal、ptyKilled=true；旧 terminal 已移除，无重复实现进程。**同 Task+同 worktree** 手动续派，未 reset Run，未创建新 Task 隐藏错误。手动 dispatch 的 retry_of 字段为空，沿革在此明确保存。
 
 ## 可信基线和待审核集成
+
+P3二审正式交付7f49a1c/b75aede/e9384ee，报告app652 passed/7 skipped；仍未集成。协调者独立复现stage构块后切off仍stage成功/context=True/事件1/任务0，以及调用前第二次执行授权检查推进601s后仍调用provider于00:10:01（deadline00:05:00）/提案0。新续修任务书 tasks/p3-final-boundary-review.md，旧ctx_22d5ae9f764a已worker_done；新Task/Dispatch需看随后回执。不是已发现错误交付，前置阶段权威仍须修复。
+
+P2新标签续修已原终端实际读取新交接并工作：task_41529181a99d / ctx_46fee4c0f357；旧Task交付历史保留。收到补充证据msg_0fee172a7fac，51项为缺machine_mail.html等fixture；真实core退出码1。app的dotenv发现测试用隔离temp cwd与unset CATER_ENV_FILE，常规core/定向设不存在env；没有复制主树商业样本。后续不为缺样本重复全量跑。
 
 P2正式交付0a66d5b，协调者对该树独立跑公开合成8例全部PASS/exit0（ignored runtime/ai-orchestration/p2-0a66d5b-independent-results.json）。但另独立复现 Part Code=Total: Seal Kit、qty=5、price空、amount=23，在前两行qty2/3、amount8/15后被吞，3→2且全pass；TOTAL AMOUNT: SEAL KIT同形。尚未验收，续修任务书 tasks/p2-total-label-review.md，需以最新follow-up回执为准，旧ctx_8131d4af9a6d已worker_done。P3 checkpoint7f49a1c+b75aede已提交，测试/完整交付仍待完成。
 
