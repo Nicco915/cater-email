@@ -1,5 +1,15 @@
 # 开发服务额度阻断与续接（2026-11-13）
 
+
+## 2026-11-14：用户明确全量改用 DeepSeek Harness
+
+本节覆盖下方历史中的“当前选择待答”和旧终端仍 live 的描述，保留历史不重写。用户授权续接，全部未完成及未来 worker 任务使用 DeepSeek Harness；协调者负责派发审核，下一阶段换新协调 session。
+
+三个旧 Dispatch 已按精确句柄 worker-stop，均 state=stopped、processAction=closed_agent_terminal、ptyKilled=true。没有删除文件或重置 Run。沿用三个原 Task 和原工作树，置 ready 后手动 dispatch（不 inject）；自定义 DSH 采用显式邮箱和短文件交接，因此 manual Dispatch 的 retry_of 为空，前后沿革明确记录在 CURRENT-HANDOFF.md / dispatches.md。没有新建 Task 隐藏旧失败。
+
+保留 P2 HEAD5b3b3ed、P3 HEAD1763ad0、审计 HEADd2fe5e1 与未提交 run_audit.py；未视作验收。DSH 初始引导已退出，用户确认刚完成登录；实际执行状态以终端观察记录为准。缺失自动 hooks 时用显式 dispatch 邮箱与精确 worker_done，不默认已支持自动回报。
+
+
 Orca escalation msg_stop_0d919c0b12478f8eaef93601：P2 Claude Code终端返回429，提示当前接入服务Kimi达到5小时用量上限、窗口结束后恢复，未给出准确恢复时刻。协调者只读worker-read核实P3与P3审计终端也显示同一错误。没有真实业务模型外联，本次是开发终端服务额度阻断。
 
 用户已被明确询问：等待恢复、授权未完成任务切换DeepSeek，或改用其他已配置Claude服务。**当前选择待答，不自动换服务/购买额度/新派发/重试。** 三个dispatch仍开放，终端进程live但推理因错误结束；不能把Orca的ready/working状态当仍在开发，也未声称PTY已停止。未reset/abandon协调历史，未删文件。

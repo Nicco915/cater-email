@@ -1,5 +1,19 @@
 # 派发与依赖登记
 
+## 当前续接：2026-11-14 全量 DeepSeek Harness
+
+用户明确授权全部未完成/未来 worker 任务切换 DSH，覆盖下文旧提供者标签。三个旧 Claude attempt 均已逐一 guarded stop，state=stopped、closed_agent_terminal、ptyKilled=true；原文件保留。同 Task ready 后使用原 worktree 创建 DSH 终端并 manual dispatch，不 inject，无重复 Task/Run。手动 API 未设 retry_of，显式沿革如下：
+
+|范围|旧 Dispatch|新 Dispatch|Task|
+|---|---|---|---|
+|p2|ctx_11477b107a7d|ctx_8131d4af9a6d|task_0a27fc294f37|
+|p3|ctx_d1728bc797b5|ctx_22d5ae9f764a|task_6fbf9d3d3fbb|
+|audit|ctx_09aa2d62a87d|ctx_595d7b56f9c7|task_ab344e5d7298|
+
+当前终端/worktree、准确任务及审核门禁见 CURRENT-HANDOFF.md。三个 DSH 均已实际读取文件/分析代码，界面 deepseek-flash/max。用户完成登录；退出初始引导后短文件提示生效。自动 hooks 包缺失，采用显式 dispatch 邮箱/worker_done，不能假定原生自动 release；审核归档后关闭精确终端。历史额度错误、原提交和未提交审计改动保留。P4/P5 不提前启动，下一阶段新协调 session 的单一所有权接管步骤已保存。
+
+
+
 Run：`run_44a2168ffbe2`。完整计划基准commit：`6600e4f`。协调者主树：`/Users/nz/Downloads/cater`。
 
 |阶段|负责人/预计量|Task|依赖|
