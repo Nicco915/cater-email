@@ -129,11 +129,15 @@ SKU，缺字段/非法 qty 也按商品保留，由 FIELD_TYPES 等阻断），�
 明细行；数值身份在 qty 锚直接判合计之前得到保护，仅严格 `TOTAL | N`
 （身份格为行内唯一数值、qty 锚同格或为空且值等于数量累计）例外允许
 身份格数值跨到数量聚合；(2) 合计标签必须在**受控标签位置**（行首首个
-非空单元格）且本身是**纯合计标签**（`_TOTAL_LABEL_RE`：total / total
-amount / total qty / total weight / 已支持 words 合计前缀）——行首
+非空单元格）且本身是**纯合计标签**（`_TOTAL_LABEL_RE`：total / total:
+空尾 / total amount / total qty / total weight / 已支持 words 合计
+前缀）——行首
 位置只是结构条件，TOTAL 开头的任意商品描述（即使在首列）不是合计
-声明；候选行携带其它文本（商品描述/备注/第二业务区文字）即歧义，不当
-合计；(3) 映射 qty/unit_price 非空但不可解析（ON REQUEST 等非法业务值）
+声明；冒号/全角冒号本身**不**把其后任意商品文本授权成标签——非 words
+标签冒号后只允许空尾，words 形式只允许受控 ``SAY ...`` 金额大写尾
+（0a66d5b 复核：``Total: Seal Kit``、``TOTAL AMOUNT: SEAL KIT`` 必须
+保留为明细并由 FIELD_TYPES 阻断）；候选行携带其它文本（商品描述/备注/
+第二业务区文字）即歧义，不当合计；(3) 映射 qty/unit_price 非空但不可解析（ON REQUEST 等非法业务值）
 → 歧义，不当合计；缺 qty 却带单价、数量+单价齐全（完整明细形状）→
 商品/明细，不得改名合计来消除缺失/非法字段错误；数量锚点有数值（身份
 格空或纯标签）才直接判合计，与明细是否一致由 TOTAL_CONSISTENCY 独立

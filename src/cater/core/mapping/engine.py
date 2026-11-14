@@ -37,28 +37,22 @@ from .proposal import (OP_CELL, OP_COLUMN, MappingProposal,
 VALIDATOR_VERSION = 2
 RESULT_SCHEMA_VERSION = 1
 
-_TOTAL_RE = re.compile(r"^\s*total\b", re.IGNORECASE)
 # 纯合计标签（身份列/行首单元格里允许充当合计声明的受控文本）：total
 # 或 total + 受控聚合量词（含已支持的 words 合计前缀 "total amount
-# (in words) ..."）。TOTAL 前缀的商品名/描述（Total Seal Kit、
-# TOTAL SYNTHETIC SEAL KIT 等）不在其列——它们是身份/描述文本，不是
-# 合计声明（2c3f27e 复核变体 2 与协调者修订反馈）。
+# (in words): say ..."）。TOTAL 前缀的商品名/描述（Total Seal Kit、
+# TOTAL SYNTHETIC SEAL KIT、Total: Seal Kit 等）不在其列——它们是
+# 身份/描述文本，不是合计声明（2c3f27e 复核变体 2、0a66d5b 复核冒号
+# 反例）。冒号/全角冒号本身不授权其后任意文本：非 words 标签的冒号后
+# 只允许空尾；words 形式（"in words"）后才允许受控的 "SAY ..." 金额
+# 大写尾巴。不允许再用"任意尾文本前缀"绕过该边界。
 _TOTAL_NOUN = (r"(?:amount|amounts|qty|quantity|quantities|weight|"
                r"net\s+weight|value|sum|price)")
-# 受控完整标签：total / total: / total (in words) / total amount /
-# total qty / total net weight / ... / total amount (in words): ...。
-# 数量/金额量词可带 colon 与 words 合计前缀；TOTAL 开头但没有受控量词的
-# 商品描述（Total Seal Kit、TOTAL SYNTHETIC SEAL KIT）不是标签。
+_WORDS_SUFFIX = (r"(?:\s*[（(]?\s*in\s+words\s*[）)]?"
+                 r"(?:\s*[:：]\s*(?:say\b.*)?)?)?")
 _TOTAL_LABEL_RE = re.compile(
-    r"^\s*total\s*$"
-    r"|^\s*total\s*[:：]\s*.*$"
-    r"|^\s*total\s*\(?in\s+words\)?\s*$"
-    r"|^\s*total\s*\(?in\s+words\)?\s*[:：].*$"
-    r"|^\s*total\s+" + _TOTAL_NOUN + r"\s*$"
-    r"|^\s*total\s+" + _TOTAL_NOUN
-    + r"(?:\s*\(?in\s+words\)?)?\s*[:：].*$"
-    r"|^\s*total\s+" + _TOTAL_NOUN
-    + r"\s*\(?in\s+words\)?\s*$",
+    r"^\s*total" + _WORDS_SUFFIX + r"\s*(?:[:：]\s*)?$"
+    r"|^\s*total\s+" + _TOTAL_NOUN + _WORDS_SUFFIX
+    + r"\s*(?:[:：]\s*)?$",
     re.IGNORECASE)
 _CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 
@@ -115,8 +109,10 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
       同等保护，绝不因“字段不完整”被改名为合计；完整可信范围判断，
       不经已截断的解析结果；
     - 合计标签必须在**受控标签位置**（行首首个非空单元格）且本身是
-      **纯合计标签**（``_TOTAL_LABEL_RE``：total / total amount / total
-      qty / ...）。行首位置只是结构条件，不单独构成语义授权；
+      **纯合计标签**（``_TOTAL_LABEL_RE``：total / total: 空尾 /
+      total amount / total qty / ... / total amount (in words): say ...）。
+      冒号/全角冒号本身不授权其后任意文本（0a66d5b 复核：``Total: Seal
+      Kit`` 不是合计标签）；行首位置只是结构条件，不单独构成语义授权；
     - 候选行带其它文本（商品描述/备注/第二业务区）→ 歧义，不当合计；
     - 映射的 qty/unit_price 列非空但不可解析为有限数值（如 ON REQUEST）
       → 非法业务值，歧义，不当合计；缺 qty 但带单价 → 商品/歧义；

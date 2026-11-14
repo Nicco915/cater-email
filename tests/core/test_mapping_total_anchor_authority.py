@@ -357,3 +357,117 @@ def test_declared_amount_column_alone_never_gets_aggregation_authority(
     # 绝不把错误提案的 amount 静默替换成真实金额列：记录仍取声明列
     # （Price Copy 的 4/5），错误映射留给既有执行期核对拒绝。
     assert [r["fields"]["amount"]["raw"] for r in result["records"]] == [4, 5]
+
+
+# ----------------------------------------------------------------------
+# 0a66d5b 复核：冒号/全角冒号不是任意商品尾文本的合计授权
+# ----------------------------------------------------------------------
+
+_COLON_NEGATIVE_LABELS = [
+    "Total: Seal Kit",
+    "TOTAL: SEAL KIT",
+    "TOTAL：SEAL KIT",
+    "  total :  seal kit  ",
+    "TOTAL AMOUNT: SEAL KIT",
+    "TOTAL AMOUNT：SEAL KIT",
+    "TOTAL AMOUNT:SEAL KIT",
+    "TOTAL AMOUNT (IN WORDS): SEAL KIT",
+    "TOTAL:SAY SEAL KIT",
+]
+
+
+@pytest.mark.parametrize("label", _COLON_NEGATIVE_LABELS)
+def test_colon_does_not_authorize_arbitrary_total_label(tmp_path, label):
+    """协调者精确反例：料号 `Total: Seal Kit`（同形 `TOTAL AMOUNT:
+    SEAL KIT`、全角冒号/大小写/空白）不得被冒号后的任意商品文本授权成
+    纯合计标签。3 行全部保留，缺单价由 FIELD_TYPES 阻断，绝不 2 条
+    记录 + all pass。"""
+    path = _write_table(
+        tmp_path / "colon_product_code.xlsx",
+        ["Part Code", "Qty", "Unit Price", "Amount"],
+        [["SYN-A", 2, 4, 8],
+         ["SYN-B", 3, 5, 15],
+         [label, 5, None, 23]])
+    bundle = _bundle(path)
+    region = bundle.regions[0]
+    p = _proposal(bundle, region, [
+        ("part_code", _header("Part Code")),
+        ("qty", _header("Qty")),
+        ("unit_price", _header("Unit Price")),
+        ("amount", _header("Amount")),
+    ])
+    v = validate_mapping(bundle, p)
+    assert v.blocking
+    assert v.check("ROW_COVERAGE").status == "pass"  # 第 3 行身份保留
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    missing = [i for i in field_types.observed
+               if i.get("row") == 4 and i.get("problem") == "missing"]
+    assert any(i.get("field") == "unit_price" for i in missing)
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+@pytest.mark.parametrize("label", ["Total: Seal Kit", "TOTAL AMOUNT: SEAL KIT"])
+def test_colon_label_with_missing_qty_and_price_blocks(tmp_path, label):
+    """冒号商品尾文本 + 缺 qty/price：不得把“缺字段商品”改名合计来消除
+    必填错误；该行保留为身份行，两个缺失字段都由 FIELD_TYPES 阻断。"""
+    path = _write_table(
+        tmp_path / "colon_missing_fields.xlsx",
+        ["Part Code", "Qty", "Unit Price", "Amount"],
+        [["SYN-A", 2, 4, 8],
+         ["SYN-B", 3, 5, 15],
+         [label, None, None, 23]])
+    bundle = _bundle(path)
+    region = bundle.regions[0]
+    p = _proposal(bundle, region, [
+        ("part_code", _header("Part Code")),
+        ("qty", _header("Qty")),
+        ("unit_price", _header("Unit Price")),
+        ("amount", _header("Amount")),
+    ])
+    v = validate_mapping(bundle, p)
+    assert v.blocking
+    field_types = v.check("FIELD_TYPES")
+    assert field_types.status == "fail"
+    missing_fields = {i["field"] for i in field_types.observed
+                      if i.get("row") == 4 and i.get("problem") == "missing"}
+    assert {"qty", "unit_price"} <= missing_fields
+    with pytest.raises(MappingRejectedError):
+        build_standard_records(bundle, p)
+
+
+@pytest.mark.parametrize("label,row_tail", [
+    ("TOTAL:", [5, None, None]),
+    ("  total  :   ", [5, None, None]),
+    ("TOTAL AMOUNT:", [None, None, 23]),
+    ("TOTAL QTY:", [5, None, None]),
+    ("TOTAL AMOUNT (IN WORDS): SAY SYNTHETIC US DOLLARS",
+     [None, None, 23]),
+    ("Total Amount In Words: Say X", [None, None, 23]),
+    ("TOTAL AMOUNT（IN WORDS）：SAY X", [None, None, 23]),
+])
+def test_controlled_colon_labels_and_words_prefix_still_pass(
+        tmp_path, label, row_tail):
+    """真正 bare TOTAL、TOTAL: 空尾、受控量词与已支持 words 合计前缀
+    （含全角冒号/大小写/空白）仍是合法合计标签：合计行正确终结，2 条
+    明细记录全部通过。"""
+    path = _write_table(
+        tmp_path / "colon_positive.xlsx",
+        ["Part Code", "Qty", "Unit Price", "Amount"],
+        [["SYN-A", 2, 4, 8],
+         ["SYN-B", 3, 5, 15],
+         [label] + row_tail])
+    bundle = _bundle(path)
+    region = bundle.regions[0]
+    p = _proposal(bundle, region, [
+        ("part_code", _header("Part Code")),
+        ("qty", _header("Qty")),
+        ("unit_price", _header("Unit Price")),
+        ("amount", _header("Amount")),
+    ])
+    v = validate_mapping(bundle, p)
+    assert not v.blocking, [c.rule_id for c in v.checks if c.status == "fail"]
+    result = build_standard_records(bundle, p)
+    assert sorted(r["record_key"] for r in result["records"]) == [
+        "SYN-A", "SYN-B"]
