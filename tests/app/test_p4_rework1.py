@@ -651,6 +651,54 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     assert not (orphan_dir / "orphan.txt").exists()
     assert (orphan_dir / "manifest.json").is_file()
 
+    # Two concurrent server-owned contexts for the same run serialize on the
+    # catalog transaction: one publishes, the other verifies/reuses it.
+    concurrent_runner = BatchOfflineRunner(config, process_job=_fail_orphan)
+    try:
+        concurrent_report = concurrent_runner.run_task(
+            task_id, tmp_path / "offline-concurrent-source", actor="tester")
+    finally:
+        concurrent_runner.close()
+    concurrent_bytes = (Path(tmp_path / "offline-concurrent-source")
+                        / "offline_report.json").read_bytes()
+    import concurrent.futures
+    import threading
+
+    registries = [
+        OfflineTraceRegistry(service.db, config, service.batches,
+                             service.tasks, service.logger)
+        for _ in range(2)
+    ]
+    tokens = [
+        registry._begin_execution(
+            task_id=task_id, task_version=1, report=concurrent_report,
+            report_bytes=concurrent_bytes, response=None,
+            output_dir=Path(tmp_path / "offline-concurrent-source"),
+            reference_payload=service.references.core_references(),
+            reference_version=service.references.reference_version(),
+            destination=service.offline_trace.destination(task_id),
+            boundary_before=service.offline_trace.boundary(task_id),
+            boundary_after=service.offline_trace.boundary(task_id),
+            actor="tester")
+        for registry in registries
+    ]
+    barrier = threading.Barrier(2)
+
+    def _publish(registry, token):
+        barrier.wait(timeout=5)
+        return registry.publish(token)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_publish, registry, token)
+                   for registry, token in zip(registries, tokens)]
+        concurrent_results = [future.result(timeout=10) for future in futures]
+    assert concurrent_results[0]["id"] == concurrent_results[1]["id"]
+    assert all(item["integrity_ok"] is True
+               for item in concurrent_results)
+    assert service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs WHERE id = ?",
+        (concurrent_results[0]["id"],)) == 1
+
     # A source artifact changed after the validated run is rejected at the
     # final publication boundary, with zero catalog rows.
     class _BadSourceRunner(BatchOfflineRunner):
