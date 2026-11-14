@@ -832,7 +832,6 @@ class ModelJobService:
             mode = self.current_mode()
             if mode == "off":
                 return None
-            epoch = self.current_mode_epoch()
             running = int(conn.execute(
                 "SELECT COUNT(*) FROM model_jobs"
                 " WHERE status = 'running'"
@@ -863,7 +862,31 @@ class ModelJobService:
                         code="request_versions_drift",
                         message=versions_error)
                     continue
-                expires = _shift(tx_now,
+                # 锁后逐个候选解码/版本判定也有耗时：真正 UPDATE 认领前
+                # 再取真实时间、重读模式代次/版本，deadline 等号即过期。
+                claim_now = self._clock()
+                deadline = parse_utc(str(candidate.get("deadline_at") or ""))
+                now_dt = parse_utc(claim_now)
+                if deadline is not None and now_dt is not None \
+                        and deadline <= now_dt:
+                    continue  # 过期：留给过期收割，绝不发起调用
+                claim_mode = self.current_mode()
+                if claim_mode != mode:
+                    self._reject_pending_authorization_conn(
+                        conn, candidate, actor=owner, now=claim_now,
+                        code="mode_changed_since_submit",
+                        message=("认领前 ai.mode 已变化：旧授权作业不再"
+                                 "执行，请重新分析"))
+                    continue
+                claim_versions_error = self._versions_error(candidate)
+                if claim_versions_error:
+                    self._reject_pending_authorization_conn(
+                        conn, candidate, actor=owner, now=claim_now,
+                        code="request_versions_drift",
+                        message=claim_versions_error)
+                    continue
+                claim_epoch = self.current_mode_epoch()
+                expires = _shift(claim_now,
                                  lease_seconds or self.lease_seconds)
                 cursor = conn.execute(
                     """
@@ -875,8 +898,8 @@ class ModelJobService:
                            updated_at = ?
                      WHERE id = ? AND status = 'pending'
                     """,
-                    (owner, token, expires, mode, epoch, tx_now, tx_now,
-                     candidate["id"]),
+                    (owner, token, expires, claim_mode, claim_epoch,
+                     claim_now, claim_now, candidate["id"]),
                 )
                 if cursor.rowcount != 1:
                     continue  # 另一写者已迁移：绝无双租约
@@ -886,10 +909,10 @@ class ModelJobService:
                     (candidate["id"], owner,
                      json.dumps({
                          "lease_expires_at": expires,
-                         "mode": mode, "mode_epoch": epoch,
+                         "mode": claim_mode, "mode_epoch": claim_epoch,
                          "request_versions_digest": sha256_text(_canonical(
                              self._stored_request_versions(candidate) or {})),
-                     }, ensure_ascii=False), tx_now))
+                     }, ensure_ascii=False), claim_now))
                 claimed = candidate
                 break
             if claimed is None:
@@ -1361,6 +1384,10 @@ class ModelJobService:
                     reject_reasons_json = json.dumps(
                         [_clamp_text(auth_error or "建议被拒绝", 300)],
                         ensure_ascii=False)
+                # 锁后仍做了授权/版本判定：真正写入前再取一次真实时间，
+                # 事务内的 lease/deadline 终判与时间戳都用该 guard_now
+                # （等于截止仍过期），不让锁后耗时被旧 tx_now 掩盖。
+                guard_now = self._clock()
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
@@ -1382,7 +1409,8 @@ class ModelJobService:
                      result_digest, reject_reasons_json, int(redactions),
                      metadata["model_id"], metadata["revision"],
                      metadata["tokens_used"], metadata["latency_ms"],
-                     tx_now, tx_now, job_id, lease_token, tx_now, tx_now),
+                     guard_now, guard_now, job_id, lease_token,
+                     guard_now, guard_now),
                 )
                 if cursor.rowcount != 1:
                     raise _CommitGuardExpired("lease_or_deadline_expired")
@@ -1397,7 +1425,7 @@ class ModelJobService:
                         "model_id": metadata["model_id"],
                         "authorization_error": _clamp_text(auth_error, 300)
                         if auth_error else None},
-                        ensure_ascii=False), tx_now))
+                        ensure_ascii=False), guard_now))
         except _CommitGuardExpired:
             self._event(job_id, "late_response_discarded", actor,
                         {"action": "complete",
@@ -1670,6 +1698,12 @@ class ModelJobService:
                         raise ModelJobError(
                             f"最终权威复核失败：资产 {asset['filename']}"
                             " 缺失或被篡改，旧结果拒绝发布")
+                # 资产重哈希等耗时复核之后、最终写入之前再核对一次
+                # 模式代次/原始语义版本（漂移则整体回滚、零提案）。
+                final_auth = self._execution_authorization_error(fresh)
+                if final_auth:
+                    raise ModelJobError(
+                        f"发布最终写入前授权失效：{final_auth}")
                 try:
                     proposal_row = self.proposal_store.record_proposal(
                         proposal=proposal,
@@ -1698,6 +1732,13 @@ class ModelJobService:
                         proposal_digest_value:
                     raise ModelJobError(
                         "提案登记摘要与终判摘要不一致：发布整体回滚")
+                commit_auth = self._execution_authorization_error(fresh)
+                if commit_auth:
+                    raise ModelJobError(
+                        f"发布指针终判前授权失效：{commit_auth}")
+                # 提案 INSERT 也是耗时写：job 指针/事件使用写入前最后
+                # 读取的真实时间，避免把早期 tx_now 当最终提交时刻。
+                commit_now = self._clock()
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
@@ -1707,7 +1748,7 @@ class ModelJobService:
                            AND suggestion_status = 'pending_record'
                            AND proposal_id IS NULL
                     """,
-                    (proposal_id, tx_now, job_id),
+                    (proposal_id, commit_now, job_id),
                 )
                 if cursor.rowcount != 1:
                     # 绝不静默返回：抛错触发整体回滚（提案 INSERT 一并
@@ -1722,7 +1763,7 @@ class ModelJobService:
                     (job_id, actor, json.dumps(
                         {"proposal_id": proposal_id,
                          "proposal_digest": proposal_digest_value},
-                        ensure_ascii=False), tx_now))
+                        ensure_ascii=False), commit_now))
         except (ModelJobError, ValidationError, MappingRejectedError,
                 KeyError) as exc:
             self._mark_publish_rejected(
@@ -1761,7 +1802,18 @@ class ModelJobService:
         if not isinstance(stored_manifest, list) \
                 or sorted(str(s) for s in stored_manifest) != sorted(manifest):
             return False
-        from .registry import validation_is_adoptable
+        # 既有行必须能独立重算出一致的提案原文摘要/ID（完整可信绑定），
+        # 不能只看一行被写入的 digest 字符串。
+        try:
+            from cater.core.mapping import parse_proposal
+            from .registry import proposal_digest, validation_is_adoptable
+            parsed = parse_proposal(_json(row.get("payload_json"), {}))
+            if str(parsed.proposal_id) != str(row.get("proposal_id") or ""):
+                return False
+            if proposal_digest(parsed) != str(digest):
+                return False
+        except Exception:
+            return False
         stored_validation = _json(row.get("validation_json"), None)
         return validation_is_adoptable(stored_validation) is None
 

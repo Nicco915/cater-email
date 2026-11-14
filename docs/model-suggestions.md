@@ -53,7 +53,11 @@ upgrade"路径。
   `request_versions_json`（原始受保护请求版本）与 `result_digest`；
   执行/发布/stage/confirm 逐项与当前代码比较，不匹配显式失效并要求
   重新分析（历史 NULL 绑定 fail-closed），绝不给旧结果套当前 pin
-  静默重签；
+  静默重签。**身份边界**：provider_id/model_id/provider revision/
+  adapter 实现、prompt/schema/validator/extractor/minimizer/adapter
+  版本与 profile 目录摘要都影响请求语义，任一变化=新请求版本，必须
+  重新分析；provider 返回的 tokens/latency 等运行元数据不影响授权，
+  只做有界审计。
 - **租约**：16 字节随机 token，`UPDATE ... WHERE status='running'
   AND lease_token=?` 原子复核；取消/晚到/旧 token/deadline 过期 →
   `StaleResponseError` + 审计事件，零业务写入；
@@ -62,12 +66,15 @@ upgrade"路径。
   侧检查与落库 SQL 条件一致，不能只验证调用开始时间；
 - **时钟权威（P3 二审§2）**：pump 每轮重新读统一时钟做过期收割/恢复/
   选队；acquire 在 **BEGIN IMMEDIATE 取得写锁之后**再读 `tx_now`（容量
-  只计存活租约、候选选择、租约起算、事件时间）；provider 调用前再读
-  并复核 lease/deadline/mode/代次/版本；complete/fail/reject/cancel 在
-  提交事务**取得锁之后**重读终判时刻。验证、等待事务锁期间推进的时间
-  绝不被旧 now 掩盖；`pump(now=...)` 仅是测试/回放用的“从该时刻起按
-  真实单调时间前进”的模拟时钟，生产路径不固定入口时间；
-- **恢复**：只回收 `lease_expires_at < now` 的租约，绝不抢夺存活
+  只计存活租约、候选选择、租约起算、事件时间），候选解码/版本判定后
+  **认领 UPDATE 前重读 `claim_now`**（deadline 等号即过期，绝不认领）；
+  provider 调用前再读并复核 lease/deadline/mode/代次/版本；complete/
+  fail/reject/cancel 在提交事务**取得锁之后**重读终判时刻，锁后仍有
+  授权判定/序列化/哈希等耗时工作时，**最终写入前再读 `guard_now`**，
+  SQL 守卫与时间戳用最后时刻。验证、等待事务锁期间推进的时间绝不被
+  旧 now 掩盖；`pump(now=...)` 仅是测试/回放用的“从该时刻起按真实单调
+  时间前进”的模拟时钟，生产路径不固定入口时间；
+- **恢复**：只回收 `lease_expires_at <= now` 的租约（等号即过期），绝不抢夺存活
   进程（额度计数/候选选择/认领全在单事务内，跨进程并发也不超
   `max_running`）；restart recovery 不调用 provider；
 - **重试**：传输类错误指数退避（5s 起，上限 300s），超限 failed；
@@ -151,9 +158,11 @@ upgrade"路径。
 `publish_suggestion` 只读作业落库结果（**绝不接受调用者 validated**）：
 先在事务外重推导票域并重跑服务端验证/适配（不持 DB 锁），随后在**同一
 BEGIN IMMEDIATE 事务**内完成最终权威复核（job 状态/结果摘要/模式代次/
-原始请求版本/当前 plan+fingerprint/候选资产清单）→ 提案 INSERT →
-job 指针 UPDATE（`suggestion_status='pending_record' AND proposal_id
-IS NULL`，rowcount 必须为 1）→ 事件，整体提交或整体回滚。`rowcount=0`
+原始请求版本/当前 plan+fingerprint/候选资产清单/**事务内资产字节
+重哈希**）→ 最终写入前再核对一次模式代次/版本 → 提案 INSERT →
+写指针前最后读取 `commit_now` 并再次核对授权 → job 指针 UPDATE
+（`suggestion_status='pending_record' AND proposal_id IS NULL`，
+rowcount 必须为 1）→ 事件，整体提交或整体回滚。`rowcount=0`
 一律抛错回滚，绝不遗留新提案或错误事件；唯一约束 `IntegrityError`
 只在该既有行确属同 batch/plan/candidate/摘要/资产清单/created_by 时
 安全接管（旧半发布孤儿），任意其它完整性错误绝不盲当幂等。发布失败

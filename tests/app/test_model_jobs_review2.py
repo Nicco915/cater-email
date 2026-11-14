@@ -201,6 +201,81 @@ def test_two_jobs_clock_advance_never_calls_expired_second_job(
     assert svc.db.scalar("SELECT COUNT(*) FROM mapping_proposals") == 0
 
 
+def test_complete_rechecks_clock_immediately_before_final_write(
+        service_factory, config):
+    """锁后授权/版本判定耗时也不能把早期 tx_now 当最终提交时刻。"""
+    state, clock = _clock_state()
+    provider = FakeModelProvider(lambda req: _proposal_payload(req))
+    svc = service_factory(config, model_provider=provider,
+                          model_clock=clock)
+    _assist(svc)
+    batch_id, plan, key = _import_kit(svc)
+    job = _submit_kit(svc, batch_id, plan, key)
+    leased = svc.model_jobs.acquire("worker")
+    token = leased["_lease_token"]
+    payload = _proposal_payload_from_job(svc, job)
+    original_auth = svc.model_jobs._execution_authorization_error
+    advanced = {"done": False}
+
+    def auth_then_clock_advance(job_dict):
+        result = original_auth(job_dict)
+        if not advanced["done"]:
+            advanced["done"] = True
+            # 模拟事务开始后的授权/版本工作耗时越过 deadline；真正的
+            # 最终写入前 guard_now 必须重新读取并拒绝（等号也算过期）。
+            state["now"] = state["now"] + timedelta(seconds=400)
+        return result
+
+    svc.model_jobs._execution_authorization_error = auth_then_clock_advance
+    try:
+        with pytest.raises(StaleResponseError):
+            svc.model_jobs.complete(
+                job["id"], token,
+                response=ProviderResponse(payload=payload, model_id="fake"))
+    finally:
+        svc.model_jobs._execution_authorization_error = original_auth
+    done = svc.model_jobs.get(job["id"])
+    assert done["status"] == "running"  # 结果零写入
+    assert done["suggestion_status"] == "none"
+    assert svc.db.scalar("SELECT COUNT(*) FROM mapping_proposals") == 0
+    actions = [e["action"] for e in svc.model_jobs.events(job["id"])]
+    assert "late_response_discarded" in actions
+
+
+def test_acquire_rechecks_claim_time_and_never_claims_expired_job(
+        service_factory, config):
+    state, clock = _clock_state()
+    provider = FakeModelProvider(lambda req: _proposal_payload(req))
+    svc = service_factory(config, model_provider=provider,
+                          model_clock=clock)
+    _assist(svc)
+    batch_id, plan, key = _import_kit(svc)
+    job = _submit_kit(svc, batch_id, plan, key)
+    original_versions = svc.model_jobs._versions_error
+    advanced = {"done": False}
+
+    def versions_then_clock_advance(job_dict):
+        result = original_versions(job_dict)
+        if not advanced["done"]:
+            advanced["done"] = True
+            # 锁内候选/版本判定耗时越过 deadline：认领 UPDATE 前必须
+            # 重读真实时间，过期作业绝不进入 running/provider 调用。
+            state["now"] = state["now"] + timedelta(seconds=400)
+        return result
+
+    svc.model_jobs._versions_error = versions_then_clock_advance
+    try:
+        report = svc.model_jobs.pump(owner="worker")
+    finally:
+        svc.model_jobs._versions_error = original_versions
+    assert report["provider_calls"] == 0
+    assert provider.calls == []
+    done = svc.model_jobs.get(job["id"])
+    assert done["status"] in ("pending", "failed")
+    assert done["suggestion_status"] in ("none", "rejected")
+    assert svc.db.scalar("SELECT COUNT(*) FROM mapping_proposals") == 0
+
+
 def test_complete_after_real_lock_wait_rejects_expired_result(
         service_factory, config):
     state, clock = _clock_state()
