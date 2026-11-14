@@ -13,14 +13,14 @@ Run: `run_44a2168ffbe2`。当前协调终端 `term_1ae216ab-fb52-4262-9db4-48052
 |范围|Task|当前 Dispatch|当前终端|worktree|
 |---|---|---|---|---|
 |p2|task_41529181a99d|ctx_46fee4c0f357|term_90a696ff-3be2-4014-b93c-f74ad3a3bcb1|/Users/nz/orca/workspaces/cater/cater-ai-p2|
-|p3|task_6fbf9d3d3fbb|ctx_22d5ae9f764a|term_5a59618d-6bf0-4454-9522-164a742ceac0|/Users/nz/orca/workspaces/cater/cater-ai-p3|
+|p3|task_8f8abce679de|ctx_eafa1dcfdc44|term_5a59618d-6bf0-4454-9522-164a742ceac0|/Users/nz/orca/workspaces/cater/cater-ai-p3|
 |audit|task_ab344e5d7298|ctx_595d7b56f9c7|term_453b96f2-3c88-4e45-a613-34c4179b1558|/Users/nz/orca/workspaces/cater/cater-ai-p3-audit|
 
 1. P2：HEAD5b3b3ed，保留2c3f27e/4179a04/5b3b3ed；读 tasks/p2-total-audit-fix.md **全部及末节 be0ccff**。金额聚合/停止边界必须来自独立受控表头语义，不能由调用方列映射或纯数值拟合授权。Factor/Price Copy 反例、错 amount→UnitPrice/HS/ID/sets、旧正例与真正旧 v2 档均待最终验证。uv.lock 未跟踪保留，不能自动纳入。
 2. P3：HEAD1763ad0，全部 P3 代码未集成；读 tasks/p3-review2.md。六项：在途 off/政策撤销、每个阶段取得真实时钟（含锁后/提交前）、请求语义版本到 stage/confirm 不漂移、提案 INSERT/link/event 与最终权威检查原子事务、摘要/metadata 类型预算先于转换递归、必要证据脱敏损失影响完整性。原四漏洞已独立复核修好，不能回退。worker 先发简明设计状态后自行实现。
 3. 审计：HEADd2fe5e1，保留已有未提交 reviews/p3-independent/run_audit.py；只改该 reviews 子树。读 tasks/p3-audit-tool-handoff.md **末节618365c**。四个假 PASS 必须修观察器与 judge：拒绝后仍写提案、RuntimeError 当合法拒绝、TypeError 旁路当安全、ADV2 只有异常无事实仍 PASS。严格必填观测/类型、坏状态优先、已知业务错误与前后状态、ADV4 真实交错证明。保留历史发现，不能把旧报告改成未来 PASS。
 
-所有 worker 初始完整交接文件均在各自 ignored `runtime/coordinator-resume-deepseek-20261114.md`，包含精确新 IDs、完整 preamble 和主树任务书绝对路径；不得回用旧 Dispatch。DSH 自动 hooks 包缺失，使用显式邮箱 `orca orchestration inbox --terminal dispatch:<当前ID> --limit 10 --full`，完成用 preamble 中精确 worker_done。工作结束后 idle，协调者审核/取证后关闭精确拥有的终端，不批量关闭。
+当前执行以表格和最新续修任务为准；上方分项中的初始HEAD/原始任务书保留审核背景。P2续修交接为其ignored runtime/coordinator-p2-label-review-20261114.md，P3为runtime/coordinator-p3-final-boundary-20261114.md；审计仍runtime/coordinator-resume-deepseek-20261114.md。每份包含当前完整preamble和绝对任务路径。DSH自动hooks缺失，使用显式邮箱 `orca orchestration inbox --terminal dispatch:<当前ID> --limit 10 --full`，完成用当前精确worker_done；不得回用旧IDs。工作结束idle，协调者审核/取证后关闭精确终端，不批量关闭。
 
 旧 Claude Dispatch 依次 ctx_11477b107a7d / ctx_d1728bc797b5 / ctx_09aa2d62a87d 已逐一 worker-stop，均 stopped、closed_agent_terminal、ptyKilled=true；旧 terminal 已移除，无重复实现进程。**同 Task+同 worktree** 手动续派，未 reset Run，未创建新 Task 隐藏错误。手动 dispatch 的 retry_of 字段为空，沿革在此明确保存。
 

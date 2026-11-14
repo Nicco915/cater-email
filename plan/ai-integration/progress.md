@@ -7,8 +7,8 @@
 |阶段|状态|说明|
 |P0|完成|完整计划/契约/任务书已提交6600e4f；独立worktree和任务DAG已建立|
 |P1 Claude20%|已验收集成|最终765f309；137项证据/映射测试，主树完整1010 passed/3 skipped；见p1-review.md|
-|P2 DeepSeek|5b3b3ed已交付，最后语义约束续接待审|ctx_8131d4af9a6d同树继续声明冲突/表头语义反馈；补丁尚未协调者复核/集成，完整8例待执行|
-|P3 DeepSeek|二审未通过，原树返工中|ctx_22d5ae9f764a；1763ad0修复原4项，但off在途发布/旧循环时刻/目录漂移仍可达，见tasks/p3-review2.md；真实provider仍待Gate A|
+|P2 DeepSeek|0a66d5b公开8例独立通过，但标签新反例未通过|原Task完成；task_41529181a99d / ctx_46fee4c0f357继续冒号商品身份吞行修复；未集成，见tasks/p2-total-label-review.md|
+|P3 DeepSeek|e9384ee交付，最终边界独审仍未通过|原Task完成；task_8f8abce679de / ctx_eafa1dcfdc44继续stage构块后撤销与调用前耗时跨deadline窗口，见tasks/p3-final-boundary-review.md；真实provider仍待Gate A|
 |P3独立审核 DeepSeek|报告已交付，回归工具补强中|eb02f9f四组发现已并入返工；ctx_595d7b56f9c7补观测schema/假拒绝判定，未集成资产|
 |P4 DeepSeek|依赖P3验收，未启动|审核和逐字段追溯界面；下一阶段新协调session派发|
 |E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|

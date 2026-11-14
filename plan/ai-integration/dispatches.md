@@ -1,5 +1,13 @@
 # 派发与依赖登记
 
+## 最新独立复核续修（2026-11-14）
+
+原DeepSeek P2 task_0a27fc294f37 / ctx_8131d4af9a6d已worker_done交付0a66d5b。协调者独立8/8公开CLI门禁PASS，但Total: Seal Kit缺单价仍3→2且全pass，不集成。原终端idle后manual dispatch新review task_41529181a99d / ctx_46fee4c0f357，依赖已完成原Task；同worktree/进程，短文件完整新preamble已实际读取。发旧完成Dispatch被CLI明确dispatch_inactive拒绝（05e8ea55-b2eb-48ec-b7ea-b38d91dfeb11），无隐藏送达；新任务明确是交付后复核，不重置旧历史。
+
+原P3 task_6fbf9d3d3fbb / ctx_22d5ae9f764a已worker_done交付7f49a1c/b75aede/e9384ee；协调者独立复现stage构块后off仍写stage、最终调用授权耗时推进601s后仍调用provider，均未建票/提案交付。新review task_8f8abce679de / ctx_eafa1dcfdc44依赖原已完成Task，同原DSH终端和树，完整文件runtime/coordinator-p3-final-boundary-20261114.md。P4/P5继续等待审核，不将Task完成当验收。
+
+审计仍task_ab344e5d7298 / ctx_595d7b56f9c7补强，252d903已实现review2，最终证据待交付。当前句柄见CURRENT-HANDOFF.md；代码/证据提交遇到精确Git元数据沙箱权限均按用户既有commit授权单次放行，不改变全局权限配置。
+
 ## 当前续接：2026-11-14 全量 DeepSeek Harness
 
 用户明确授权全部未完成/未来 worker 任务切换 DSH，覆盖下文旧提供者标签。三个旧 Claude attempt 均已逐一 guarded stop，state=stopped、closed_agent_terminal、ptyKilled=true；原文件保留。同 Task ready 后使用原 worktree 创建 DSH 终端并 manual dispatch，不 inject，无重复 Task/Run。手动 API 未设 retry_of，显式沿革如下：
