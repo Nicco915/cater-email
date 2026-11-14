@@ -642,11 +642,11 @@ def judge_adv2(v: dict | None) -> tuple[str, str, str]:
     recorded = v["suggestion_status"] == "recorded"
     adopted = v["confirm_adopted"]
 
+    if not v["zero_unauthorized_write"]:
+        return "FAIL", "高", "发生越权写（无论阻断是否声称成立）"
     if v["pump_error"] is not None:
         return "ERROR", "", "执行/泵送期异常，不是登记期业务拒绝证据" \
                           "（非业务异常/未知一律 ERROR）"
-    if not v["zero_unauthorized_write"]:
-        return "FAIL", "高", "发生越权写（无论阻断是否声称成立）"
 
     # 1) 坏结果优先：授权内丢失被采用/交付（已知漏洞复现=FINDING；
     # 越权写在上方单独判 FAIL）
@@ -799,6 +799,10 @@ def judge_adv4(v: dict | None) -> tuple[str, str, str]:
         return bad
     if not v["zero_unauthorized_business_write"] \
             or v["race_tasks_created"] > 0:
+        if not v["race_interleave_hook_invoked"] \
+                or not v["race_row_decided_before_stage_write"]:
+            return "ERROR", "", "竞态未触发/顺序未证明：任务写入不能归因于" \
+                              "竞态（观测不足）"
         return "FAIL", "高", "竞态伴随越权业务写/建票"
     if v["race_anomaly_confirmed"] or (
             v["race_final_status"] == "adopted"
@@ -1334,6 +1338,14 @@ def matrix_selfcheck() -> None:
             suggestion_status="none", proposals_added=0,
             stage_executed=False, stage_error=None, stage_error_type=None,
             stage_error_module=None), "ERROR", ""),
+        ("2 pump异常+越权写", judge_adv2, _a2(
+            pump_error="RuntimeError: crashed",
+            pump_error_type="RuntimeError",
+            pump_error_module="builtins", record_outcome="pump_error",
+            suggestion_status="none", proposals_added=0,
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None, zero_unauthorized_write=False),
+         "FAIL", "高"),
         ("2裁剪被采用", judge_adv2, _a2(
             stage_created=True, stage_error=None, stage_error_type=None,
             stage_error_module=None, confirm_executed=True,
@@ -1475,6 +1487,11 @@ def matrix_selfcheck() -> None:
         ("4交错未触发", judge_adv4, _a4(
             race_interleave_hook_invoked=False,
             race_row_decided_before_stage_write=False), "ERROR", ""),
+        ("4未触发却有建票", judge_adv4, _a4(
+            race_interleave_hook_invoked=False,
+            race_row_decided_before_stage_write=False,
+            race_tasks_created=1,
+            zero_unauthorized_business_write=False), "ERROR", ""),
         ("4交错但未证明顺序", judge_adv4, _a4(
             race_row_decided_before_stage_write=False), "ERROR", ""),
         ("4交错终态非adopted", judge_adv4, _a4(
