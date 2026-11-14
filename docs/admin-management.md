@@ -119,5 +119,5 @@
 - `/model-jobs`、`/model-jobs/{id}`：只读查看 provider/model、prompt/schema 版本、输入摘要、脱敏结果、tokens/latency、取消/失败/拒绝/晚到失效事件；不展示 lease token，不采集内部思考链。
 - `/rules`：独立规则审核（actor/role/理由/显式确认，append-only `rule_reviews`）。
 - `/tasks/{id}/trace`：artifact/sheet/cell 或 record/field → 标准值 → 原值/公式/缓存/来源哈希 → 计算/参考/邮件/合并来源 → 映射/提案/规则版本 → checks → 审批/快照 → 固定模板契约与模板哈希。`?version=` 绑定整个查询；跨版本/跨任务/跨票 400/404，不回落当前版本。文件只读数据库登记路径并校验 runtime 根目录与哈希；模板标签只有服务端验证通过才展示为契约。
-- `run-batch-offline --register-trace`（可选）：把一次验证通过的批次离线运行登记为独立、明确“挂起/未发布”的 trace 运行（`runtime/offline-runs/<run_id>/` + 三张 offline_trace_* 表），查询时复核 manifest/报告/参考/产物哈希。默认 `run-batch-offline` 不登记、不写 task_artifacts、不改变任务状态/hold/outbox。
+- `run-batch-offline --register-trace`（可选）：把刚执行完的批次离线运行登记为独立、明确“挂起/未发布”的 trace 运行（`runtime/offline-runs/<run_id>/` + 三张 offline_trace_* 表）。只接受 runner 服务端执行上下文，最终事务内复核绑定/内容摘要；查询时复核完整 truth digest、manifest/报告/参考/产物字节。默认 `run-batch-offline` 不登记、不写 task_artifacts、不改变任务状态/hold/outbox。
 - 限制：哈希可检出改动，但不防数据库/文件系统管理员篡改；备份/保留期/清理对追溯的影响见 `docs/review-and-trace.md` §5–§6。

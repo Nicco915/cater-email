@@ -23,7 +23,7 @@ from cater.app.batch_destinations import BatchDestinationService
 from cater.app.batch_offline import BatchOfflineRunner
 from cater.app.engine import CoreProcessEngine, CoreUnavailable
 from cater.app.mail.simulator import SimulatorMailGateway
-from cater.app.offline_trace import OfflineTraceError
+from cater.app.offline_trace import OfflineTraceError, OfflineTraceRegistry
 from cater.app.web.app import create_app
 from cater.app.web.security import COOKIE_NAME, CSRF_FIELD
 from cater.core.model.provider import FakeModelProvider
@@ -326,9 +326,11 @@ def test_same_name_attachments_are_candidate_scoped(service):
 # F7 — template labels are verified, not trusted blindly
 # ---------------------------------------------------------------------------
 class _MislabelEngine:
-    def __init__(self, template_key: str, template_sha: str) -> None:
+    def __init__(self, template_key: str, template_sha: str,
+                 mutate_header: bool = False) -> None:
         self.template_key = template_key
         self.template_sha = template_sha
+        self.mutate_header = mutate_header
 
     def process_job(self, request):  # noqa: ANN001
         output_dir = Path(request["output_dir"])
@@ -337,6 +339,8 @@ class _MislabelEngine:
             Path(__file__).resolve().parents[2] / "templates" /
             "parts_ledger.xlsx")
         sheet = workbook["导入模板"]
+        if self.mutate_header:
+            sheet["A1"] = "TAMPERED HEADER"
         sheet["B6"] = "SYN-LABEL-001"
         sheet["D6"] = 2
         target = output_dir / "出口台账表体.xlsx"
@@ -369,13 +373,18 @@ def test_template_label_is_unverified_not_displayed_as_contract(
         service_factory, config, tmp_path):
     repo = Path(__file__).resolve().parents[2]
     bogus = "0" * 64
+    parts_sha = hashlib.sha256(
+        (repo / "templates" / "parts_ledger.xlsx").read_bytes()).hexdigest()
     wrong_sha = hashlib.sha256(
         (repo / "templates" / "machine_comm.xlsx").read_bytes()).hexdigest()
-    for index, (label, template_key, template_sha) in enumerate((
-            ("bogus", "parts_ledger", bogus),
-            ("wrong", "machine_comm", wrong_sha))):
+    for index, (label, template_key, template_sha,
+                mutate_header) in enumerate((
+            ("bogus", "parts_ledger", bogus, False),
+            ("wrong", "machine_comm", wrong_sha, False),
+            ("structure", "parts_ledger", parts_sha, True))):
         service = service_factory(
-            config, engine=_MislabelEngine(template_key, template_sha))
+            config, engine=_MislabelEngine(
+                template_key, template_sha, mutate_header))
         source = tmp_path / f"label-{index}.xlsx"
         source.write_bytes(b"synthetic")
         task = service.submit_offline_sources(
@@ -531,67 +540,206 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     assert "trace_registration" not in plain
     assert len(service.offline_trace.list_runs(task_id, 1)) == 1
 
-    # A failed run is still registered honestly (no artifacts); replaying the
-    # exact same report is idempotent and does not duplicate the catalog row.
+    # A failed run is still registered honestly (no artifacts). Replaying the
+    # server-owned execution token is idempotent and does not duplicate rows.
+    class _RecordingRegistry(OfflineTraceRegistry):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.tokens = []
+
+        def _begin_execution(self, **kwargs):
+            token = super()._begin_execution(**kwargs)
+            self.tokens.append(token)
+            return token
+
     def _fail(_request):
         raise RuntimeError("synthetic browser-flow failure")
 
     failed_runner = BatchOfflineRunner(config, process_job=_fail)
+    failed_registry = _RecordingRegistry(
+        failed_runner.trace_registry.db, failed_runner.trace_registry.config,
+        failed_runner.trace_registry.batches,
+        failed_runner.trace_registry.tasks,
+        failed_runner.trace_registry.logger)
+    failed_runner.trace_registry = failed_registry
     try:
         failed_report = failed_runner.run_task(
             task_id, tmp_path / "offline-failed", actor="tester",
             register_trace=True)
+        assert failed_report["status"] == "failed"
+        failed_run_id = failed_report["trace_registration"]["run_id"]
+        rows_before_replay = service.db.scalar(
+            "SELECT COUNT(*) FROM offline_trace_runs")
+        replay = failed_registry.publish(failed_registry.tokens[-1])
     finally:
         failed_runner.close()
-    assert failed_report["status"] == "failed"
-    failed_run_id = failed_report["trace_registration"]["run_id"]
-    failed_dir = Path(tmp_path / "offline-failed")
-    failed_bytes = (failed_dir / "offline_report.json").read_bytes()
-    rows_before_replay = service.db.scalar(
-        "SELECT COUNT(*) FROM offline_trace_runs")
-    boundary = service.offline_trace.boundary(task_id)
-    replay = service.offline_trace.register(
-        task_id=task_id, task_version=1, report=failed_report,
-        report_bytes=failed_bytes, response=None,
-        output_dir=failed_dir,
-        reference_payload=service.references.core_references(),
-        reference_version=service.references.reference_version(),
-        destination=service.offline_trace.destination(task_id),
-        boundary_before=boundary, boundary_after=boundary, actor="tester")
     assert replay["id"] == failed_run_id
+    assert replay["integrity_ok"] is True
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
 
-    # Changed report bytes are rejected with zero catalog publication.
+    # A second server-owned context for the same semantic run reuses the
+    # existing catalog row (no duplicate publication).
+    failed_bytes = (Path(tmp_path / "offline-failed")
+                    / "offline_report.json").read_bytes()
+    duplicate_token = service.offline_trace._begin_execution(
+        task_id=task_id, task_version=1, report=failed_report,
+        report_bytes=failed_bytes, response=None,
+        output_dir=Path(tmp_path / "offline-failed"),
+        reference_payload=service.references.core_references(),
+        reference_version=service.references.reference_version(),
+        destination=service.offline_trace.destination(task_id),
+        boundary_before=service.offline_trace.boundary(task_id),
+        boundary_after=service.offline_trace.boundary(task_id),
+        actor="tester")
+    duplicate = service.offline_trace.publish(duplicate_token)
+    assert duplicate["id"] == failed_run_id
+    assert service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
+    catalog = service.offline_trace._catalog_root()
+    assert not list(catalog.glob(".staging-*"))
+
+    # A changed report is rejected by the real runner before publication.
+    class _BadReportRunner(BatchOfflineRunner):
+        def _write_report(self, out_dir, report):
+            target = super()._write_report(out_dir, report)
+            target.write_bytes(b'{"status": "failed"}')
+            return target
+
     run_rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
-    run_dir = service.offline_trace._run_dir(run["id"])
-    report_bytes = (run_dir / "offline_report.json").read_bytes()
-    changed_report = report_bytes.replace(b'"status": "ready"',
-                                          b'"status": "failed"')
-    with pytest.raises(OfflineTraceError):
-        service.offline_trace.register(
-            task_id=task_id, task_version=1, report=report,
-            report_bytes=changed_report, response=None,
-            output_dir=tmp_path / "offline-run-1",
-            reference_payload=service.references.core_references(),
-            reference_version=service.references.reference_version(),
-            destination=service.offline_trace.destination(task_id),
-            boundary_before=before, boundary_after=after, actor="tester")
+    bad_runner = _BadReportRunner(config)
+    try:
+        with pytest.raises(OfflineTraceError):
+            bad_runner.run_task(
+                task_id, tmp_path / "offline-bad-report", actor="tester",
+                register_trace=True)
+    finally:
+        bad_runner.close()
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == run_rows
 
-    # Registration rejects mismatched boundaries/stale task with zero publish.
-    with pytest.raises(OfflineTraceError):
-        service.offline_trace.register(
-            task_id=task_id, task_version=1, report={}, report_bytes=b"{}",
-            response=None, output_dir=tmp_path / "offline-run-1",
-            reference_payload={}, reference_version=1, destination=None,
-            boundary_before={"bad": 1}, boundary_after={"bad": 2},
-            actor="tester")
+    # Crash/retry shape: an orphan run directory with no catalog row is
+    # removed under the serializing transaction and the retry publishes once.
+    def _fail_orphan(_request):
+        raise RuntimeError("synthetic orphan run")
+
+    orphan_runner = BatchOfflineRunner(config, process_job=_fail_orphan)
+    try:
+        orphan_report = orphan_runner.run_task(
+            task_id, tmp_path / "offline-orphan-source", actor="tester")
+    finally:
+        orphan_runner.close()
+    orphan_bytes = (Path(tmp_path / "offline-orphan-source")
+                    / "offline_report.json").read_bytes()
+    orphan_token = service.offline_trace._begin_execution(
+        task_id=task_id, task_version=1, report=orphan_report,
+        report_bytes=orphan_bytes, response=None,
+        output_dir=Path(tmp_path / "offline-orphan-source"),
+        reference_payload=service.references.core_references(),
+        reference_version=service.references.reference_version(),
+        destination=service.offline_trace.destination(task_id),
+        boundary_before=service.offline_trace.boundary(task_id),
+        boundary_after=service.offline_trace.boundary(task_id),
+        actor="tester")
+    orphan_id = service.offline_trace._executions[orphan_token].run_id
+    orphan_dir = service.offline_trace._run_dir(orphan_id)
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_dir / "orphan.txt").write_text("incomplete", encoding="utf-8")
+    orphan = service.offline_trace.publish(orphan_token)
+    assert orphan["id"] == orphan_id
+    assert orphan["integrity_ok"] is True
+    assert not (orphan_dir / "orphan.txt").exists()
+    assert (orphan_dir / "manifest.json").is_file()
+
+    # A source artifact changed after the validated run is rejected at the
+    # final publication boundary, with zero catalog rows.
+    class _BadSourceRunner(BatchOfflineRunner):
+        def _write_report(self, out_dir, report):
+            target = super()._write_report(out_dir, report)
+            ledger = Path(out_dir) / "出口台账表体.xlsx"
+            if ledger.is_file():
+                ledger.write_bytes(b"tampered-after-validation")
+            return target
+
+    run_rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
+    source_runner = _BadSourceRunner(config)
+    try:
+        with pytest.raises(OfflineTraceError):
+            source_runner.run_task(
+                task_id, tmp_path / "offline-bad-source", actor="tester",
+                register_trace=True)
+    finally:
+        source_runner.close()
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == run_rows
+
+    # A reference version/bytes change during the run is rejected with zero
+    # publication (the consumed reference must still be the server state).
+    class _BadReferenceRunner(BatchOfflineRunner):
+        def _write_report(self, out_dir, report):
+            target = super()._write_report(out_dir, report)
+            self.references.create_machine(
+                "P4-TAMPER-MODEL", english_name="P4 tamper",
+                hs_code="0000000000", product_name="合成",
+                declaration="0|0|合成|无|无|无|无|无|无",
+                special_rule_confirmed=False, actor="tester")
+            return target
+
+    run_rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
+    reference_runner = _BadReferenceRunner(config)
+    try:
+        with pytest.raises(OfflineTraceError):
+            reference_runner.run_task(
+                task_id, tmp_path / "offline-bad-reference", actor="tester",
+                register_trace=True)
+    finally:
+        reference_runner.close()
+    assert service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs") == run_rows
+
+    # A boundary change after the run is rejected with zero publication.
+    class _BadBoundaryRunner(BatchOfflineRunner):
+        def _write_report(self, out_dir, report):
+            target = super()._write_report(out_dir, report)
+            self.db.execute(
+                "UPDATE tasks SET status = 'COMPLETED' WHERE id = ?",
+                (task_id,))
+            return target
+
+    run_rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
+    boundary_runner = _BadBoundaryRunner(config)
+    try:
+        with pytest.raises(OfflineTraceError):
+            boundary_runner.run_task(
+                task_id, tmp_path / "offline-bad-boundary", actor="tester",
+                register_trace=True)
+    finally:
+        boundary_runner.close()
+    assert service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs") == run_rows
+    # The runner must not "restore" the externally changed task state.
+    assert service.tasks.require(task_id)["status"] == "COMPLETED"
+
+    # A changed catalog truth row (same row count) is not trusted just because
+    # artifact bytes are still intact.
+    changed = service.db.fetchone(
+        "SELECT id, value_json FROM offline_trace_provenance"
+        " WHERE run_id = ? ORDER BY id LIMIT 1", (run["id"],))
+    service.db.execute(
+        "UPDATE offline_trace_provenance SET value_json = ? WHERE id = ?",
+        ('"TAMPERED"', changed["id"]))
+    with pytest.raises(Exception):
+        service.review_trace.trace_cell(
+            task_id, None, "B6", version=1,
+            offline_run_id=run["id"], artifact_key=artifact["key"])
+    with pytest.raises(OfflineTraceError):
+        service.offline_trace._get_by_id(run["id"])
+    service.db.execute(
+        "UPDATE offline_trace_provenance SET value_json = ? WHERE id = ?",
+        (changed["value_json"], changed["id"]))
 
     # Tampered retained bytes are refused on query, not silently served.
+    run_dir = service.offline_trace._run_dir(run["id"])
     artifact_row = service.offline_trace.artifacts(run["id"])[0]
     (run_dir / artifact_row["relative_path"]).write_bytes(b"tampered")
     with pytest.raises(Exception):
@@ -683,3 +831,30 @@ def test_artifact_symlink_escape_is_refused(tmp_path):
             assert "追溯链" not in page.text or "1. 输出" not in page.text
     finally:
         service.close()
+
+
+# ---------------------------------------------------------------------------
+# F2b — catalog/run path containment and full truth binding
+# ---------------------------------------------------------------------------
+def test_offline_catalog_root_symlink_is_refused(service, config):
+    from cater.app.offline_trace import OfflineTraceRegistry
+
+    runtime = Path(config.paths.runtime_dir)
+    runtime.mkdir(parents=True, exist_ok=True)
+    catalog = runtime / "offline-runs"
+    if catalog.exists() or catalog.is_symlink():
+        if catalog.is_dir() and not catalog.is_symlink():
+            import shutil
+
+            shutil.rmtree(catalog)
+        else:
+            catalog.unlink()
+    outside = runtime.parent / "outside-offline-runs"
+    outside.mkdir(exist_ok=True)
+    catalog.symlink_to(outside, target_is_directory=True)
+    registry = OfflineTraceRegistry(
+        service.db, config, service.batches, service.tasks, service.logger)
+    with pytest.raises(OfflineTraceError):
+        registry._catalog_root(create=True)
+    with pytest.raises(OfflineTraceError):
+        registry._run_dir("offrun_" + "0" * 24)

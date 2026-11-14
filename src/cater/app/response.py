@@ -49,16 +49,28 @@ def _verify_template_binding(raw: dict[str, Any], path: Path) -> tuple[
                 "模板哈希与当前固定模板字节不一致")
     try:
         import openpyxl
-        workbook = openpyxl.load_workbook(str(path), data_only=True)
+        workbook = openpyxl.load_workbook(str(path))
+        template_book = openpyxl.load_workbook(
+            str(Path(directory) / spec.template_filename))
         try:
-            sheets = set(workbook.sheetnames)
+            if list(workbook.sheetnames) != list(template_book.sheetnames):
+                return (template, template_sha, 0,
+                        "产物工作表集合与固定模板不一致")
+            sheet = workbook[spec.sheet_name]
+            template_sheet = template_book[spec.sheet_name]
+            for row in range(1, int(spec.protected_rows) + 1):
+                for column in range(1, template_sheet.max_column + 1):
+                    if sheet.cell(row, column).value != template_sheet.cell(
+                            row, column).value:
+                        return (
+                            template, template_sha, 0,
+                            f"产物受保护表头与固定模板不一致："
+                            f"{spec.sheet_name}!{template_sheet.cell(row, column).coordinate}")
         finally:
             workbook.close()
+            template_book.close()
     except Exception as exc:
-        return template, template_sha, 0, f"产物工作簿不可读：{exc}"
-    if spec.sheet_name not in sheets:
-        return (template, template_sha, 0,
-                f"产物缺少模板契约工作表 {spec.sheet_name!r}")
+        return template, template_sha, 0, f"产物/固定模板工作簿不可读：{exc}"
     return template, template_sha, 1, None
 
 

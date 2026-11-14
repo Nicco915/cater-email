@@ -21,7 +21,7 @@
 | `GET /rules`、`POST /rules/{key}/{version}/review` | 通用规则启用/停用（独立 actor/role/理由/确认） | 与模型提案、本票采用严格分离；模型路径绝不自动改规则 |
 | `POST /batches/{id}/confirm`（既有） | **唯一采用路径**：确认建票事务内复核并原子采用 staged 提案 | 未 staged/越权/旧 plan/fingerprint/资产漂移零采用 |
 | `GET /tasks/{id}/trace` | 输出 artifact/sheet/cell 或 record/field 的完整追溯 | 只读、按 task **和显式 version** 限定；跨任务/不存在 404，版本不匹配 400 |
-| `run-batch-offline --register-trace`（CLI，可选） | 把一次验证通过的批次离线运行登记为**独立、未发布**的 trace 运行（产物/参考快照/报告/manifest 复制到 `runtime/offline-runs/<run_id>/`） | 默认命令行为不变；不改 task_artifacts/状态/版本/hold/outbox/mail；失败 zero catalog publication；重复同 run 幂等复用 |
+| `run-batch-offline --register-trace`（CLI，可选） | 把**刚执行完**的批次离线运行登记为独立、未发布 trace 运行（产物/参考快照/报告/manifest 复制到 `runtime/offline-runs/<run_id>/`） | 只接受 runner 创建的服务端执行上下文，不提供任意 provenance/approval 导入；默认命令行为不变；不改 task_artifacts/状态/版本/hold/outbox/mail；最终发布事务内复核绑定，失败 zero publication；重复同 run 复核后幂等复用 |
 | `GET /tasks/{id}/trace`（离线运行表单） | 从已登记离线产物/记录追溯 | 先复核 manifest/报告/参考/产物字节哈希；失败明确拒绝，不把离线运行称为已发布/已采用 |
 
 三层权限动作保持分离：
@@ -106,10 +106,11 @@ task_artifacts / offline_trace_artifacts（路径 + sha256 + 模板 key/hash + �
   参考/固定/派生列的 provenance（值不变，只增加来源留痕）。
 
 错误页/追溯结果中的模板输出仅为固定契约列；服务端收到 core 响应时先
-校验 `template key + template sha256 + 产物目标工作表`，不匹配则保留
-原始标签但 `template_verified=0`，页面拒绝把它展示为固定契约，也不会
-误报“当前模板字节已变化”。历史产物（无 verification 标记）明确降级为
-历史未验证/partial。
+校验 `template key + template sha256 + 工作表集合 + 受保护表头` 与固定
+模板契约/当前模板字节/产物结构一致，不匹配则保留原始标签但
+`template_verified=0`，页面拒绝把它展示为固定契约，也不会误报“当前模板
+字节已变化”。历史产物（无 verification 标记）明确降级为历史未验证/
+partial；验证只证明本次响应产物符合该固定契约，不反推历史消耗字节。
 
 追溯完整度标签：
 
@@ -137,10 +138,23 @@ task_artifacts / offline_trace_artifacts（路径 + sha256 + 模板 key/hash + �
   重算 sha256 与登记值比对。
 - 页面不展示 `.env`、凭据、lease token；作业输入/结果在入库前已做
   服务端脱敏，展示层再做一次有界/脱敏处理。
-- 离线运行目录以 manifest 绑定报告/参考快照/产物哈希；查询时重新计算
-  字节哈希，manifest 或任一文件被改动即拒绝读取（不可信），不提供
-  任意文件路径；运行目录固定在 `runtime/offline-runs/` 且 task/version/
-  batch/plan/candidate/snapshot/destination/reference 在发布前复核。
+- 离线运行登记不是公开导入原语：`BatchOfflineRunner` 把刚执行的
+  task/version/plan/candidate/snapshot/report/reference/destination/response
+  放入短生命周期服务端上下文；发布时在串行化 SQLite 事务内再次复核
+  task/version/hold/plan/candidate/snapshot/destination/reference、
+  输出源文件哈希和 task/output/outbox/mail **行内容摘要**，而不是只比
+  COUNT(*)。复制期间或注册前发生变化则零 catalog 行发布，且不回写/恢复
+  已被外部改变的状态。
+- 每个 attempt 使用独立暂存目录，最终原子 rename 到
+  `runtime/offline-runs/<run_id>/`；已存在行必须复核通过才复用，损坏
+  行不会被当作成功；无 catalog 行的崩溃残留目录在写事务内清理。catalog
+  根和每个 run/manifest/reference/report/artifact 路径都以解析后的
+  runtime 根为锚，拒绝 catalog/run/文件符号链接越界。
+- manifest 绑定完整展示 truth：状态/kind/content hash/business identity/
+  records count、artifacts（含相对路径/模板状态）、**全部
+  provenance/checks/layout**、destination、reference、boundary；
+  `trace_truth_sha256` 由这些 catalog 行重算，查询时同时重算 manifest/报告/
+  参考/产物字节哈希。只校验文件字节、信任被改 provenance 行是不够的。
 - 不新增真实网络调用：P4 全部 fake/offline；真实 provider 仍需 Gate A。
 
 ## 5. 可检出篡改 vs “防管理员篡改”

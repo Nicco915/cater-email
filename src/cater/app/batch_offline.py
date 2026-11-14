@@ -454,7 +454,7 @@ class BatchOfflineRunner:
             # catalog. Not task_artifacts; no status/hold/outbox/mail changes.
             boundary_after = self.trace_registry.boundary(task_id)
             report_bytes = report_path.read_bytes()
-            registered = self.trace_registry.register(
+            token = self.trace_registry._begin_execution(
                 task_id=task_id, task_version=int(task["version"]),
                 report=report, report_bytes=report_bytes,
                 response=response, output_dir=out_dir,
@@ -463,6 +463,7 @@ class BatchOfflineRunner:
                 destination=destination_confirmation,
                 boundary_before=boundary_before,
                 boundary_after=boundary_after, actor=actor)
+            registered = self.trace_registry.publish(token)
             # Returned to the CLI only; the canonical report file stays as
             # the run-bound bytes (never rewritten after publication).
             report["trace_registration"] = {
