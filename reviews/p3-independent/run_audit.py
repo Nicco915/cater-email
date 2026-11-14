@@ -1936,6 +1936,7 @@ def matrix_selfcheck() -> None:
             race_decide_error="RuntimeError: decide crashed",
             race_decide_error_type="RuntimeError",
             race_decide_error_module="builtins",
+            race_row_decided_before_stage_write=False,
             race_stage_error="RuntimeError: decide crashed",
             race_stage_error_type="RuntimeError",
             race_stage_error_module="builtins",
@@ -1976,6 +1977,9 @@ def matrix_selfcheck() -> None:
             stage_first_stage_events=0,
             stage_first_context_present=False,
             stage_first_decide_outcome="not_called",
+            stage_first_decide_error=None,
+            stage_first_decide_error_type=None,
+            stage_first_decide_error_module=None,
             stage_first_final_status="pending"), "ERROR", ""),
         ("4合法见证断裂", judge_adv4, _a4(
             legal_confirm_adopted=False), "ERROR", ""),
