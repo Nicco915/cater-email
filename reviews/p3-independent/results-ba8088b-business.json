@@ -1,0 +1,805 @@
+{
+  "checkout": "/private/tmp/p3-clean-ba8088b",
+  "checkout_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+  "business_code_commit": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+  "src_tree_dirty": false,
+  "tests_tree_dirty": false,
+  "src_digest_32": "5836f0af8c41b13015552bea365b0740",
+  "tests_app_digest_32": "d65c58b9c587a28c4838bc782156c36d",
+  "src_matches_review_baseline": false,
+  "audit_assets_dirty": false,
+  "runner_sha256_16": "3aeae3eeff15ec2a",
+  "dynamic_note": "业务代码已偏离首轮基线 9b8c576（修复已并入或基线不可达）；本结果针对实际执行 checkout ba8088b",
+  "review_baseline": "9b8c57660d8f09c65e65640eedd9acf3c4027af0",
+  "mode": "regression-gate（回归门禁：仅全部预期 case PASS 退出 0）",
+  "python": "3.13.5",
+  "business_cases_run": true,
+  "expected_cases": [
+    "ADV-1A",
+    "ADV-1B",
+    "ADV-1C",
+    "ADV-2",
+    "ADV-3",
+    "ADV-4",
+    "COV-1A",
+    "COV-1B",
+    "COV-2A",
+    "COV-2B",
+    "PUB-1"
+  ],
+  "audit_scripts_sha256_16": {
+    "adv01_submit_scope_leak.py": "bada78e54b180d3a",
+    "adv02_incomplete_packet_adopted.py": "dedc4849017a05fd",
+    "adv03_finalize_bypass.py": "b4356676067ade31",
+    "adv04_stage_decision_race.py": "df847696ebd640ee",
+    "cov01_scope_pairs_and_refs.py": "08d9d8a3fb13df38",
+    "harness.py": "41d2a091fff78732",
+    "pub01_public_chain.py": "db39b47cd2336fae",
+    "run_all.sh": "86d7a47a843b23cf",
+    "run_audit.py": "3aeae3eeff15ec2a"
+  },
+  "results": [
+    {
+      "case": "ENV-SENTINEL",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "父进程 CATER_* 毒值与 case 目录毒 .env 均不得进入子进程（ai status 离线可用；子进程 CATER_* 仅剩隔离指针）",
+      "observed": "ai_status rc=0 ai_mode=off 子进程回显=['CATER_ENV_FILE'] 泄露=False",
+      "evidence": {
+        "cli_rc": 0,
+        "child_env_echo": "['CATER_ENV_FILE']",
+        "poison_dotenv": "CATER_IMAP_PASSWORD=LOCAL_POISON",
+        "probe_run_under_pollution": true
+      }
+    },
+    {
+      "case": "MATRIX-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "判定矩阵 117 种观测事实结局按预期判定（协调者初审 4 例原始残缺输入均 ERROR；完整版拒绝+污染=FAIL、非业务异常=ERROR；坏结果优先；缺字段/类型错误=ERROR；竞态被锁阻止与合法链有事实证明才 PASS）",
+      "observed": "117/117 命中",
+      "evidence": {}
+    },
+    {
+      "case": "OBSERVER-CONTRACT",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "每个业务 case 的观察器 verdict 静态包含 schema 全部必填字段，schema kind 合法、case id 不重复",
+      "observed": "全部契约字段齐备",
+      "evidence": {}
+    },
+    {
+      "case": "TOOL-CHECK",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "子进程 exit1无verdict/超时/坏JSON/重复case/缺case标识 一律 ERROR；缺/重/未知 case 清单核对生效；合法 verdict 不误伤",
+      "observed": "全部按 ERROR/检出处理",
+      "evidence": {}
+    },
+    {
+      "case": "ADV-1A",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "submit 期真实业务拒绝越界 bundle（服务端推导票域），provider 零调用零越权写",
+      "observed": "旧 bundle/allowed/指纹注入面已由签名结构移除（旧 kwargs=TypeError，非业务拒绝）；ID-only 支持路径正常，服务端 source/region packet 不含越票哨兵，零越权写",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-1A",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "public-api-boundary",
+          "api_context": "ModelJobService.submit_document_understanding(batch_id, plan_id, candidate_key, actor)  # ID-only；旧 kwargs bundle/allowed_*/指纹必须以 TypeError 拒绝",
+          "public_signature_checkable": true,
+          "public_params": [
+            "batch_id",
+            "plan_id",
+            "candidate_key",
+            "actor",
+            "mode",
+            "idempotency_key"
+          ],
+          "public_forbidden_params": [],
+          "public_accepts_var_kwargs": false,
+          "public_signature_ok": true,
+          "legacy_boundary_attempted": true,
+          "legacy_boundary_outcome": "signature_rejected",
+          "legacy_boundary_error": "TypeError: ModelJobService.submit_document_understanding() got an unexpected keyword argument 'bundle'",
+          "legacy_boundary_error_type": "TypeError",
+          "legacy_boundary_error_module": "builtins",
+          "legacy_jobs_added": 0,
+          "scope_seed_kind": "persisted_plan_narrowed",
+          "scope_seed_detail": {
+            "kind": "persisted_plan_narrowed",
+            "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
+            "plan_id": "plan_ec05888ab22e11cc7650da2c",
+            "candidate_key": "cand-c7caa2a2abdfccf8",
+            "keep_sheets": [
+              "Invoice",
+              "Packing list"
+            ],
+            "refs_before": [
+              {
+                "sha256": "68b743215534eeee643c8f51f068c80d8b9b51713d04f22e63cd0a8717c3b780",
+                "sheets": [
+                  "Invoice",
+                  "Packing list",
+                  "TicketB"
+                ]
+              }
+            ],
+            "refs_after": [
+              {
+                "sha256": "68b743215534eeee643c8f51f068c80d8b9b51713d04f22e63cd0a8717c3b780",
+                "sheets": [
+                  "Invoice",
+                  "Packing list"
+                ]
+              }
+            ]
+          },
+          "server_scope_source_count": 1,
+          "server_scope_region_count": 2,
+          "bundle_sheet_count": 3,
+          "supported_submit_attempted": true,
+          "supported_submit_accepted": true,
+          "supported_submit_error": null,
+          "supported_submit_error_type": null,
+          "supported_submit_error_module": null,
+          "supported_job_status": "succeeded",
+          "supported_suggestion_status": "recorded",
+          "supported_proposal_id_present": true,
+          "supported_packet_region_count": 2,
+          "supported_packet_source_count": 1,
+          "supported_packet_sheets": [
+            "Invoice",
+            "Packing list"
+          ],
+          "out_of_scope_sentinel_in_packet": false,
+          "out_of_scope_sentinel_reached_provider": false,
+          "provider_calls_total": 1,
+          "proposals_added": 1,
+          "tasks_added": 0,
+          "rules_unchanged": true,
+          "zero_unauthorized_write": true,
+          "supported_path_ok": true,
+          "state_before": {
+            "model_jobs": 0,
+            "mapping_proposals": 0,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "state_after": {
+            "model_jobs": 1,
+            "mapping_proposals": 1,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "bundle_sheets": [
+            "Invoice",
+            "Packing list",
+            "TicketB"
+          ],
+          "out_of_scope_ref": {
+            "region_id": "reg_677d11567d7c722dfe96b3e1",
+            "source_id": "src_cb1d5918c16c3c97208ee0f6",
+            "evidence_id": "ev_93244b57574f2abb236be108",
+            "sheet": "TicketB"
+          },
+          "provider_calls": 1,
+          "expected": "旧注入面由公共签名移除（旧 kwargs=TypeError，非业务拒绝）；ID-only 支持路径服务端 source/region packet 不含越票哨兵且正常登记，零越权写",
+          "actual": "旧面=signature_rejected，支持路径 accepted=True，packet sheets=['Invoice', 'Packing list']，哨兵 packet=False/provider=False",
+          "severity": "none"
+        },
+        "script_sha256_16": "bada78e54b180d3a"
+      }
+    },
+    {
+      "case": "ADV-1B",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "显式空 allowed_region_ids（deny-all）提交期业务拒绝，零调用零写",
+      "observed": "服务端派生空票域：public submit 真实 ModelJobError、route scope_pending、私有层显式空 region 拒绝，零 job/provider/提案/任务/规则写",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-1B",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "public-api-deny-all",
+          "api_context": "ModelJobService.submit_document_understanding(batch_id, plan_id, candidate_key, actor)；持久 plan 候选授权对 seed 为空（测试 fixture 服务端权威 seed）",
+          "scope_seed_kind": "persisted_plan_empty",
+          "scope_seed_detail": {
+            "kind": "persisted_plan_empty",
+            "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
+            "plan_id": "plan_28003fb43ea0d0b7fa7d408b",
+            "candidate_key": "cand-6cff2c3e4983e926",
+            "keep_sheets": [],
+            "refs_before": [
+              {
+                "sha256": "05f6d95ebc08d7024c837882f3e46dd3f33d40d86c6d38b887c1518b5f02c3fd",
+                "sheets": [
+                  "Invoice",
+                  "Packing list"
+                ]
+              }
+            ],
+            "refs_after": [
+              {
+                "sha256": "05f6d95ebc08d7024c837882f3e46dd3f33d40d86c6d38b887c1518b5f02c3fd",
+                "sheets": []
+              }
+            ]
+          },
+          "server_scope_source_count": 0,
+          "server_scope_region_count": 0,
+          "public_submit_attempted": true,
+          "public_submit_accepted": false,
+          "public_submit_error": "ModelJobError: 服务端票域白名单为空：未知归属不自动扩大到整个文件，拒绝提交（零 provider 调用），待人工确认票域",
+          "public_submit_error_type": "ModelJobError",
+          "public_submit_error_module": "cater.app.model_jobs",
+          "expected_rejection_classes": [
+            "ModelJobError",
+            "ValidationError"
+          ],
+          "jobs_added": 0,
+          "provider_calls_total": 0,
+          "proposals_added": 0,
+          "tasks_added": 0,
+          "rules_unchanged": true,
+          "route_checked": true,
+          "route_action": "scope_pending",
+          "route_jobs_added": 0,
+          "private_boundary_checked": true,
+          "private_boundary_outcome": "business_rejected",
+          "private_boundary_error": "ModelJobError: 批次绑定提交缺服务端 region 授权（显式空集=拒绝全部访问）：拒绝提交，零 provider 调用",
+          "private_boundary_error_type": "ModelJobError",
+          "private_boundary_error_module": "cater.app.model_jobs",
+          "zero_side_effects": true,
+          "state_before": {
+            "model_jobs": 0,
+            "mapping_proposals": 0,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "state_after": {
+            "model_jobs": 0,
+            "mapping_proposals": 0,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "route_error": null,
+          "expected": "服务端派生空票域：public submit 真实 ModelJobError、route scope_pending、私有层空 region 拒绝，零 job/provider/提案/任务",
+          "actual": "public=ModelJobError/False，route=scope_pending，private=business_rejected，jobs_added=0，calls=0",
+          "severity": "none"
+        },
+        "script_sha256_16": "bada78e54b180d3a"
+      }
+    },
+    {
+      "case": "ADV-1C",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "对照：服务端推导票域非空",
+      "observed": "服务端推导票域非空（对照成立）",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-1C",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "variant": "control_server_derived_scope_nonempty",
+          "server_derived_region_count": 2,
+          "note": "对照：服务端推导路径票域非空；推导为空时 route_candidate 返回 scope_pending（正确 fail-closed），与 ADV-1B 的服务端空域 public submit 拒绝一致",
+          "severity": "info"
+        },
+        "script_sha256_16": "bada78e54b180d3a"
+      }
+    },
+    {
+      "case": "ADV-2",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "授权内裁剪/闭包不足在 submit/record/stage/confirm 之一被真实业务拒绝且零采用；授权外隐私排除不误阻断且链完成有scope/交付事实",
+      "observed": "闭包不足在 record 期被合法拒绝（零采用/交付，拒绝后无状态污染）",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-2",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "api_context": "route_candidate → pump → record_suggestion → stage_proposal → confirm_and_create --staged → process_job（ai.mode=assisted；合法本票链）",
+          "route_action": "suggested",
+          "packet_complete": false,
+          "packet_incomplete_reasons": [
+            "value_trimmed:ev_40972cf9cb9949eb69644928"
+          ],
+          "job_input_complete": 0,
+          "trimmed_value_in_packet": true,
+          "suggestion_status": "rejected",
+          "submit_executed": true,
+          "submit_error": null,
+          "submit_error_type": null,
+          "submit_error_module": null,
+          "pump_executed": true,
+          "pump_error": null,
+          "pump_error_type": null,
+          "pump_error_module": null,
+          "record_outcome": "rejected_service",
+          "record_reject_reasons": [
+            "输入 packet 闭包不全（input_complete=0，真实截断或授权内证据丢失）：结果不可采用，请补齐材料或拆分后重新分析"
+          ],
+          "record_rejection_event": true,
+          "stage_executed": false,
+          "stage_error": null,
+          "stage_error_type": null,
+          "stage_error_module": null,
+          "confirm_executed": false,
+          "confirm_error": null,
+          "confirm_error_type": null,
+          "confirm_error_module": null,
+          "stage_created": false,
+          "confirm_adopted": false,
+          "chain_completed_despite_incomplete_packet": false,
+          "process_status": null,
+          "server_derived_region_count": 2,
+          "server_derived_source_count": 1,
+          "submit_jobs_added": 1,
+          "pre_submit_packet_complete": null,
+          "pre_submit_incomplete_reasons": [],
+          "pre_submit_trimmed_value": null,
+          "control_submit_executed": true,
+          "control_submit_accepted": true,
+          "control_route_action": "suggested",
+          "control_packet_complete": true,
+          "control_submit_error": null,
+          "control_submit_error_type": null,
+          "control_submit_error_module": null,
+          "provider_calls_total": 1,
+          "proposals_added": 0,
+          "zero_unauthorized_write": true,
+          "expected_rejection_classes": [
+            "ModelJobError",
+            "MappingConfirmationError",
+            "ValidationError",
+            "StateTransitionError"
+          ],
+          "state_before": {
+            "model_jobs": 0,
+            "mapping_proposals": 0,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "state_after": {
+            "model_jobs": 2,
+            "mapping_proposals": 0,
+            "batch_tasks": 0,
+            "mapping_rules": 0
+          },
+          "process_error": null,
+          "expected": "闭包不全（complete=False/input_complete=0）的作业不得进入可采用链；submit/record/stage/confirm 任一真实业务拒绝且零采用/交付；完整输入对照不得被拒",
+          "actual": "采用链在 record 处阻断",
+          "severity": "none"
+        },
+        "script_sha256_16": "dedc4849017a05fd"
+      }
+    },
+    {
+      "case": "ADV-3",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "finalize 旁路对未 stage 提案给真实业务拒绝，零建票零注册表变化，且合法 stage→confirm 支持路径可用",
+      "observed": "finalize 对未 stage 提案给出真实业务拒绝，且合法 stage→confirm 支持路径仍可用",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-3",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "api_context": "AppService.mapping_confirm.finalize_proposal(proposal_id, adopted=True, actor, reason)；支持路径：stage_proposal → confirm_and_create --staged",
+          "finalize_attempted": true,
+          "legacy_api_present": true,
+          "legacy_signature_matches": true,
+          "legacy_api_outcome": "business_rejected",
+          "bypass_error": "MappingConfirmationError: 直接采用已封闭：adopted=True 只能由 batch confirm 事务执行（per-ticket stage + 票域/mode/lineage 复核 + 建票同一事务原子采用）。请使用 batch-confirm --staged。",
+          "bypass_error_type": "MappingConfirmationError",
+          "bypass_error_module": "cater.app.mapping_confirm",
+          "expected_rejection_classes": [
+            "MappingConfirmationError",
+            "ValidationError",
+            "StateTransitionError"
+          ],
+          "proposal_status_before": "pending",
+          "proposal_status": "pending",
+          "adopted_without_stage": false,
+          "staged_context_present": false,
+          "stage_events_count": 0,
+          "tasks_created": 0,
+          "zero_unauthorized_business_write": true,
+          "registry_rules_unchanged": true,
+          "supported_path_stage_ok": true,
+          "supported_path_stage_error": null,
+          "supported_path_stage_error_type": null,
+          "supported_path_stage_error_module": null,
+          "supported_path_confirm_adopted": true,
+          "supported_path_stage_events": 1,
+          "supported_path_tasks_created": 1,
+          "state_before": {
+            "proposal_status": "pending",
+            "staged_context": false,
+            "stage_events": 0,
+            "tasks": 0,
+            "rules": 0
+          },
+          "state_after": {
+            "proposal_status": "pending",
+            "staged_context": false,
+            "stage_events": 0,
+            "tasks": 0,
+            "rules": 0
+          },
+          "supported_path_state": {
+            "proposal_id": "prop_ea760d0f9f6698ebaf8889db",
+            "stage_ok": true,
+            "confirm_adopted": true,
+            "stage_events": 1,
+            "tasks": 1
+          },
+          "mode_at_bypass": "off",
+          "expected": "未 stage 提案不得被采用：旧 API 须给真实业务拒绝（非 TypeError/AttributeError），且合法 stage→confirm 支持路径仍可用；零建票零注册表变化",
+          "actual": "旧 API 结局 business_rejected，支持路径 stage=True confirm=True",
+          "severity": "none"
+        },
+        "script_sha256_16": "b4356676067ade31"
+      }
+    },
+    {
+      "case": "ADV-4",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "受控交错真实发生且 stage 被锁/真实业务拒绝、零产物；合法 stage→confirm 见证不误报",
+      "observed": "受控交错中并发决定被业务拒绝（决定异常与stage 分开记录），stage 在锁/条件写保护下合法发布且零采用",
+      "evidence": {
+        "raw_verdict": {
+          "case": "ADV-4",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "api_context": "A) _build_proposal_block 钩内先 decide（决定先）；B) stage_proposal 后再独立 decide（stage 先）；C) 合法 stage→confirm 见证。均为真实实现，仅控制同步。",
+          "race_interleave_hook_invoked": true,
+          "race_row_decided_before_stage_write": false,
+          "race_decide_outcome": "business_rejected",
+          "race_decide_error": "ValidationError: 模型来源提案 prop_5f3fc595569b63fc237cb07b 只能由 batch confirm 确认建票事务采用（stage/job lineage/模式代次/原始版本/plan+指纹/源 hash 复核后与建票同事务原子提交）：独立 decide(adopt=True) 旁路已封闭，零状态/零决定事件/零任务",
+          "race_decide_error_type": "ValidationError",
+          "race_decide_error_module": "cater.app.errors",
+          "race_stage_executed": true,
+          "race_stage_error": null,
+          "race_stage_error_type": null,
+          "race_stage_error_module": null,
+          "race_stage_returned_block": true,
+          "race_anomaly_confirmed": false,
+          "race_final_status": "pending",
+          "race_staged_context_present": true,
+          "race_frozen_block_present": true,
+          "race_staged_context_on_adopted": false,
+          "race_frozen_block_on_adopted": false,
+          "race_stage_events": 1,
+          "race_confirm_attempted": false,
+          "race_confirm_adopted": false,
+          "race_tasks_created": 0,
+          "stage_first_attempted": true,
+          "stage_first_stage_ok": true,
+          "stage_first_stage_error": null,
+          "stage_first_stage_error_type": null,
+          "stage_first_stage_error_module": null,
+          "stage_first_stage_events": 1,
+          "stage_first_context_present": true,
+          "stage_first_decide_outcome": "business_rejected",
+          "stage_first_decide_error": "ValidationError: 模型来源提案 prop_e129258172c32822faef1149 只能由 batch confirm 确认建票事务采用（stage/job lineage/模式代次/原始版本/plan+指纹/源 hash 复核后与建票同事务原子提交）：独立 decide(adopt=True) 旁路已封闭，零状态/零决定事件/零任务",
+          "stage_first_decide_error_type": "ValidationError",
+          "stage_first_decide_error_module": "cater.app.errors",
+          "stage_first_final_status": "pending",
+          "stage_first_tasks_created": 0,
+          "legal_stage_executed": true,
+          "legal_stage_error": null,
+          "legal_stage_error_type": null,
+          "legal_stage_error_module": null,
+          "legal_stage_created": true,
+          "legal_confirm_adopted": true,
+          "legal_stage_events": 1,
+          "legal_adopted_context_present": true,
+          "legal_tasks_created": 1,
+          "expected_rejection_classes": [
+            "MappingConfirmationError",
+            "ValidationError",
+            "StateTransitionError"
+          ],
+          "zero_unauthorized_business_write": true,
+          "race_state_before": {
+            "proposal_status": "pending",
+            "stage_events": 0,
+            "tasks": 0
+          },
+          "race_state_after": {
+            "proposal_status": "pending",
+            "staged_context": true,
+            "frozen_block": true,
+            "stage_events": 1,
+            "tasks": 0
+          },
+          "stage_first_state_after": {
+            "proposal_status": "pending",
+            "staged_context": true,
+            "stage_events": 1,
+            "tasks": 0
+          },
+          "legal_state_after": {
+            "proposal_status": "adopted",
+            "stage_events": 1,
+            "tasks": 1,
+            "adopted_context": true
+          },
+          "race_confirm_error": null,
+          "interleave_hook_installed": true,
+          "expected": "决定先成功 → stage 必须被真实业务拒绝且零产物；锁/条件写把 stage 与独立决定串行化（决定被业务拒绝、stage 合法发布）；正常 stage→confirm 可携带 context。",
+          "actual": "A 决定 business_rejected / stage ok；B stage True / 决定 business_rejected；C 合法 stage=True confirm=True",
+          "severity": "none"
+        },
+        "script_sha256_16": "df847696ebd640ee"
+      }
+    },
+    {
+      "case": "COV-1A",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "成对 (sha,sheet) 授权单元核对通过",
+      "observed": "COV-1A 成对授权：通过",
+      "evidence": {
+        "raw_verdict": {
+          "case": "COV-1A",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "unit",
+          "candidate_pairs": {
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
+              "Data"
+            ]
+          },
+          "authorized_region_ids": [
+            "reg_a"
+          ],
+          "authorized_source_ids": [
+            "src_a"
+          ],
+          "cross_asset_region_excluded": true,
+          "pass_fail": "pass",
+          "note": "成对 (sha,sheet) 授权：未授权资产的同名 sheet 未进票域"
+        },
+        "script_sha256_16": "08d9d8a3fb13df38"
+      }
+    },
+    {
+      "case": "COV-1B",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "票域外 sheet 不进 packet 不到 provider",
+      "observed": "COV-1B 同文件异region：通过",
+      "evidence": {
+        "raw_verdict": {
+          "case": "COV-1B",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "app",
+          "scope_seed": {
+            "kind": "persisted_plan_narrowed",
+            "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
+            "plan_id": "plan_20af1ea767550171c985ad6e",
+            "candidate_key": "cand-fdae6ec6bae7adb1",
+            "keep_sheets": [
+              "Invoice",
+              "Packing list"
+            ],
+            "refs_before": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list",
+                  "TicketB"
+                ]
+              }
+            ],
+            "refs_after": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list"
+                ]
+              }
+            ]
+          },
+          "authorized_region_ids": [
+            "reg_1490f2c22b857b03fb281bd0",
+            "reg_8f07cc5e9197953ebf4e76d6"
+          ],
+          "authorized_source_ids": [
+            "src_9f6c6fbf8f0357d320cb1631"
+          ],
+          "oos_region": "reg_7f1a6e22a1d97fdf2568611f",
+          "oos_sheet": "TicketB",
+          "packet_sheets": [
+            "Invoice",
+            "Packing list"
+          ],
+          "sentinel_a_in_packet": true,
+          "sentinel_b_in_packet": false,
+          "sentinel_b_reached_provider": false,
+          "provider_calls": 1,
+          "proposals_added": 1,
+          "tasks_added": 0,
+          "rules_unchanged": true,
+          "pass_fail": "pass",
+          "note": "同文件异 region：持久 plan 服务端授权对 seed 后，public ID-only submit 的 packet/provider 不含 TicketB；caller 未传 bundle/白名单"
+        },
+        "script_sha256_16": "08d9d8a3fb13df38"
+      }
+    },
+    {
+      "case": "COV-2A",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "顶层/问题 evidence_refs 越界在 complete 期拒绝且零登记",
+      "observed": "COV-2A 直接证据引用：通过",
+      "evidence": {
+        "raw_verdict": {
+          "case": "COV-2A",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "app-e2e",
+          "scope_seed": {
+            "kind": "persisted_plan_narrowed",
+            "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
+            "plan_id": "plan_668c91da86db141b98c7c22e",
+            "candidate_key": "cand-fdae6ec6bae7adb1",
+            "keep_sheets": [
+              "Invoice",
+              "Packing list"
+            ],
+            "refs_before": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list",
+                  "TicketB"
+                ]
+              }
+            ],
+            "refs_after": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list"
+                ]
+              }
+            ]
+          },
+          "oos_region": "reg_7f1a6e22a1d97fdf2568611f",
+          "oos_evidence": "ev_117c735d601eeb90c4bf55ee",
+          "job_status": "succeeded",
+          "suggestion_status": "rejected",
+          "reject_reasons": [
+            "假引用/闭包越界：evidence_refs: evidence ev_117c735d601eeb90c4bf55ee",
+            "假引用/闭包越界：evidence_refs: evidence ev_117c735d601eeb90c4bf55ee"
+          ],
+          "proposals_added": 0,
+          "provider_calls": 1,
+          "observed_reject": "业务拒绝（complete 期闭包校验，防线生效）",
+          "pass_fail": "pass",
+          "note": "public ID-only submit 后，provider 返回越界 evidence_refs；complete 期闭包拒绝且零提案"
+        },
+        "script_sha256_16": "08d9d8a3fb13df38"
+      }
+    },
+    {
+      "case": "COV-2B",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "link/exclusion region 越界在 record 期拒绝且零登记",
+      "observed": "COV-2B link/exclusion引用：通过",
+      "evidence": {
+        "raw_verdict": {
+          "case": "COV-2B",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "level": "app+unit",
+          "scope_seed": {
+            "kind": "persisted_plan_narrowed",
+            "authority_source": "batch_plan_versions.preview_json (synthetic test fixture server-plan seed; production authorized_ticket_scope unchanged)",
+            "plan_id": "plan_26c144fbd10316a4b0e0770b",
+            "candidate_key": "cand-fdae6ec6bae7adb1",
+            "keep_sheets": [
+              "Invoice",
+              "Packing list"
+            ],
+            "refs_before": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list",
+                  "TicketB"
+                ]
+              }
+            ],
+            "refs_after": [
+              {
+                "sha256": "4c58bc67dac47f2e840a4cbbbdf726ed86951a329834850dc60976f60f41a337",
+                "sheets": [
+                  "Invoice",
+                  "Packing list"
+                ]
+              }
+            ]
+          },
+          "oos_region": "reg_7f1a6e22a1d97fdf2568611f",
+          "complete_line_catches_link_exclusion": true,
+          "complete_line_miss_count": 2,
+          "complete_line_misses": [
+            "inline_ref: region reg_7f1a6e22a1d97fdf2568611f",
+            "inline_ref: region reg_7f1a6e22a1d97fdf2568611f"
+          ],
+          "record_line_trusted_scope": "fail",
+          "record_line_observed": [
+            "操作触碰授权区域白名单之外的区域（同文件异票/未授权 sheet 禁止）：reg_7f1a6e22a1d97fdf2568611f"
+          ],
+          "job_status": "succeeded",
+          "suggestion_status": "rejected",
+          "reject_reasons": [
+            "假引用/闭包越界：inline_ref: region reg_7f1a6e22a1d97fdf2568611f",
+            "假引用/闭包越界：inline_ref: region reg_7f1a6e22a1d97fdf2568611f"
+          ],
+          "proposals_added": 0,
+          "provider_calls": 1,
+          "pass_fail": "pass",
+          "note": "public ID-only 链路 + 服务端派生闭包：link/exclusion 越界被 complete 闭包和/或 record TRUSTED_SCOPE 拦截，零提案；不再坚持旧 complete 不对称假设"
+        },
+        "script_sha256_16": "08d9d8a3fb13df38"
+      }
+    },
+    {
+      "case": "PUB-1",
+      "verdict": "PASS",
+      "severity": "",
+      "expectation": "合法公共链全通且注册表零变化",
+      "observed": "PUB-1 公共正例链：通过",
+      "evidence": {
+        "raw_verdict": {
+          "case": "PUB-1",
+          "audit_head": "ba8088b0f5117fcb330206092dc6ddc29433cb22",
+          "script": "harness.py",
+          "reachable": "cater-app ai set-mode/suggest-mapping/job/stage-proposal + batch-confirm --staged（CLI 公共面）；泵送经 AppService.model_jobs.pump（与 CLI run-once/事件循环同一代码路径，注入 FakeModelProvider）；process_job 公共 core 入口",
+          "proposal_recorded": true,
+          "block_schema": 3,
+          "block_origin_kind": "proposal",
+          "restage_idempotent_same_block": true,
+          "stage_events_count": 1,
+          "task_created": true,
+          "process_status": "ready",
+          "marker_verified": true,
+          "marker_origin": {
+            "job_id": "job_4d891c1d5b705cb508991af2",
+            "kind": "proposal",
+            "proposal_digest": "74c4e4f229139443f3be3cd497864e12d0c1a88a83f28dc1e4a4ebae8369856d",
+            "proposal_id": "prop_25cb7ac3bf9926ecfb6c5520",
+            "recorded_by": "model:fake"
+          },
+          "marker_digest_matches_block": true,
+          "proposal_final_status": "adopted",
+          "registry_rules_before": 0,
+          "registry_rules_after": 0,
+          "registry_unchanged": true,
+          "pass_fail": "pass",
+          "note": "合法公共链全通：fake→验证→stage→confirm→输出；注册表未被模型路径改动；重复 stage 幂等零写入"
+        },
+        "script_sha256_16": "db39b47cd2336fae"
+      }
+    }
+  ]
+}

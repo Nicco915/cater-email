@@ -62,8 +62,28 @@ transaction / treat v3 proposal-origin block as model evidence”）。
 `race_decide_outcome=business_rejected`、`stage_first_decide_outcome=
 business_rejected`、终态 pending、任务 0，旧 FINDING 已被该提交修复。
 
-**两个结果都保留**：2925cef 的 FINDING/exit1 是原始事实；776a9ff 的
+**三个结果都保留**：2925cef 的 FINDING/exit1 是原始事实；776a9ff 的
 全 PASS/exit0 是新 commit 的新事实，不是把 2925cef 改成 PASS。
+
+### 3. 最新 clean ba8088b（P3 当前 HEAD，adoption capability 绑定）
+
+运行期间 P3 HEAD 随后又前进到 `ba8088b`（父 `776a9ff`，提交说明：
+“P3 adoption authority: bind capability to live confirm conn/plan”），
+工作树此时已 clean。对 clean `ba8088b` 再跑完整门禁：
+
+`results-ba8088b-business.json`，**exit 0**：
+
+| 组 | 结果 |
+| --- | --- |
+| ENV-SENTINEL / MATRIX-CHECK / OBSERVER-CONTRACT / TOOL-CHECK | PASS（矩阵 117/117） |
+| ADV-1A / ADV-1B / ADV-1C / ADV-2 / ADV-3 / ADV-4 | PASS |
+| COV-1A / COV-1B / COV-2A / COV-2B | PASS |
+| PUB-1 | PASS |
+
+元数据：`checkout_head=ba8088b0f5117fcb330206092dc6ddc29433cb22`，
+`src_digest_32=5836f0af8c41b13015552bea365b0740`，`runner_sha256_16=
+3aeae3eeff15ec2a`，business_cases_run=true。`ba8088b` 是当前最新
+clean HEAD；若 P3 再前进，应在新 clean checkout 重跑。
 
 ## 二、协调者历史回报保留（不重写）
 
@@ -168,7 +188,7 @@ FAIL/ERROR 分支：public 接受/建 job、provider/提案/任务/规则写、r
 - **COV-2A**：provider 返回 TicketB 真实 evidence_refs；complete 期
   闭包拒绝，job suggestion_status=rejected，零提案。
 - **COV-2B**：provider 返回 TicketB identity_link/exclusion region；
-  端到端记录 complete/record 两层实际结果。在 2925cef/776a9ff 上实测：
+  端到端记录 complete/record 两层实际结果。在 2925cef/776a9ff/ba8088b 上实测：
   complete 闭包已能捕获 link/exclusion（`complete_line_misses`
   非空），record 期 TRUSTED_SCOPE 同时 fail；不再坚持旧 complete
   不对称假设。零提案。
@@ -221,14 +241,15 @@ FAIL/ERROR 分支：public 接受/建 job、provider/提案/任务/规则写、r
 
 ## 九、已知限制
 
-1. **2925cef vs 776a9ff**：2925cef 的 ADV-4 FINDING 是真实非零结果；
-   776a9ff 是运行期间新交付的 P3 adoption-authority commit，全 PASS。
-   本轮没有把 2925cef 的结果覆盖成 PASS，也没有把 776a9ff 的结果
-   回溯到 2925cef。若 P3 HEAD 继续变化，应在新的 clean checkout 上
-   重跑（不能跑 dirty 工作树）。
-2. **P3 工作树 dirty**：运行时 P3 worktree 有未提交修改（包括
-   `src/cater/app/batches.py` 等），未使用、未改动、未纳入任何结果；
-   2925cef/776a9ff 结果均来自只读 clone 的精确 commit。
+1. **2925cef vs 776a9ff / ba8088b**：2925cef 的 ADV-4 FINDING 是真实
+   非零结果；776a9ff、ba8088b 是运行期间新交付的 P3 adoption-authority
+   commits，全 PASS。本轮没有把 2925cef 的结果覆盖成 PASS，也没有把
+   后续 PASS 回溯到 2925cef。若 P3 HEAD 继续变化，应在新的 clean
+   checkout 上重跑（不能跑 dirty 工作树）。
+2. **P3 工作树状态**：在 2925cef/776a9ff 运行时 P3 worktree 有未提交
+   修改（包括 `src/cater/app/batches.py` 等），未使用、未改动、未纳入
+   任何结果；后续 `ba8088b` 已 clean，仍用只读 clone。三个结果均来自
+   clean clone 的精确 commit。
 3. **持久 plan seed 是测试 fixture 服务端权威 seed**：它在临时 service
    的 `batch_plan_versions.preview_json` 上收窄/清空候选授权对，用来
    模拟真实服务端 plan；production 授权算法未改。verdict 的
@@ -275,5 +296,9 @@ python reviews/p3-independent/run_audit.py \
 - 新 clean **776a9ff**（P3 adoption-authority 修复提交）：全部 11 条
   business case + 4 组自检 PASS，门禁 **exit 0**；结果
   `results-776a9ff-business.json`。
+- 最新 clean **ba8088b**（父 776a9ff，adoption capability 绑定）：全部
+  11 条 business case + 4 组自检 PASS，门禁 **exit 0**；结果
+  `results-ba8088b-business.json`。
 - P3 业务是否通过取决于精确 commit：2925cef 未通过（ADV-4），
-  776a9ff 在本门禁下通过；合并/验收归协调者，本审核不 push、不合并。
+  776a9ff/ba8088b 在本门禁下通过；合并/验收归协调者，本审核不 push、
+  不合并。
