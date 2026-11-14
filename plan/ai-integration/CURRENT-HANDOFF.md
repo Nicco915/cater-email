@@ -18,9 +18,11 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 ## P4最新审核状态（2026-11-15）
 
-实施ctx_89c637efef79已worker_done succeeded，source86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0，原cater-ai-p4树tracked干净；仅收到交付，未验收/cherry-pick。报告19新测试、app680/7+config14、core566/5以及合成浏览器证据；全商业fixture回归待主树。确认批次offline输出未登记、计算输入/旧版本/歧义来源等需核实，见p4-review.md。
+实施source86738bb5c6af（原task_dd57d3f2ffa8/ctx_89c637efef79）被独审拒绝，未集成。独审source513b1db（task_b191a6ad094b/ctx_3fd0e3e087d3）已worker_done；报告/合成probes/browser证据在原cater-ai-p4-audit树reviews/p4-independent，原提交完整保留。协调者复跑全部六probe，7FAIL/1BLOCKED/1PASS，ignored runtime/ai-orchestration/p4-86738bb-coordinator-probes/保存。F2确认批次offline无产物追溯链、F1歧义500/F3旧版本错配及其余来源/计算/模板/前后差异等必须修；完整p4-review.md。
 
-独立DeepSeek审核task_b191a6ad094b / ctx_3fd0e3e087d3，terminal term_26b90619-222f-44e7-b359-b1d6ec55c423；new child /Users/nz/orca/workspaces/cater/cater-ai-p4-audit，branch Nicco915/cater-ai-p4-audit，exact base86738bb。仅可改reviews/p4-independent/**；完整任务书tasks/p4-independent-audit.md，protocol/current IDs写worker ignored runtime/ai-orchestration/p4-audit-current-task.md并已accepted读文件提示。派发后等待Orca唤醒，不poll；P5即使原DAG变ready也不得越过P4审核门禁。实施终端保留供具体返工，不重复拉起新实施树。
+已明确选择P4内补显式opt-in offline/unreleased追溯元数据登记，原CLI默认/正式状态/version/hold/outbox/mail权限不变，独立不可变run scope+严格所有权/原子发布。此为原P4.3范围，无业务/外发权限扩大，不推迟P5或降低验收；全部F1–F10须修，任务书tasks/p4-review1.md。
+
+当前实施返工task_01eb3abcf2df / ctx_81e820134108，在SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d、/Users/nz/orca/workspaces/cater/cater-ai-p4、Nicco915/cater-ai-p4、base86738bb；旧dispatch send为dispatch_inactive后创建明确follow-up，parent原P4、依赖P4/独审，未复用已完成IDs/reset。完整新protocol/task/audit报告appendix写worker ignored runtime/ai-orchestration/p4-review1-current-task.md，读文件提示accepted。独审term_26b90619-222f-44e7-b359-b1d6ec55c423保留供后续具体复审，不自行拉新实现树。P5 task_f97cb6249b87已显式blocked：待返工+独审+协调者验收释放。Gate A/B/C/P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
 
 ## 已完成worker与保留资源
 

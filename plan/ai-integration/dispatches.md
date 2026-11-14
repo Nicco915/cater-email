@@ -185,3 +185,12 @@ Orca创建显式child cater-ai-p4（identity wt2:local:494ae82d-9b6b-40bd-a438-a
 msg_2a67cdb8dea7收到实施86738bb正式worker_done；25files/4552insertions，source树干净。两次owned git stage/commit一次性权限菜单已核对范围后放行，无全局权限变化。报告与关键diff已读，P4尚未集成；完整回归与确认批次输出链仍待审核。p4-review.md保留当前concerns，不把19个新测试/旧路径浏览器截图当作完整mapped输出证明。
 
 新独审task_b191a6ad094b（依赖已交付P4 task）/ctx_3fd0e3e087d3，exact candidate86738bb，child cater-ai-p4-audit identity wt2:local:61053bda-b51d-493e-9777-43632836401f，branch Nicco915/cater-ai-p4-audit，term_26b90619-222f-44e7-b359-b1d6ec55c423，`dsh --profile dsh-tui`。manual dispatch injected=false，完整protocol/spec/current IDs写ignored runtime/ai-orchestration/p4-audit-current-task.md，初始短读文件提示accepted，request e95c8114-51d7-4202-a3d0-a7f9dfcf4582；DSH provider本身不报告turn_started，不重复发送。全原始回执仅主树ignored runtime/ai-orchestration/p4-audit-dispatch-receipt.json。审核严格只新增reviews/p4-independent，所有修复仍原DeepSeek实施树，P5继续逻辑阻断直到审核验收。
+
+
+## 2026-11-15 P4独审失败与原树返工
+
+msg_317819b8c5b2正式交付独审513b1db：P4不接受，1blocker+2high+6medium+1low，详细p4-review.md。协调者读报告/probes并复跑六probe，原失败结论完全复现（7FAIL/1BLOCKED/1PASS），原树和报告未修改。全部证据ignored runtime/ai-orchestration/p4-86738bb-coordinator-probes/。不集成业务或审核资产、不启动P5。
+
+已完成实施dispatch邮箱send返回dispatch_inactive/request5f7930ec-54e9-47f2-8649-9e042ae135a0，未反复重试/复用旧IDs。exact terminal screen5804f35b-6b3a-4e0a-8b90-5622ab9f3973证明原实施idle；新明确review follow-up task_01eb3abcf2df（parent原P4，deps原P4+独审）/ctx_81e820134108复用SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d与cater-ai-p4树。manual return-preamble/injectedfalse，完整任务书tasks/p4-review1.md+独审提交报告appendix写ignored p4-review1-current-task.md，初始短提示accepted/request725e0d88-d425-4ad0-9650-d993c3114eb2。原始dispatch回执ignored runtime/ai-orchestration/p4-review1-dispatch-receipt.json。P5 backend已blocked。
+
+协调者授权F2采用显式opt-in独立offline/unreleased trace catalog，保留现有offline默认契约/hold/正式任务状态/version/outbox/邮件权限；不授予业务采用/交付。所有F1–F10均须修及真实公共flow/browser证明，新计算全部输入结构化、旧历史如实partial。无用户新业务/外部选择，不需再问。等待Orca正式消息，不poll。
