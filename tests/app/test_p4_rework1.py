@@ -531,6 +531,37 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     assert "trace_registration" not in plain
     assert len(service.offline_trace.list_runs(task_id, 1)) == 1
 
+    # A failed run is still registered honestly (no artifacts); replaying the
+    # exact same report is idempotent and does not duplicate the catalog row.
+    def _fail(_request):
+        raise RuntimeError("synthetic browser-flow failure")
+
+    failed_runner = BatchOfflineRunner(config, process_job=_fail)
+    try:
+        failed_report = failed_runner.run_task(
+            task_id, tmp_path / "offline-failed", actor="tester",
+            register_trace=True)
+    finally:
+        failed_runner.close()
+    assert failed_report["status"] == "failed"
+    failed_run_id = failed_report["trace_registration"]["run_id"]
+    failed_dir = Path(tmp_path / "offline-failed")
+    failed_bytes = (failed_dir / "offline_report.json").read_bytes()
+    rows_before_replay = service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs")
+    boundary = service.offline_trace.boundary(task_id)
+    replay = service.offline_trace.register(
+        task_id=task_id, task_version=1, report=failed_report,
+        report_bytes=failed_bytes, response=None,
+        output_dir=failed_dir,
+        reference_payload=service.references.core_references(),
+        reference_version=service.references.reference_version(),
+        destination={"name": "法国", "alpha3": "FRA"},
+        boundary_before=boundary, boundary_after=boundary, actor="tester")
+    assert replay["id"] == failed_run_id
+    assert service.db.scalar(
+        "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
+
     # Changed report bytes are rejected with zero catalog publication.
     run_rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
     run_dir = service.offline_trace._run_dir(run["id"])
