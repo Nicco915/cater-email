@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -202,6 +203,123 @@ def out_of_scope_workbook_bytes(sentinel: str) -> bytes:
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
+
+
+FORBIDDEN_SCOPE_PARAMS = ("bundle", "allowed_source_ids",
+                        "allowed_region_ids", "plan_fingerprint",
+                        "plan_version")
+
+
+def import_two_sheet_kit(service, sentinel_a: str, sentinel_b: str):
+    """合成双 sheet kit 票：Invoice 授权票 + TicketB 越票哨兵。
+
+    真实 ``import_eml_bytes`` 入口；TicketB 真实进入 bundle，但服务端
+    plan/candidate 的授权对由后续 persisted-plan seed 控制。返回
+    ``(batch_id, plan, candidate_key)``。
+    """
+    import openpyxl
+    from helpers import make_mail
+    from test_mapping_freeze import kit_workbook_bytes
+
+    wb = openpyxl.load_workbook(io.BytesIO(kit_workbook_bytes()))
+    wb["Invoice"].cell(12, 20, sentinel_a)
+    ws_b = wb.create_sheet("TicketB")
+    ws_b.cell(1, 1, sentinel_b)
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    mail = make_mail(
+        sender="tester@example.com", subject="双sheet配件票",
+        text="见附件配件发票与箱单。",
+        attachments=(("two.xlsx", buffer.getvalue()),))
+    result = service.batches.import_eml_bytes(
+        mail, filename="two.eml", actor="auditor")
+    batch_id = result["batch"]["id"]
+    plan = result["plan"]
+    key = result["preview"]["candidates"][0]["candidate_id"]
+    return batch_id, plan, key
+
+
+def _refs_summary(candidate: dict) -> list[dict]:
+    return [{
+        "sha256": str(ref.get("sha256") or ""),
+        "sheets": sorted({str(r.get("sheet") or "") for r in
+                          (ref.get("regions") or []) if r.get("sheet")}),
+    } for ref in candidate.get("source_refs") or []]
+
+
+def seed_persisted_plan_regions(service, plan: dict, candidate_key: str, *,
+                                keep_sheets=None, empty: bool = False) -> dict:
+    """测试 fixture：把**已持久化** ``batch_plan_versions.preview_json``
+    的候选 (sha,sheet) 授权对收窄或清空，作为服务端权威 plan seed。
+
+    不修改 src/tests，不 mock ``authorized_ticket_scope``：后续 public
+    ID 入口仍从该持久 plan 走生产推导代码。返回 seed 描述（含 before/
+    after source_refs），供 verdict/报告复核来源范围。
+    """
+    plan_id = str(plan["id"])
+    row = service.batches.require_plan(plan_id)
+    preview = json.loads(str(row["preview_json"]))
+    candidate = next(
+        (c for c in preview.get("candidates", [])
+         if str(c.get("candidate_id")) == str(candidate_key)), None)
+    if candidate is None:
+        raise AssertionError(f"plan {plan_id} 缺候选 {candidate_key}")
+    before = _refs_summary(candidate)
+    keep = set(keep_sheets or ())
+    for ref in candidate.get("source_refs") or []:
+        if empty:
+            ref["regions"] = []
+        elif keep:
+            ref["regions"] = [r for r in (ref.get("regions") or [])
+                              if str(r.get("sheet") or "") in keep]
+    with service.db.transaction() as conn:
+        conn.execute(
+            "UPDATE batch_plan_versions SET preview_json = ? WHERE id = ?",
+            (json.dumps(preview, ensure_ascii=False, sort_keys=True), plan_id))
+    return {
+        "kind": "persisted_plan_empty" if empty
+        else "persisted_plan_narrowed",
+        "authority_source": "batch_plan_versions.preview_json (synthetic "
+                            "test fixture server-plan seed; production "
+                            "authorized_ticket_scope unchanged)",
+        "plan_id": plan_id, "candidate_key": str(candidate_key),
+        "keep_sheets": sorted(keep) if keep else [],
+        "refs_before": before, "refs_after": _refs_summary(candidate),
+    }
+
+
+def out_of_scope_ref(bundle, scope: dict, sheet: str) -> dict:
+    """从真实 bundle 取票域外指定 sheet 的 region/evidence 引用。"""
+    in_scope = set(scope.get("region_ids") or [])
+    for region in bundle.regions:
+        if region.region_id in in_scope:
+            continue
+        if str((region.locator or {}).get("sheet") or "") == sheet:
+            return {
+                "region_id": region.region_id,
+                "source_id": region.source_id,
+                "evidence_id": (region.cells[0].evidence_id
+                                if region.cells else None),
+                "sheet": sheet,
+            }
+    return {}
+
+
+def public_signature_info(method, forbidden=FORBIDDEN_SCOPE_PARAMS) -> dict:
+    """核对公共方法实际签名：禁用参数/任意 **kwargs 都不能接纳旧注入面。"""
+    try:
+        sig = inspect.signature(method)
+    except (TypeError, ValueError) as exc:
+        return {"checkable": False, "params": [], "var_kwargs": False,
+                "forbidden_present": [], "ok": False,
+                "error": f"{type(exc).__name__}: {exc}"[:300]}
+    params = list(sig.parameters)
+    var_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD
+                     for p in sig.parameters.values())
+    forbidden_present = [name for name in params if name in set(forbidden)]
+    return {"checkable": True, "params": params, "var_kwargs": var_kwargs,
+            "forbidden_present": forbidden_present,
+            "ok": not var_kwargs and not forbidden_present, "error": None}
 
 
 def verdict(case_id: str, **fields) -> dict:

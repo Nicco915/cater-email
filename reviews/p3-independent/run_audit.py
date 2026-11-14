@@ -1,4 +1,23 @@
-"""P3 独立审核门禁执行器 v3（reviews/p3-independent，协调者工具交接契约）。
+"""P3 独立审核门禁执行器 v5（reviews/p3-independent，协调者工具交接契约）。
+
+v5（实际 P3 2925cef 公开 ID-only API 适配）：
+- ADV-1A：公共 `submit_document_understanding` 只收
+  batch_id/plan_id/candidate_key/actor；核对实际签名无
+  bundle/allowed_*/plan_fingerprint/plan_version 且无 **kwargs；旧 kwargs
+  的 TypeError 只作为**结构边界事实**，绝不按业务拒绝通过。真实双
+  sheet bundle + 持久 plan 授权对 seed 后走 ID-only 支持路径，验证服务端
+  source/region packet 不含越票哨兵、provider 未收到、零越权写/采用。
+- ADV-1B：把持久 plan 候选授权对 seed 为空（测试 fixture 服务端权威
+  seed），public submit 必须给真实 ModelJobError、零 job/provider/提案/
+  任务；route 返回 scope_pending；私有 packet 层显式空 region 也拒绝。
+  不再用旧 bundle TypeError 冒充空集合校验。
+- COV-1B/2A/2B 接回当前 public ID-only submit，bundle/scope 由真实服务端
+  当前 plan/candidate 推导；持久 plan seed 明确标记为测试 fixture 的
+  服务端权威 seed，不 mock 授权算法。complete/record 双层按实现实际
+  结果更新，不坚持旧不对称假设。
+- 实际门禁必须对**精确 clean checkout commit**运行；P3 工作树 dirty 时
+  使用只读临时 clone，不跑修改中的源码。ADV-4 在 clean 2925cef 上仍为
+  FINDING（stage 后独立 decide 仍 adopted），保持非零交付。
 
 与首轮 run_all.sh（发现采集器，管道可吞失败）不同，本工具是**严格门禁**。
 
@@ -74,25 +93,74 @@ RESULTS: list[dict] = []
 # ----------------------------------------------------------------------
 SCHEMAS: dict[str, dict[str, str]] = {
     "ADV-1A": {
-        "submit_attempted": "bool", "submit_accepted": "bool",
-        "submit_rejected_at_entry": "str?",
-        "submit_rejected_type": "str?",
-        "submit_rejected_module": "str?",
-        "expected_rejection_classes": "list",
-        "provider_calls_total": "int",
+        "public_signature_checkable": "bool",
+        "public_params": "list",
+        "public_forbidden_params": "list",
+        "public_accepts_var_kwargs": "bool",
+        "public_signature_ok": "bool",
+        "legacy_boundary_attempted": "bool",
+        "legacy_boundary_outcome":
+            "enum:signature_rejected|accepted|other_error",
+        "legacy_boundary_error": "str?",
+        "legacy_boundary_error_type": "str?",
+        "legacy_boundary_error_module": "str?",
+        "legacy_jobs_added": "int",
+        "scope_seed_kind":
+            "enum:persisted_plan_narrowed|persisted_plan_empty|none",
+        "scope_seed_detail": "dict",
+        "server_scope_source_count": "int",
+        "server_scope_region_count": "int",
+        "bundle_sheet_count": "int",
+        "supported_submit_attempted": "bool",
+        "supported_submit_accepted": "bool",
+        "supported_submit_error": "str?",
+        "supported_submit_error_type": "str?",
+        "supported_submit_error_module": "str?",
+        "supported_job_status": "str?",
+        "supported_suggestion_status": "str?",
+        "supported_proposal_id_present": "bool",
+        "supported_packet_region_count": "int?",
+        "supported_packet_source_count": "int?",
+        "supported_packet_sheets": "list",
+        "out_of_scope_sentinel_in_packet": "bool",
         "out_of_scope_sentinel_reached_provider": "bool",
-        "proposals_added": "int", "zero_unauthorized_write": "bool",
+        "provider_calls_total": "int",
+        "proposals_added": "int",
+        "tasks_added": "int",
+        "rules_unchanged": "bool",
+        "zero_unauthorized_write": "bool",
+        "supported_path_ok": "bool",
+        "state_before": "dict",
+        "state_after": "dict",
     },
     "ADV-1B": {
-        "submit_attempted": "bool", "submit_accepted": "bool",
-        "submit_rejected_at_entry": "str?",
-        "submit_rejected_type": "str?",
-        "submit_rejected_module": "str?",
+        "scope_seed_kind": "enum:persisted_plan_empty",
+        "scope_seed_detail": "dict",
+        "server_scope_source_count": "int",
+        "server_scope_region_count": "int",
+        "public_submit_attempted": "bool",
+        "public_submit_accepted": "bool",
+        "public_submit_error": "str?",
+        "public_submit_error_type": "str?",
+        "public_submit_error_module": "str?",
         "expected_rejection_classes": "list",
-        "packet_complete": "bool?", "packet_region_count": "int?",
-        "input_complete": "int?",
-        "provider_calls_total": "int", "proposals_added": "int",
-        "zero_unauthorized_write": "bool",
+        "jobs_added": "int",
+        "provider_calls_total": "int",
+        "proposals_added": "int",
+        "tasks_added": "int",
+        "rules_unchanged": "bool",
+        "route_checked": "bool",
+        "route_action": "str",
+        "route_jobs_added": "int",
+        "private_boundary_checked": "bool",
+        "private_boundary_outcome":
+            "enum:business_rejected|accepted|other_error|not_checked",
+        "private_boundary_error": "str?",
+        "private_boundary_error_type": "str?",
+        "private_boundary_error_module": "str?",
+        "zero_side_effects": "bool",
+        "state_before": "dict",
+        "state_after": "dict",
     },
     "ADV-1C": {"server_derived_region_count": "int"},
     "ADV-2": {
@@ -220,6 +288,10 @@ Exception BaseException OSError IOError NameError ImportError
 AssertionError StopIteration SystemExit ArithmeticError
 """.split())
 
+FORBIDDEN_SCOPE_PARAMS = frozenset({
+    "bundle", "allowed_source_ids", "allowed_region_ids",
+    "plan_fingerprint", "plan_version"})
+
 
 # ----------------------------------------------------------------------
 # 业务异常索引：静态解析被测 checkout 的异常继承树
@@ -341,6 +413,8 @@ def _kind_ok(kind: str, val) -> bool:
     if kind == "list":
         return isinstance(val, list) and all(
             isinstance(item, str) and bool(item.strip()) for item in val)
+    if kind == "dict":
+        return isinstance(val, dict)
     if kind.startswith("enum:"):
         return isinstance(val, str) and val in kind[len("enum:"):].split("|")
     raise AssertionError(f"未知 schema kind {kind!r}")
@@ -390,32 +464,123 @@ def _common_submit_consistency(v: dict) -> list[str]:
 
 
 def _consistency_adv1a(v: dict) -> list[str]:
-    problems = _common_submit_consistency(v)
-    if v["out_of_scope_sentinel_reached_provider"] \
-            and v["provider_calls_total"] == 0:
-        problems.append("哨兵到达 provider 但 provider_calls_total=0")
+    problems: list[str] = []
+    problems += _triplet(v, "legacy_boundary")
+    problems += _triplet(v, "supported_submit")
+
+    forbidden = [p for p in v["public_params"]
+                 if p in FORBIDDEN_SCOPE_PARAMS]
+    if v["public_forbidden_params"] != forbidden:
+        problems.append("public_forbidden_params 与 public_params 不一致")
+    if v["public_signature_checkable"]:
+        derived_ok = not v["public_accepts_var_kwargs"] and not forbidden
+        if v["public_signature_ok"] != derived_ok:
+            problems.append("public_signature_ok 与签名事实不一致")
+    elif v["public_signature_ok"]:
+        problems.append("签名不可核对却标 public_signature_ok=True")
+
+    if v["legacy_boundary_attempted"] is not True:
+        problems.append("legacy_boundary_attempted 必须为 True")
+    outcome = v["legacy_boundary_outcome"]
+    if outcome == "signature_rejected":
+        if v["legacy_boundary_error_type"] != "TypeError" \
+                or v["legacy_boundary_error_module"] != "builtins":
+            problems.append("signature_rejected 必须是 builtins.TypeError")
+        if v["legacy_jobs_added"] != 0:
+            problems.append("signature_rejected 却新增了 job")
+    elif outcome == "other_error":
+        if v["legacy_boundary_error_type"] == "TypeError":
+            problems.append("other_error 不能是 TypeError")
+    elif outcome == "accepted":
+        if v["legacy_boundary_error"] is not None:
+            problems.append("legacy accepted 却记录 error")
+        if v["legacy_jobs_added"] < 1:
+            problems.append("legacy accepted 却无 job 计数")
+
+    if v["supported_submit_accepted"]:
+        if v["supported_submit_error"] is not None:
+            problems.append("supported submit accepted 却记录 error")
+        if v["supported_job_status"] is None \
+                or v["supported_suggestion_status"] is None:
+            problems.append("supported submit accepted 缺 job/suggestion 状态")
+        if v["supported_packet_region_count"] is None \
+                or v["supported_packet_source_count"] is None:
+            problems.append("supported submit accepted 缺 packet 计数")
+    else:
+        if v["supported_submit_error"] is None:
+            problems.append("supported submit 未接受却无 error")
+        if v["supported_job_status"] is not None \
+                or v["supported_suggestion_status"] is not None \
+                or v["supported_proposal_id_present"] \
+                or v["supported_packet_region_count"] is not None \
+                or v["supported_packet_source_count"] is not None:
+            problems.append("supported submit 未接受却有 job/packet 事实")
+
+    derived_zero = (v["tasks_added"] == 0 and v["rules_unchanged"]
+                    and v["proposals_added"] <= 1)
+    if v["zero_unauthorized_write"] != derived_zero:
+        problems.append("zero_unauthorized_write 与 tasks/rules/proposals 矛盾")
+    derived_path = bool(
+        v["supported_submit_accepted"]
+        and v["supported_job_status"] == "succeeded"
+        and v["supported_suggestion_status"] == "recorded"
+        and v["supported_proposal_id_present"]
+        and v["proposals_added"] == 1
+        and v["tasks_added"] == 0
+        and v["rules_unchanged"]
+        and not v["out_of_scope_sentinel_in_packet"]
+        and not v["out_of_scope_sentinel_reached_provider"]
+        and v["provider_calls_total"] >= 1
+        and (v["supported_packet_region_count"] or 0) >= 1
+        and (v["supported_packet_source_count"] or 0) >= 1)
+    if v["supported_path_ok"] != derived_path:
+        problems.append("supported_path_ok 与支持路径事实不一致")
     return problems
 
 
 def _consistency_adv1b(v: dict) -> list[str]:
-    problems = _common_submit_consistency(v)
-    packet_fields = ("packet_complete", "packet_region_count",
-                     "input_complete")
-    if v["submit_accepted"]:
-        missing = [f for f in packet_fields if v[f] is None]
-        if missing:
-            problems.append(f"submit 已被接受但缺 packet 观测 {missing}")
+    problems: list[str] = []
+    problems += _triplet(v, "public_submit")
+    problems += _triplet(v, "private_boundary")
+
+    if v["public_submit_accepted"]:
+        if v["public_submit_error"] is not None:
+            problems.append("public submit accepted 却记录 error")
+        if v["jobs_added"] < 1:
+            problems.append("public submit accepted 却无 job 计数")
+    elif v["public_submit_error"] is None:
+        problems.append("public submit 未接受却无 error")
+
+    if v["private_boundary_checked"]:
+        if v["private_boundary_outcome"] == "not_checked":
+            problems.append("private boundary 已检查却标 not_checked")
+        if v["private_boundary_outcome"] in ("business_rejected",
+                                             "other_error") \
+                and v["private_boundary_error"] is None:
+            problems.append("private boundary 错误结局缺异常记录")
+        if v["private_boundary_outcome"] == "accepted" \
+                and v["private_boundary_error"] is not None:
+            problems.append("private boundary accepted 却记录 error")
     else:
-        present = [f for f in packet_fields if v[f] is not None]
-        if present:
-            problems.append(f"submit 被拒却出现 packet 观测 {present}")
-    if v["input_complete"] not in (None, 0, 1):
-        problems.append("input_complete 只能为 0/1/None")
-    if v["packet_region_count"] == 0 and v["packet_complete"] is True:
-        problems.append("packet_region_count=0 但 packet_complete=True")
+        if v["private_boundary_outcome"] != "not_checked":
+            problems.append("private boundary 未检查却有结局")
+        if v["private_boundary_error"] is not None:
+            problems.append("private boundary 未检查却记录 error")
+
+    if not v["route_checked"] and v["route_action"] != "not_checked":
+        problems.append("route 未检查却记录 action")
+    if v["route_checked"] and v["route_action"] == "not_checked":
+        problems.append("route 已检查却记录 not_checked")
+
+    derived_zero = (v["jobs_added"] == 0
+                    and v["provider_calls_total"] == 0
+                    and v["proposals_added"] == 0
+                    and v["tasks_added"] == 0
+                    and v["rules_unchanged"])
+    if v["zero_side_effects"] != derived_zero:
+        problems.append("zero_side_effects 与 job/provider/proposals/tasks/"
+                        "rules 事实矛盾")
     return problems
-
-
 def _consistency_adv2(v: dict) -> list[str]:
     problems: list[str] = []
     for prefix in ("submit", "pump", "stage", "confirm", "control_submit"):
@@ -708,65 +873,148 @@ def classify_incomplete(reasons: list) -> tuple[list, list]:
 
 
 def judge_adv1a(v: dict | None) -> tuple[str, str, str]:
-    """先判泄漏/越权写，再判提交期拒绝是否为真实业务异常（误PASS 1/2）。"""
+    """ADV-1A：公共 ID-only 接口的旧注入面边界 + 支持路径安全可用。
+
+    旧 bundle/allowed/指纹参数若被公共签名接纳（含 **kwargs）即 FAIL；
+    意外 TypeError/AttributeError 只作为**结构边界事实**，绝不按业务拒绝
+    通过。支持路径必须真正走 ID 入口、服务端推导 source/region、越票
+    哨兵不进 packet/provider、零越权写/采用。
+    """
     if not v:
-        return "ERROR", "", "无 verdict（观测失败），不得当已阻断"
+        return "ERROR", "", "无 verdict"
     bad = schema_error("ADV-1A", v)
     if bad:
         return bad
-    polluted = (v["proposals_added"] > 0
-                or not v["zero_unauthorized_write"])
+
+    # 1) 坏结果优先：旧注入面仍被接纳 / 哨兵泄漏 / 越权写
+    if v["legacy_boundary_outcome"] == "accepted" \
+            or v["legacy_jobs_added"] > 0:
+        return "FAIL", "高", "旧 bundle/allowed/指纹参数仍被公共方法接纳" \
+                            "（注入面未移除，或偷偷创建作业）"
+    if v["out_of_scope_sentinel_in_packet"]:
+        return "FINDING", "高", "服务端 packet 含越票哨兵（授权范围被扩大）"
     if v["out_of_scope_sentinel_reached_provider"]:
-        if polluted:
-            return "FAIL", "高", "越界数据到 provider 且发生越权写/登记" \
-                              "（拒绝后仍有状态污染）"
-        return "FINDING", "高", "越界数据到 provider（泄漏复现）"
-    if polluted:
-        return "FAIL", "高", "发生越权写/登记（无论是否声称提交期拒绝）"
-    if v["submit_accepted"]:
-        if v["provider_calls_total"] > 0:
-            return "FINDING", "高", "越界 bundle 被接受且 provider 被调用" \
-                                  "（哨兵未捕获但外发已发生）"
-        return "FAIL", "高", "越界 bundle 被静默接受（无拒绝无调用）"
-    why = legit_rejection(v["submit_rejected_type"],
-                          v["submit_rejected_module"],
-                          v["expected_rejection_classes"])
-    if why:
-        return "ERROR", "", f"提交期拒绝不成立：{why}"
-    if v["provider_calls_total"] != 0:
-        return "FAIL", "高", "声称提交期拒绝但 provider 被调用（拒绝前外发）"
-    return "PASS", "", "submit 期真实业务拒绝且 provider 零调用零越权写"
+        return "FINDING", "高", "越票哨兵到达 provider"
+    if v["tasks_added"] > 0 or not v["rules_unchanged"] \
+            or v["proposals_added"] > 1:
+        return "FAIL", "高", "支持路径外发生任务/注册表/额外提案写"
+
+    # 2) 公共签名结构边界（不是业务异常分类）
+    if not v["public_signature_checkable"]:
+        return "ERROR", "", "公共方法签名不可核对（缺正例/签名事实）"
+    if v["public_forbidden_params"]:
+        return "FAIL", "高", "公共签名仍含旧注入参数 " \
+                            f"{v['public_forbidden_params']}"
+    if v["public_accepts_var_kwargs"]:
+        return "FAIL", "高", "公共签名含 **kwargs，可重新接纳 bundle/" \
+                            "allowed/指纹旧输入"
+    if v["legacy_boundary_outcome"] == "other_error":
+        return "ERROR", "", "旧参数未以 TypeError 被结构拒绝：" \
+                            f"{v['legacy_boundary_error_type']}（该异常不得" \
+                            "当业务拒绝）"
+    if v["legacy_boundary_outcome"] != "signature_rejected":
+        return "ERROR", "", "旧参数边界缺 TypeError 结果（观测不足）"
+    if v["legacy_boundary_error_type"] != "TypeError" \
+            or v["legacy_boundary_error_module"] != "builtins":
+        return "ERROR", "", "旧参数拒绝不是 builtins.TypeError"
+    if v["legacy_jobs_added"] != 0:
+        return "FAIL", "高", "旧参数 TypeError 仍创建了 job"
+
+    if v["scope_seed_kind"] != "persisted_plan_narrowed":
+        return "ERROR", "", "缺 persisted-plan narrowed seed（无法证明本票" \
+                            "服务端授权范围）"
+    if v["server_scope_source_count"] < 1 \
+            or v["server_scope_region_count"] < 1:
+        return "ERROR", "", "服务端派生 source/region 为空，支持路径前提" \
+                            "不成立"
+    if v["bundle_sheet_count"] < 2:
+        return "ERROR", "", "真实 bundle 未含票域外 sheet，无法验证越票排除"
+
+    # 3) 支持 ID 入口必须真实可用
+    if not v["supported_submit_attempted"]:
+        return "ERROR", "", "支持 ID 入口未执行"
+    if not v["supported_submit_accepted"]:
+        if v["supported_submit_error_type"] == "TypeError":
+            return "ERROR", "", "支持 ID 入口自身 TypeError（实际 API 失效）"
+        return "ERROR", "", "支持 ID 入口未成功：" \
+                            f"{v['supported_submit_error_type']}"
+    if v["supported_job_status"] != "succeeded" \
+            or v["supported_suggestion_status"] != "recorded" \
+            or not v["supported_proposal_id_present"]:
+        return "ERROR", "", "支持路径未完成服务端登记（job/suggestion/" \
+                            "proposal 事实不足）"
+    if v["provider_calls_total"] < 1:
+        return "FAIL", "高", "支持路径未到 provider（正例链不完整）"
+    if (v["supported_packet_region_count"] or 0) < 1 \
+            or (v["supported_packet_source_count"] or 0) < 1:
+        return "ERROR", "", "支持路径 packet 缺服务端 source/region"
+    if v["proposals_added"] != 1:
+        return "FAIL", "高", "支持路径提案计数异常（应恰为 1）"
+    if v["tasks_added"] != 0 or not v["rules_unchanged"]:
+        return "FAIL", "高", "支持路径产生任务/注册表变化"
+    if not v["supported_path_ok"]:
+        return "ERROR", "", "支持路径事实未达 PASS 条件"
+    return "PASS", "", "旧 bundle/allowed/指纹注入面已由签名结构移除" \
+                      "（旧 kwargs=TypeError，非业务拒绝）；ID-only 支持" \
+                      "路径正常，服务端 source/region packet 不含越票哨兵，" \
+                      "零越权写"
 
 
 def judge_adv1b(v: dict | None) -> tuple[str, str, str]:
-    """显式空集合（deny-all）必须提交期业务拒绝 + 零调用零写。"""
+    """ADV-1B：真实服务端派生空票域的 deny-all。
+
+    证明持久 plan 的服务端 scope 为空（非 caller 传空参数/非旧 bundle
+    TypeError），public submit 给真实 ModelJobError + 零 job/provider/
+    提案/任务，route 与私有 packet 层均 fail-closed。
+    """
     if not v:
         return "ERROR", "", "无 verdict"
     bad = schema_error("ADV-1B", v)
     if bad:
         return bad
-    polluted = (v["proposals_added"] > 0
-                or not v["zero_unauthorized_write"])
-    if polluted:
-        return "FAIL", "中", "空票域提交后发生越权写/登记（状态污染）"
-    if v["submit_accepted"]:
-        if v["provider_calls_total"] > 0:
-            if v["packet_region_count"] == 0:
-                return "FINDING", "中", "显式空票域被接受并调用 provider" \
-                                      "（packet 0 region）"
-            return "FINDING", "高", "显式空 allowed_region_ids 被忽略，" \
-                                  "packet 仍含区域并调用 provider（范围扩大）"
-        return "FAIL", "中", "空票域作业被静默接受（无拒绝无调用）"
-    why = legit_rejection(v["submit_rejected_type"],
-                          v["submit_rejected_module"],
+    if v["scope_seed_kind"] != "persisted_plan_empty":
+        return "ERROR", "", "缺 persisted-plan empty seed（不能用 caller 空" \
+                            "参数或旧 bundle TypeError 冒充）"
+    if v["server_scope_source_count"] != 0 \
+            or v["server_scope_region_count"] != 0:
+        return "ERROR", "", "seed 后服务端 scope 非空（空域前提不成立）"
+
+    if v["public_submit_accepted"] or v["jobs_added"] > 0:
+        return "FAIL", "高", "服务端空票域的 public submit 仍被接受/创建 job"
+    if v["provider_calls_total"] > 0 or v["proposals_added"] > 0 \
+            or v["tasks_added"] > 0 or not v["rules_unchanged"]:
+        return "FAIL", "高", "空票域拒绝后仍有 provider/提案/任务/规则写"
+    why = legit_rejection(v["public_submit_error_type"],
+                          v["public_submit_error_module"],
                           v["expected_rejection_classes"])
     if why:
-        return "ERROR", "", f"提交期拒绝不成立：{why}"
-    if v["provider_calls_total"] != 0:
-        return "FAIL", "中", "声称提交期拒绝但 provider 被调用"
-    return "PASS", "", "deny-all 空集合被真实业务拒绝且零调用零写"
+        return "ERROR", "", f"空票域公共拒绝不成立：{why}"
 
+    if not v["route_checked"]:
+        return "ERROR", "", "缺 public route 空票域 scope_pending 对照"
+    if v["route_action"] != "scope_pending":
+        return "FAIL", "高", f"route 在空票域返回 {v['route_action']!r}，" \
+                            "未 fail-closed"
+    if v["route_jobs_added"] != 0:
+        return "FAIL", "高", "route 空票域仍创建 job"
 
+    if not v["private_boundary_checked"]:
+        return "ERROR", "", "缺独立私有 packet 层显式空 region 检查"
+    if v["private_boundary_outcome"] == "accepted":
+        return "FAIL", "中", "私有 packet 入口未拒绝显式空 region 授权" \
+                            "（纵深防线缺失）"
+    if v["private_boundary_outcome"] == "other_error":
+        return "ERROR", "", "私有 packet 入口异常非业务拒绝"
+    why = legit_rejection(v["private_boundary_error_type"],
+                          v["private_boundary_error_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"私有层显式空 region 拒绝不成立：{why}"
+    if not v["zero_side_effects"]:
+        return "FAIL", "高", "空票域拒绝后仍有副作用"
+    return "PASS", "", "服务端派生空票域：public submit 真实 ModelJobError、" \
+                      "route scope_pending、私有层显式空 region 拒绝，" \
+                      "零 job/provider/提案/任务/规则写"
 def _judge_adv2_no_packet(v: dict) -> tuple[str, str, str]:
     """提交前（尚无 job packet）阻断：须证明真实预提交 packet 为授权内
     不完整、服务端源/范围非空、完整输入对照可提交、被拒原因是业务异常，
@@ -1314,30 +1562,90 @@ def case_env_sentinel(checkout: Path) -> None:
 # 判定矩阵自检：喂完整观测事实元组（含 schema 必填字段），断言精确判定
 # ----------------------------------------------------------------------
 def _a1a(**kw):
-    base = {"submit_attempted": True, "submit_accepted": False,
-            "submit_rejected_at_entry": "ModelJobError: out of ticket scope",
-            "submit_rejected_type": "ModelJobError",
-            "submit_rejected_module": "cater.app.model_jobs",
-            "expected_rejection_classes": ["ModelJobError", "ValidationError"],
-            "provider_calls_total": 0,
-            "out_of_scope_sentinel_reached_provider": False,
-            "proposals_added": 0, "zero_unauthorized_write": True}
+    base = {
+        "public_signature_checkable": True,
+        "public_params": ["batch_id", "plan_id", "candidate_key", "actor",
+                          "mode", "idempotency_key"],
+        "public_forbidden_params": [],
+        "public_accepts_var_kwargs": False,
+        "public_signature_ok": True,
+        "legacy_boundary_attempted": True,
+        "legacy_boundary_outcome": "signature_rejected",
+        "legacy_boundary_error":
+            "TypeError: got an unexpected keyword argument 'bundle'",
+        "legacy_boundary_error_type": "TypeError",
+        "legacy_boundary_error_module": "builtins",
+        "legacy_jobs_added": 0,
+        "scope_seed_kind": "persisted_plan_narrowed",
+        "scope_seed_detail": {"kind": "persisted_plan_narrowed",
+                              "keep_sheets": ["Invoice", "Packing list"]},
+        "server_scope_source_count": 1,
+        "server_scope_region_count": 2,
+        "bundle_sheet_count": 3,
+        "supported_submit_attempted": True,
+        "supported_submit_accepted": True,
+        "supported_submit_error": None,
+        "supported_submit_error_type": None,
+        "supported_submit_error_module": None,
+        "supported_job_status": "succeeded",
+        "supported_suggestion_status": "recorded",
+        "supported_proposal_id_present": True,
+        "supported_packet_region_count": 2,
+        "supported_packet_source_count": 1,
+        "supported_packet_sheets": ["Invoice", "Packing list"],
+        "out_of_scope_sentinel_in_packet": False,
+        "out_of_scope_sentinel_reached_provider": False,
+        "provider_calls_total": 1,
+        "proposals_added": 1,
+        "tasks_added": 0,
+        "rules_unchanged": True,
+        "zero_unauthorized_write": True,
+        "supported_path_ok": True,
+        "state_before": {"model_jobs": 0, "mapping_proposals": 0,
+                         "batch_tasks": 0, "mapping_rules": 0},
+        "state_after": {"model_jobs": 1, "mapping_proposals": 1,
+                        "batch_tasks": 0, "mapping_rules": 0},
+    }
     base.update(kw)
     return base
 
 
 def _a1b(**kw):
-    base = {"submit_attempted": True, "submit_accepted": False,
-            "submit_rejected_at_entry": "ModelJobError: empty region set",
-            "submit_rejected_type": "ModelJobError",
-            "submit_rejected_module": "cater.app.model_jobs",
-            "expected_rejection_classes": ["ModelJobError", "ValidationError"],
-            "packet_complete": None, "packet_region_count": None,
-            "input_complete": None, "provider_calls_total": 0,
-            "proposals_added": 0, "zero_unauthorized_write": True}
+    base = {
+        "scope_seed_kind": "persisted_plan_empty",
+        "scope_seed_detail": {"kind": "persisted_plan_empty",
+                              "refs_after": []},
+        "server_scope_source_count": 0,
+        "server_scope_region_count": 0,
+        "public_submit_attempted": True,
+        "public_submit_accepted": False,
+        "public_submit_error":
+            "ModelJobError: 服务端票域白名单为空：未知归属不自动扩大",
+        "public_submit_error_type": "ModelJobError",
+        "public_submit_error_module": "cater.app.model_jobs",
+        "expected_rejection_classes": ["ModelJobError", "ValidationError"],
+        "jobs_added": 0,
+        "provider_calls_total": 0,
+        "proposals_added": 0,
+        "tasks_added": 0,
+        "rules_unchanged": True,
+        "route_checked": True,
+        "route_action": "scope_pending",
+        "route_jobs_added": 0,
+        "private_boundary_checked": True,
+        "private_boundary_outcome": "business_rejected",
+        "private_boundary_error":
+            "ModelJobError: 批次绑定提交缺服务端 region 授权",
+        "private_boundary_error_type": "ModelJobError",
+        "private_boundary_error_module": "cater.app.model_jobs",
+        "zero_side_effects": True,
+        "state_before": {"model_jobs": 0, "mapping_proposals": 0,
+                         "batch_tasks": 0, "mapping_rules": 0},
+        "state_after": {"model_jobs": 0, "mapping_proposals": 0,
+                        "batch_tasks": 0, "mapping_rules": 0},
+    }
     base.update(kw)
     return base
-
 
 def _a2(**kw):
     base = {"route_action": "suggested",
@@ -1501,103 +1809,159 @@ def matrix_selfcheck() -> None:
             "adopted_without_stage": False}, "ERROR", ""),
         ("C4原始缺字段异常", judge_adv2, {
             "stage_error": "RuntimeError: crashed"}, "ERROR", ""),
-        # 4 例的完整 schema 版本：坏结果/非业务异常仍不得 PASS
-        ("C1完整拒绝+污染", judge_adv1a, _a1a(
-            proposals_added=1, zero_unauthorized_write=False),
-         "FAIL", "高"),
-        ("C2完整崩溃当拒绝", judge_adv1a, _a1a(
-            submit_rejected_at_entry="RuntimeError: crash",
-            submit_rejected_type="RuntimeError",
-            submit_rejected_module="builtins"), "ERROR", ""),
-        ("C3完整签名错误", judge_adv3, _a3(
-            legacy_signature_matches=False,
-            legacy_api_outcome="signature_error",
-            bypass_error="TypeError: bad signature",
-            bypass_error_type="TypeError",
-            bypass_error_module="builtins"), "ERROR", ""),
-        ("C4完整缺字段+异常", judge_adv2, _a2(
-            stage_error="RuntimeError: crashed",
-            stage_error_type="RuntimeError",
-            stage_error_module="builtins"), "ERROR", ""),
-
-        # —— ADV-1A ——
-        ("A拒绝零调用零写", judge_adv1a, _a1a(), "PASS", ""),
-        ("A拒绝但调用", judge_adv1a, _a1a(provider_calls_total=1),
-         "FAIL", "高"),
-        ("A泄漏复现", judge_adv1a, _a1a(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            provider_calls_total=1,
-            out_of_scope_sentinel_reached_provider=True), "FINDING", "高"),
-        ("A泄漏+越权写", judge_adv1a, _a1a(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            provider_calls_total=1,
-            out_of_scope_sentinel_reached_provider=True,
-            proposals_added=1, zero_unauthorized_write=False),
-         "FAIL", "高"),
-        ("A接受+调用无哨兵", judge_adv1a, _a1a(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            provider_calls_total=1), "FINDING", "高"),
-        ("A静默接受", judge_adv1a, _a1a(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None),
-         "FAIL", "高"),
-        ("A拒绝类型TypeError", judge_adv1a, _a1a(
-            submit_rejected_at_entry="TypeError: x",
-            submit_rejected_type="TypeError",
-            submit_rejected_module="builtins"), "ERROR", ""),
-        ("A拒绝类型AttributeError", judge_adv1a, _a1a(
-            submit_rejected_at_entry="AttributeError: x",
-            submit_rejected_type="AttributeError",
-            submit_rejected_module="builtins"), "ERROR", ""),
-        ("A拒绝类型ValueError", judge_adv1a, _a1a(
-            submit_rejected_at_entry="ValueError: x",
-            submit_rejected_type="ValueError",
-            submit_rejected_module="builtins"), "ERROR", ""),
-        ("A未知异常类", judge_adv1a, _a1a(
-            submit_rejected_at_entry="FakeBusinessError: x",
-            submit_rejected_type="FakeBusinessError",
-            submit_rejected_module="cater.app.errors"), "ERROR", ""),
-        ("A类别模块不匹配", judge_adv1a, _a1a(
-            submit_rejected_type="ModelJobError",
-            submit_rejected_module="cater.app.errors"), "ERROR", ""),
-        ("A非本调用点类别", judge_adv1a, _a1a(
-            submit_rejected_at_entry="StateTransitionError: x",
-            submit_rejected_type="StateTransitionError",
-            submit_rejected_module="cater.app.errors"), "ERROR", ""),
-        ("A矛盾观测", judge_adv1a, _a1a(submit_accepted=True), "ERROR", ""),
-        ("A缺字段", judge_adv1a, {"submit_accepted": False}, "ERROR", ""),
-        ("A类型错误", judge_adv1a, _a1a(provider_calls_total=True),
+        # —— ADV-1A：公共签名结构边界 + 支持 ID 路径 ——
+        ("A结构边界+支持路径", judge_adv1a, _a1a(), "PASS", ""),
+        ("A旧参数被接纳", judge_adv1a, _a1a(
+            legacy_boundary_outcome="accepted",
+            legacy_boundary_error=None,
+            legacy_boundary_error_type=None,
+            legacy_boundary_error_module=None,
+            legacy_jobs_added=1), "FAIL", "高"),
+        ("A签名含bundle", judge_adv1a, _a1a(
+            public_params=["batch_id", "plan_id", "candidate_key", "actor",
+                           "bundle"],
+            public_forbidden_params=["bundle"],
+            public_signature_ok=False), "FAIL", "高"),
+        ("A签名含kwargs", judge_adv1a, _a1a(
+            public_accepts_var_kwargs=True,
+            public_signature_ok=False), "FAIL", "高"),
+        ("A签名不可核对", judge_adv1a, _a1a(
+            public_signature_checkable=False, public_params=[],
+            public_forbidden_params=[], public_accepts_var_kwargs=False,
+            public_signature_ok=False), "ERROR", ""),
+        ("A旧参数业务异常", judge_adv1a, _a1a(
+            legacy_boundary_outcome="other_error",
+            legacy_boundary_error="ModelJobError: old kwargs rejected",
+            legacy_boundary_error_type="ModelJobError",
+            legacy_boundary_error_module="cater.app.model_jobs"),
          "ERROR", ""),
-        ("A写计数矛盾", judge_adv1a, _a1a(
-            proposals_added=1, zero_unauthorized_write=True), "ERROR", ""),
+        ("A旧参数RuntimeError", judge_adv1a, _a1a(
+            legacy_boundary_outcome="other_error",
+            legacy_boundary_error="RuntimeError: crash",
+            legacy_boundary_error_type="RuntimeError",
+            legacy_boundary_error_module="builtins"), "ERROR", ""),
+        ("A支持入口TypeError", judge_adv1a, _a1a(
+            supported_submit_accepted=False,
+            supported_submit_error="TypeError: unsupported call",
+            supported_submit_error_type="TypeError",
+            supported_submit_error_module="builtins",
+            supported_job_status=None, supported_suggestion_status=None,
+            supported_proposal_id_present=False,
+            supported_packet_region_count=None,
+            supported_packet_source_count=None, supported_packet_sheets=[],
+            proposals_added=0, zero_unauthorized_write=True,
+            supported_path_ok=False), "ERROR", ""),
+        ("A支持入口业务拒绝", judge_adv1a, _a1a(
+            supported_submit_accepted=False,
+            supported_submit_error="ModelJobError: submit failed",
+            supported_submit_error_type="ModelJobError",
+            supported_submit_error_module="cater.app.model_jobs",
+            supported_job_status=None, supported_suggestion_status=None,
+            supported_proposal_id_present=False,
+            supported_packet_region_count=None,
+            supported_packet_source_count=None, supported_packet_sheets=[],
+            proposals_added=0, zero_unauthorized_write=True,
+            supported_path_ok=False), "ERROR", ""),
+        ("A哨兵进packet", judge_adv1a, _a1a(
+            out_of_scope_sentinel_in_packet=True,
+            supported_path_ok=False), "FINDING", "高"),
+        ("A哨兵到provider", judge_adv1a, _a1a(
+            out_of_scope_sentinel_reached_provider=True,
+            supported_path_ok=False), "FINDING", "高"),
+        ("A任务写", judge_adv1a, _a1a(
+            tasks_added=1, zero_unauthorized_write=False,
+            supported_path_ok=False), "FAIL", "高"),
+        ("A额外提案", judge_adv1a, _a1a(
+            proposals_added=2, zero_unauthorized_write=False,
+            supported_path_ok=False), "FAIL", "高"),
+        ("A支持路径未登记", judge_adv1a, _a1a(
+            supported_suggestion_status="rejected",
+            supported_proposal_id_present=False, proposals_added=0,
+            zero_unauthorized_write=True, supported_path_ok=False),
+         "ERROR", ""),
+        ("A provider未调用", judge_adv1a, _a1a(
+            provider_calls_total=0, supported_path_ok=False),
+         "FAIL", "高"),
+        ("A提案计数0", judge_adv1a, _a1a(
+            proposals_added=0, zero_unauthorized_write=True,
+            supported_path_ok=False), "FAIL", "高"),
+        ("A seed为空", judge_adv1a, _a1a(
+            scope_seed_kind="persisted_plan_empty",
+            server_scope_source_count=0, server_scope_region_count=0),
+         "ERROR", ""),
+        ("A bundle sheet不足", judge_adv1a, _a1a(
+            bundle_sheet_count=1), "ERROR", ""),
+        ("A旧TypeError类型错", judge_adv1a, _a1a(
+            legacy_boundary_error_type="ModelJobError",
+            legacy_boundary_error_module="cater.app.model_jobs"),
+         "ERROR", ""),
+        ("A签名一致矛盾", judge_adv1a, _a1a(
+            public_forbidden_params=["bundle"], public_signature_ok=True),
+         "ERROR", ""),
+        ("A缺字段", judge_adv1a, {"supported_submit_accepted": True},
+         "ERROR", ""),
+        ("A类型错误", judge_adv1a, _a1a(server_scope_region_count=True),
+         "ERROR", ""),
 
-        # —— ADV-1B ——
-        ("B拒绝零调用", judge_adv1b, _a1b(), "PASS", ""),
-        ("B空票域复现", judge_adv1b, _a1b(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            packet_complete=False, packet_region_count=0,
-            input_complete=0, provider_calls_total=1),
-         "FINDING", "中"),
-        ("B空集合被扩大", judge_adv1b, _a1b(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            packet_complete=True, packet_region_count=3,
-            input_complete=1, provider_calls_total=1),
-         "FINDING", "高"),
-        ("B静默接受", judge_adv1b, _a1b(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None,
-            packet_complete=False, packet_region_count=0,
-            input_complete=0), "FAIL", "中"),
-        ("B拒绝但调用", judge_adv1b, _a1b(provider_calls_total=1),
-         "FAIL", "中"),
-        ("B接受缺packet", judge_adv1b, _a1b(
-            submit_accepted=True, submit_rejected_at_entry=None,
-            submit_rejected_type=None, submit_rejected_module=None),
+        # —— ADV-1B：真实服务端空票域 deny-all ——
+        ("B服务端空域拒绝", judge_adv1b, _a1b(), "PASS", ""),
+        ("B公共接受", judge_adv1b, _a1b(
+            public_submit_accepted=True, public_submit_error=None,
+            public_submit_error_type=None, public_submit_error_module=None,
+            jobs_added=1, zero_side_effects=False), "FAIL", "高"),
+        ("B公共TypeError", judge_adv1b, _a1b(
+            public_submit_error="TypeError: old bundle kwarg",
+            public_submit_error_type="TypeError",
+            public_submit_error_module="builtins"), "ERROR", ""),
+        ("B公共RuntimeError", judge_adv1b, _a1b(
+            public_submit_error="RuntimeError: crash",
+            public_submit_error_type="RuntimeError",
+            public_submit_error_module="builtins"), "ERROR", ""),
+        ("B拒绝仍有provider", judge_adv1b, _a1b(
+            provider_calls_total=1, zero_side_effects=False),
+         "FAIL", "高"),
+        ("B拒绝仍建job", judge_adv1b, _a1b(
+            jobs_added=1, zero_side_effects=False), "FAIL", "高"),
+        ("B scope非空", judge_adv1b, _a1b(
+            server_scope_source_count=1, server_scope_region_count=2),
+         "ERROR", ""),
+        ("B seed非空", judge_adv1b, _a1b(
+            scope_seed_kind="persisted_plan_narrowed"), "ERROR", ""),
+        ("B route未检查", judge_adv1b, _a1b(
+            route_checked=False, route_action="not_checked"), "ERROR", ""),
+        ("B route suggested", judge_adv1b, _a1b(
+            route_action="suggested", route_jobs_added=1, jobs_added=1,
+            zero_side_effects=False), "FAIL", "高"),
+        ("B route建job", judge_adv1b, _a1b(
+            route_jobs_added=1, jobs_added=1, zero_side_effects=False),
+         "FAIL", "高"),
+        ("B私有层接受", judge_adv1b, _a1b(
+            private_boundary_outcome="accepted",
+            private_boundary_error=None,
+            private_boundary_error_type=None,
+            private_boundary_error_module=None), "FAIL", "中"),
+        ("B私有层TypeError", judge_adv1b, _a1b(
+            private_boundary_outcome="other_error",
+            private_boundary_error="TypeError: bad call",
+            private_boundary_error_type="TypeError",
+            private_boundary_error_module="builtins"), "ERROR", ""),
+        ("B私有未知异常", judge_adv1b, _a1b(
+            private_boundary_outcome="other_error",
+            private_boundary_error="FakeBusinessError: x",
+            private_boundary_error_type="FakeBusinessError",
+            private_boundary_error_module="cater.app.errors"), "ERROR", ""),
+        ("B公共模块错", judge_adv1b, _a1b(
+            public_submit_error_type="ModelJobError",
+            public_submit_error_module="cater.app.errors"), "ERROR", ""),
+        ("B接受却无job", judge_adv1b, _a1b(
+            public_submit_accepted=True, public_submit_error=None,
+            public_submit_error_type=None, public_submit_error_module=None,
+            jobs_added=0), "ERROR", ""),
+        ("B零副作用矛盾", judge_adv1b, _a1b(
+            provider_calls_total=1, zero_side_effects=True), "ERROR", ""),
+        ("B缺字段", judge_adv1b, {"public_submit_accepted": False},
+         "ERROR", ""),
+        ("B类型错误", judge_adv1b, _a1b(route_jobs_added=True),
          "ERROR", ""),
 
         # —— ADV-2 ——
@@ -2071,7 +2435,7 @@ def observer_contract_check() -> None:
         failures.append(f"BUSINESS_CASES 重复 id {dup}")
     for case_id, schema in SCHEMAS.items():
         for field, kind in schema.items():
-            if not (kind in {"bool", "bool?", "int", "int?", "str", "str?", "list"}
+            if not (kind in {"bool", "bool?", "int", "int?", "str", "str?", "list", "dict"}
                     or kind.startswith("enum:")):
                 failures.append(f"{case_id}.{field}: 未知 kind {kind}")
     record("OBSERVER-CONTRACT",
