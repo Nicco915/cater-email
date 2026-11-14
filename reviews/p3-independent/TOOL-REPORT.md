@@ -3,8 +3,9 @@
 - **任务契约**：`/Users/nz/Downloads/cater/plan/ai-integration/tasks/p3-audit-tool-handoff.md`
   （含 d2fe5e1 初审 4 例误 PASS 的最终修正要求）。
 - **参考模板（只读）**：主树 `reviews/p2-independent/run_audit.py`。
-- **本版工具修正提交**：`34f82e0`（`Fix P3 audit gate: typed observations and
-  verified business rejections`），只改 `reviews/p3-independent/`。
+- **本版工具修正提交**：`34f82e0`（typed observations / verified business
+  rejections）与 `7ecf6a0`（ADV-4 写归因、pump 故障判定顺序加固），均只改
+  `reviews/p3-independent/`。
 - **历史保留**：`REPORT.md`、`evidence/`、`results-9b8-business.json` 为
   9b8c576 首轮审核历史，未改写；本报告不将其改写成修复后 PASS。
 - **范围**：未改 `src/`、`tests/`、迁移/模板、`docs/testing-and-production.md`；
@@ -27,7 +28,7 @@
 2. **真实异常类/模块**记录与 checkout 异常继承树核对；
 3. **先坏结果、再合法阻断**的判定顺序；
 4. 四个 ADV 观察器全部重写为 typed facts + 前后状态；
-5. 新增 83 个判定矩阵场景与 11 条观察器静态契约检查。
+5. 新增 85 个判定矩阵场景与 11 条观察器静态契约检查。
 
 ## 二、强制观测 schema 与类型纪律
 
@@ -144,7 +145,7 @@ rules、proposal status/stage 事件等）与 `api_context`，便于复核。
 - **ENV-SENTINEL PASS**：父进程注入 CATER_* 毒值 + case 目录毒 `.env`
   （`CATER_IMAP_PASSWORD=LOCAL_POISON`）下，公共 CLI `ai status` 离线
   rc=0；子进程回显仅 `['CATER_ENV_FILE']`，无凭据泄露。
-- **MATRIX-CHECK PASS（83/83）**：含初审 4 例原始残缺输入均 ERROR；
+- **MATRIX-CHECK PASS（85/85）**：含初审 4 例原始残缺输入均 ERROR；
   完整版拒绝+污染=FAIL；RuntimeError/TypeError/AttributeError/ValueError/
   未知类=ERROR；越权写/采用/交付先判；缺字段/类型错误=ERROR；
   ADV-2 四拒绝点、隐私排除误阻断、完整 packet 过度拒绝；ADV-3 签名/
@@ -155,7 +156,7 @@ rules、proposal status/stage 事件等）与 `api_context`，便于复核。
 - **TOOL-CHECK PASS**：exit1 无 verdict、超时、坏 JSON、重复 case、
   缺 case 标识一律 ERROR；缺/重/未知 case 清单核对生效；合法 verdict
   不误伤。
-- 结果 JSON 记录：`checkout_head=34f82e0`（自检时工具修正提交）、
+- 结果 JSON 记录：`checkout_head=7ecf6a0`（自检时工具修正提交）、
   `business_code_commit=acb42b2`、src/tests 均 clean、src 与 9b8c576
   逐字节一致、`src_digest_32`、`tests_app_digest_32`、审核脚本
   sha256_16、`audit_assets_dirty=false`（快照时）。
@@ -236,7 +237,7 @@ python reviews/p3-independent/run_audit.py \
 
 ## 十一、结论声明
 
-- 工具自检（ENV-SENTINEL、83 例判定矩阵、观察器契约、工具错误注入）
+- 工具自检（ENV-SENTINEL、85 例判定矩阵、观察器契约、工具错误注入）
   全部 PASS；4 例初审误 PASS 输入已回归为 ERROR/FAIL。
 - 工具只是门禁：**P3 业务仍未通过**；ADV-1A/1B/2/3/4 在未修复基线上
   仍为 FINDING，修复归原实现者，本审核不修业务代码。
