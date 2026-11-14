@@ -68,12 +68,15 @@ upgrade"路径。
   选队；acquire 在 **BEGIN IMMEDIATE 取得写锁之后**再读 `tx_now`（容量
   只计存活租约、候选选择、租约起算、事件时间），候选解码/版本判定后
   **认领 UPDATE 前重读 `claim_now`**（deadline 等号即过期，绝不认领）；
-  provider 调用前再读并复核 lease/deadline/mode/代次/版本；complete/
-  fail/reject/cancel 在提交事务**取得锁之后**重读终判时刻，锁后仍有
-  授权判定/序列化/哈希等耗时工作时，**最终写入前再读 `guard_now`**，
-  SQL 守卫与时间戳用最后时刻。验证、等待事务锁期间推进的时间绝不被
-  旧 now 掩盖；`pump(now=...)` 仅是测试/回放用的“从该时刻起按真实单调
-  时间前进”的模拟时钟，生产路径不固定入口时间；
+  provider 调用边界（P3 final-boundary§2）：先完成所有可能耗时的
+  授权/版本/源复核，再读最新作业核对 status/token/owner，最后才取真实
+  `call_now` 核对 lease/deadline（等号过期）；慢检查绝不排在最终时效
+  核对之后。complete/fail/reject/cancel 在提交事务**取得锁之后**重读
+  终判时刻，锁后仍有授权判定/序列化/哈希等耗时工作时，**最终写入前
+  再读 `guard_now`**，SQL 守卫与时间戳用最后时刻。验证、等待事务锁
+  期间推进的时间绝不被旧 now 掩盖；`pump(now=...)` 仅是测试/回放用
+  的“从该时刻起按真实单调时间前进”的模拟时钟，生产路径不固定入口
+  时间；
 - **恢复**：只回收 `lease_expires_at <= now` 的租约（等号即过期），绝不抢夺存活
   进程（额度计数/候选选择/认领全在单事务内，跨进程并发也不超
   `max_running`）；restart recovery 不调用 provider；
@@ -179,6 +182,13 @@ rowcount 必须为 1）→ 事件，整体提交或整体回滚。`rowcount=0`
   提案，staged 产物**绝不落在非 pending 行**；rowcount=0 重读状态，
   非 pending 显式拒绝（不把竞态误当幂等成功），同上下文且仍 pending
   才幂等返回同一块；
+- **stage 最终权威窗口（P3 final-boundary§1）**：构块前的 adoption
+  检查只是预检；取得 stage 写锁后、写入前必须事务内重读提案
+  status/绑定/digest、来源作业 lineage/状态、ai.mode 授权代次、作业
+  原始请求版本、批次当前 plan 与 fingerprint。构块期间 off/off→
+  assisted 或 profile/minimizer 漂移一律零 stage/context/block，只在
+  事务外补 reject 审计（绝不写 stage 成功事件）；合法 stage→confirm、
+  决定竞争 CAS 与已确认冻结重试不变；
 - **唯一采用路径是 confirm 事务**：`finalize_proposal(adopted=True)`
   公开旁路已封闭（显式拒绝并提示走 `batch-confirm --staged`）；
   `adopted=False`（显式拒绝）保留可审计；

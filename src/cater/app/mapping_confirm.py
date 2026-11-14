@@ -682,52 +682,71 @@ class MappingConfirmationService:
             raise
         validation = block.pop("_validation")
 
-        # 首次 stage 原子发布：context+块+验证+资产清单同一事务写入。
-        # ADV-4：UPDATE 带 status='pending' 条件——块构建（重提源+全量
-        # 重验证）耗时窗口内被并发决定的提案，staged 产物绝不落在
-        # 非 pending 行上；rowcount=0 时重读状态，非 pending 显式拒绝
-        # （绝不把竞态误当幂等成功），同上下文且仍 pending 才幂等返回。
+        # 首次 stage 原子发布：**取得写锁后、写入前**再做一次最终权威
+        # 复核——昂贵构块前的 adoption 检查只作预检；构块期间可能发生
+        # mode off/off→assisted（代次撤销）或 profile/minimizer 等版本
+        # 漂移，旧 block 绝不能写入。复核失败零 stage/context/block/
+        # stage 事件，仅在事务外补 reject 审计。
+        authority_error = None
         with self.db.transaction() as conn:
-            cursor = conn.execute(
-                """
-                UPDATE mapping_proposals
-                   SET staged_context_json = ?, frozen_block_json = ?,
-                       validation_json = ?, source_manifest_json = ?
-                 WHERE proposal_id = ? AND staged_context_json IS NULL
-                       AND status = 'pending'
-                """,
-                (json.dumps(staged_context, ensure_ascii=False,
-                            sort_keys=True, default=str),
-                 json.dumps(block, ensure_ascii=False, sort_keys=True),
-                 json.dumps(validation, ensure_ascii=False, sort_keys=True,
-                            default=str),
-                 json.dumps(sorted(scope["manifest"]), ensure_ascii=False),
-                 proposal_id),
-            )
-            if cursor.rowcount != 1:
-                fresh = self.proposal_store.get_proposal(proposal_id)
-                if fresh is not None and fresh.get("status") != "pending":
+            authority_error = self._stage_final_authority_error(
+                conn, proposal_id=proposal_id, plan=plan, batch_id=batch_id,
+                candidate_key=candidate_key, staged_context=staged_context)
+            if authority_error is None:
+                cursor = conn.execute(
+                    """
+                    UPDATE mapping_proposals
+                       SET staged_context_json = ?, frozen_block_json = ?,
+                           validation_json = ?, source_manifest_json = ?
+                     WHERE proposal_id = ? AND staged_context_json IS NULL
+                           AND status = 'pending'
+                    """,
+                    (json.dumps(staged_context, ensure_ascii=False,
+                                sort_keys=True, default=str),
+                     json.dumps(block, ensure_ascii=False, sort_keys=True),
+                     json.dumps(validation, ensure_ascii=False,
+                                sort_keys=True, default=str),
+                     json.dumps(sorted(scope["manifest"]),
+                                ensure_ascii=False),
+                     proposal_id),
+                )
+                if cursor.rowcount != 1:
+                    fresh = self.proposal_store.get_proposal(proposal_id)
+                    if fresh is not None and fresh.get("status") != "pending":
+                        raise MappingConfirmationError(
+                            f"提案 {proposal_id} 在 stage 构建期间被并发"
+                            f"决定为 {fresh['status']}：staged 产物拒绝"
+                            "写入非 pending 行（零覆盖、零事件），请基于"
+                            "当前状态重新处理")
+                    existing = fresh.get("staged_context") \
+                        if fresh else None
+                    if existing == staged_context and \
+                            isinstance(fresh.get("frozen_block"), dict):
+                        # 同上下文幂等返回：块与上下文不可覆盖。
+                        return {"proposal_id": proposal_id,
+                                "block": fresh["frozen_block"],
+                                "idempotent": True}
                     raise MappingConfirmationError(
-                        f"提案 {proposal_id} 在 stage 构建期间被并发决定为 "
-                        f"{fresh['status']}：staged 产物拒绝写入非 pending 行"
-                        "（零覆盖、零事件），请基于当前状态重新处理")
-                existing = fresh.get("staged_context") if fresh else None
-                if existing == staged_context and \
-                        isinstance(fresh.get("frozen_block"), dict):
-                    # 同上下文幂等返回：块与上下文不可覆盖。
-                    return {"proposal_id": proposal_id,
-                            "block": fresh["frozen_block"],
-                            "idempotent": True}
-                raise MappingConfirmationError(
-                    f"提案 {proposal_id} 已被 staging（上下文不同=漂移）："
-                    "块与 context 不可覆盖，请重新分析生成新提案")
-            self._insert_stage_event_conn(
-                conn, proposal_id, "stage", actor, reason,
+                        f"提案 {proposal_id} 已被 staging（上下文不同="
+                        "漂移）：块与 context 不可覆盖，请重新分析生成"
+                        "新提案")
+                self._insert_stage_event_conn(
+                    conn, proposal_id, "stage", actor, reason,
+                    plan_id=str(plan["id"]),
+                    fingerprint=str(plan["source_fingerprint"]),
+                    detail={"mapping_digest": block["mapping_digest"],
+                            "scope_region_count": len(scope["scope"].get(
+                                "region_ids") or [])})
+        if authority_error is not None:
+            self._record_stage_event(
+                proposal_id, "reject", actor,
+                reason=_clamp_stage_reason(authority_error),
                 plan_id=str(plan["id"]),
                 fingerprint=str(plan["source_fingerprint"]),
-                detail={"mapping_digest": block["mapping_digest"],
-                        "scope_region_count": len(scope["scope"].get(
-                            "region_ids") or [])})
+                detail={"code": "final_stage_authority_failed"})
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 最终 stage 权威复核失败："
+                f"{authority_error}（零 stage/context/block 产物）")
         if self.logger:
             self.logger.info("mapping_proposal_staged",
                              proposal_id=proposal_id,
@@ -735,6 +754,73 @@ class MappingConfirmationService:
                              actor=actor)
         return {"proposal_id": proposal_id, "block": block,
                 "idempotent": False}
+
+    def _stage_final_authority_error(self, conn, *, proposal_id: str,
+                                     plan: dict, batch_id: str,
+                                     candidate_key: str,
+                                     staged_context: dict) -> Optional[str]:
+        """stage 写锁内的最终权威复核（返回拒绝原因或 None）。
+
+        复核对象是**事务内重读**的真实行：提案 pending/绑定、作业
+        lineage/状态、ai.mode 授权代次、作业原始受保护请求版本、批次
+        当前 plan/fingerprint。构块前的检查只是预检；任何构块期间的
+        模式/版本/plan 漂移都不得写入旧 block。
+        """
+        proposal_row = conn.execute(
+            "SELECT status, batch_id, plan_id, candidate_key,"
+            " proposal_digest FROM mapping_proposals WHERE proposal_id = ?",
+            (proposal_id,)).fetchone()
+        if proposal_row is None:
+            return "提案在 stage 构建期间消失"
+        if str(proposal_row["status"]) != "pending":
+            return (f"提案已被并发决定为 {proposal_row['status']}")
+        if str(proposal_row["batch_id"] or "") != str(batch_id) \
+                or str(proposal_row["plan_id"] or "") != str(plan["id"]) \
+                or str(proposal_row["candidate_key"] or "") != \
+                str(candidate_key):
+            return "提案与当前批次/方案/候选绑定已漂移"
+        if str(proposal_row["proposal_digest"] or "") != \
+                str(staged_context.get("proposal_digest") or ""):
+            return "提案 digest 在 stage 构建期间被改写"
+        job_row = conn.execute(
+            "SELECT id, role, mode, status, suggestion_status,"
+            " input_complete, proposal_id, request_versions_json,"
+            " execution_mode, execution_mode_epoch FROM model_jobs"
+            " WHERE proposal_id = ?", (proposal_id,)).fetchone()
+        if job_row is None:
+            return "提案无模型作业 lineage"
+        job = dict(job_row)
+        if str(job["status"]) != "succeeded" \
+                or str(job["suggestion_status"]) != "recorded":
+            return (f"来源作业状态为 {job['status']}/"
+                    f"{job['suggestion_status']}")
+        if int(job["input_complete"] or 0) != 1:
+            return "来源作业输入闭包不全（input_complete=0）"
+        if str(job["proposal_id"] or "") != str(proposal_id):
+            return "提案与来源作业 proposal_id 绑定不符"
+        if self.model_jobs is None:
+            return "服务未配置模型作业组件，无法复核授权"
+        authorization_error = self.model_jobs.adoption_authorization_error(
+            job)
+        if authorization_error:
+            return authorization_error
+        batch_row = conn.execute(
+            "SELECT status, current_plan_id FROM mail_batches WHERE id = ?",
+            (batch_id,)).fetchone()
+        if batch_row is None or str(batch_row["status"]) != "open" \
+                or str(batch_row["current_plan_id"] or "") != str(plan["id"]):
+            return "批次状态/当前方案在 stage 构建期间已变化"
+        plan_row = conn.execute(
+            "SELECT id, batch_id, source_fingerprint FROM batch_plan_versions"
+            " WHERE id = ?", (str(plan["id"]),)).fetchone()
+        if plan_row is None or str(plan_row["batch_id"]) != str(batch_id) \
+                or str(plan_row["source_fingerprint"]) != \
+                str(plan["source_fingerprint"]):
+            return "方案 fingerprint 在 stage 构建期间已漂移"
+        if str(staged_context.get("fingerprint") or "") != \
+                str(plan["source_fingerprint"]):
+            return "stage 上下文 fingerprint 与当前方案不符"
+        return None
 
     def _stage_scope(self, proposal: dict, batch_id: str,
                      candidate: dict) -> dict:

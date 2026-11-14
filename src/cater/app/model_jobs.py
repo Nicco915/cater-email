@@ -824,6 +824,8 @@ class ModelJobService:
         授权绑定：认领事务内同时写入 execution_mode/epoch（ai.mode 审计
         代次）；模式不符或原始请求版本漂移的 pending 作业在**零 provider
         调用**前提下显式 failed/rejected 留痕，绝不用旧 packet 执行。
+        真正 UPDATE 认领前的 claim_now 在第二次耗时版本检查之后才读取，
+        不复用更早的锁内时刻。
         """
         token = secrets.token_hex(16)
         claimed: Optional[dict] = None
@@ -862,14 +864,22 @@ class ModelJobService:
                         code="request_versions_drift",
                         message=versions_error)
                     continue
-                # 锁后逐个候选解码/版本判定也有耗时：真正 UPDATE 认领前
-                # 再取真实时间、重读模式代次/版本，deadline 等号即过期。
+                # 锁后逐个候选解码/版本判定也有耗时：第二次版本检查
+                # 完成后才取 claim_now（真正 UPDATE 前最后真实时间），
+                # 绝不复用第二次检查之前读取的旧时刻。
+                claim_versions_error = self._versions_error(candidate)
+                if claim_versions_error:
+                    self._reject_pending_authorization_conn(
+                        conn, candidate, actor=owner, now=self._clock(),
+                        code="request_versions_drift",
+                        message=claim_versions_error)
+                    continue
                 claim_now = self._clock()
                 deadline = parse_utc(str(candidate.get("deadline_at") or ""))
                 now_dt = parse_utc(claim_now)
                 if deadline is not None and now_dt is not None \
                         and deadline <= now_dt:
-                    continue  # 过期：留给过期收割，绝不发起调用
+                    continue  # 过期（等号也过期）：留给过期收割
                 claim_mode = self.current_mode()
                 if claim_mode != mode:
                     self._reject_pending_authorization_conn(
@@ -877,13 +887,6 @@ class ModelJobService:
                         code="mode_changed_since_submit",
                         message=("认领前 ai.mode 已变化：旧授权作业不再"
                                  "执行，请重新分析"))
-                    continue
-                claim_versions_error = self._versions_error(candidate)
-                if claim_versions_error:
-                    self._reject_pending_authorization_conn(
-                        conn, candidate, actor=owner, now=claim_now,
-                        code="request_versions_drift",
-                        message=claim_versions_error)
                     continue
                 claim_epoch = self.current_mode_epoch()
                 expires = _shift(claim_now,
@@ -1081,10 +1084,12 @@ class ModelJobService:
              now: Optional[str] = None) -> dict:
         """执行到期作业：off 模式零调用；每轮/调用前都重读真实时钟。
 
-        时间权威（P3 二审§2）：每轮重新读时钟做过期收割/恢复/选队；
-        acquire 在写锁内再读；provider 返回后 complete/fail_attempt
-        自行读完成时刻并在事务取锁后重读终判时间。锁等待/长调用后
-        过期的作业绝不发起新调用。
+        时间权威（P3 二审§2 / final-boundary§2）：每轮重新读时钟做过期
+        收割/恢复/选队；acquire 在写锁内再读；最终 provider 调用前先完成
+        全部可能耗时的授权/版本/源复核并重读最新作业，最后才取真实时钟
+        核对 lease/deadline（等号过期）；provider 返回后 complete/
+        fail_attempt 自行读完成时刻并在事务取锁后重读终判时间。锁等待/
+        长调用后过期的作业绝不发起新调用。
         """
         with self._simulated_clock(now):
             return self._pump_body(owner=owner, limit=limit)
@@ -1133,28 +1138,58 @@ class ModelJobService:
                 self._drift_reject(job["id"], error=exc, actor=owner,
                                    now=self._clock())
                 continue
-            # provider 调用前的最后一次授权/时效复核（切 off 时释放租约，
-            # 不发起调用也不留下伪 running 占位）。
-            call_now = self._clock()
-            if self.current_mode() == "off":
-                self._release_lease(job["id"], token, actor=owner,
-                                    reason="mode_off_before_call")
-                break
-            if self._lease_or_deadline_expired(job_fresh, call_now):
-                continue
-            auth_error = self._execution_authorization_error(job_fresh)
+            # 最终调用边界：先完成所有可能耗时的授权/版本/源复核，
+            # 再读最新作业，最后才取真实时钟核对 lease/deadline（等号
+            # 过期）与取消/owner/token。任何慢步骤都不能排在最终时效
+            # 检查之后，否则授权检查期间的时钟推进会让过期作业被调用。
+            latest = self.maybe_get(str(job["id"]))
+            if latest is None or str(latest.get("status")) != "running" \
+                    or str(latest.get("lease_token") or "") != str(token) \
+                    or str(latest.get("lease_owner") or "") != str(owner):
+                continue  # 取消/他进程接管/owner 不符：绝不调用
+            auth_error = self._execution_authorization_error(latest)
             if auth_error:
                 self._reject_running_authorization(
                     str(job["id"]), token, actor=owner,
                     code="execution_authorization_lost",
                     message=auth_error)
                 continue
-            # provider 调用前最后一次读作业：取消/他进程接管/状态迁移后
-            # 绝不发送旧 packet。
+            # 慢授权检查后再读最新作业（状态/token/owner 可能已变），
+            # 然后做最终模式/代次与真实时钟时效核对。
             latest = self.maybe_get(str(job["id"]))
             if latest is None or str(latest.get("status")) != "running" \
-                    or str(latest.get("lease_token") or "") != str(token):
+                    or str(latest.get("lease_token") or "") != str(token) \
+                    or str(latest.get("lease_owner") or "") != str(owner):
                 continue
+            final_mode = self.current_mode()
+            if final_mode == "off":
+                self._release_lease(job["id"], token, actor=owner,
+                                    reason="mode_off_before_call")
+                break
+            try:
+                final_epoch = int(latest.get("execution_mode_epoch"))
+            except (TypeError, ValueError):
+                final_epoch = -1
+            if final_mode != str(latest.get("execution_mode") or "") \
+                    or final_epoch != self.current_mode_epoch():
+                self._reject_running_authorization(
+                    str(job["id"]), token, actor=owner,
+                    code="execution_authorization_lost",
+                    message=("最终调用前模式/授权代次已变化：旧授权作业"
+                             "不再执行，请重新分析"))
+                continue
+            # 最新作业上再做一次原始请求版本检查（潜在耗时），之后才取
+            # 最终真实时钟；版本/模式/源复核绝不排在最终时效检查之后。
+            versions_error = self._versions_error(latest)
+            if versions_error:
+                self._reject_running_authorization(
+                    str(job["id"]), token, actor=owner,
+                    code="request_versions_drift",
+                    message=versions_error)
+                continue
+            call_now = self._clock()
+            if self._lease_or_deadline_expired(latest, call_now):
+                continue  # 最终真实时刻已过期：零调用，恢复流程处理
             job_fresh = latest
             calls += 1
             try:
