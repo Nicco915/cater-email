@@ -1621,7 +1621,8 @@ class BatchService:
         if not isinstance(context, _ConfirmedAdoption) \
                 or getattr(self._adoption_context, "capability", None) \
                 is not context.capability \
-                or context.capability is None:
+                or context.capability is None \
+                or context.conn is not self.db._conn:
             raise ValidationError(
                 "模型/规则提案采用必须由确认建票事务的受控能力完成："
                 "conn/caller 参数不构成采用授权")
@@ -1641,6 +1642,19 @@ class BatchService:
                 or str(current.get("plan_id") or "") != context.plan_id:
             raise ValidationError(
                 f"提案 {proposal_id} 与确认事务的批次/方案不匹配")
+        batch_row = conn.execute(
+            "SELECT status, current_plan_id FROM mail_batches WHERE id = ?",
+            (context.batch_id,)).fetchone()
+        plan_row = conn.execute(
+            "SELECT batch_id FROM batch_plan_versions WHERE id = ?",
+            (context.plan_id,)).fetchone()
+        if batch_row is None or plan_row is None \
+                or str(batch_row["status"]) != "open" \
+                or str(batch_row["current_plan_id"] or "") != \
+                context.plan_id \
+                or str(plan_row["batch_id"]) != context.batch_id:
+            raise ValidationError(
+                f"提案 {proposal_id} 的确认批次/当前方案已漂移：拒绝采用")
         if not isinstance(current.get("frozen_block"), dict):
             raise ValidationError(
                 f"提案 {proposal_id} 缺服务端冻结块，不能采用")
