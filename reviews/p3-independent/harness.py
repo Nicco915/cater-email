@@ -212,6 +212,20 @@ def verdict(case_id: str, **fields) -> dict:
     return result
 
 
+def error_fields(prefix: str, exc: BaseException) -> dict:
+    """记录目标 checkout 的真实异常类/模块（判定器据此核对继承体系）。"""
+    return {
+        f"{prefix}_error": f"{type(exc).__name__}: {exc}"[:300],
+        f"{prefix}_error_type": type(exc).__name__,
+        f"{prefix}_error_module": type(exc).__module__,
+    }
+
+
+def no_error_fields(prefix: str) -> dict:
+    return {f"{prefix}_error": None, f"{prefix}_error_type": None,
+            f"{prefix}_error_module": None}
+
+
 def extract_bundle(path: Path, filename: str):
     from cater.core.evidence import extract_workbook
     return extract_workbook(str(path), filename=filename)

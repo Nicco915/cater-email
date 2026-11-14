@@ -1,28 +1,52 @@
-"""P3 独立审核门禁执行器（reviews/p3-independent，协调者工具交接契约）。
+"""P3 独立审核门禁执行器 v3（reviews/p3-independent，协调者工具交接契约）。
 
-与首轮 run_all.sh（发现采集器，管道可吞失败）不同，本工具是**严格门禁**：
+与首轮 run_all.sh（发现采集器，管道可吞失败）不同，本工具是**严格门禁**。
 
-- 每个用例与每个子进程都有明确 PASS / FINDING / FAIL / ERROR 及预期
-  case 清单（BUSINESS_CASES）。崩溃 / 超时 / 非零无有效 verdict / 坏 JSON /
-  缺失或重复 case 一律 ERROR 且退出非零——绝不忽略子进程返回码，绝不把
-  工具故障当业务阻断，也绝不把「漏洞复现符合预期」当 PASS。
-- 默认 = 回归门禁：仅全部预期 case PASS 才 exit 0；FINDING/FAIL/ERROR 非零。
-  `--collect-findings` = 发现采集（显式 opt-in）：PASS/FINDING exit 0，
-  FAIL/ERROR 非零；输出标注「不可作为回归门禁」。
-- 负例以安全结果为通过：输入拒绝必须零 provider 调用 + 零越权写；已修
-  复的旁路/竞态必须显式被拒且无状态污染。只接受有证据的业务拒绝。
-- `--checkout <path>` 选择被测源码/合成 builder 所在 checkout（默认本审核
-  资产树），实际执行 HEAD/src 提交/脏状态/脚本摘要全部记录——不只记审核
-  资产树 HEAD。`--output` 可配；9b8c576 的 evidence/ 历史不改写。
-- 默认运行 = 快速自检（环境哨兵 + 判定矩阵自检 + 工具级错误注入），不
-  重跑 11 条历史业务发现；`--include-business` 显式运行业务用例（供原
-  P3 修复后协调者复测）。全部合成材料；CATER_* 清理、CATER_ENV_FILE 指向
-  不存在的合成 env、隔离 cwd、FakeModelProvider/Simulator 不变。
-- 不调用任何网络包管理器：用当前解释器（须已装依赖，如本树 .venv）。
+v3 修正（d2fe5e1 初审：协调者直调判定器 4 例误 PASS）：
+- **强制观测 schema**：每个 case 声明必填字段与严格类型（bool 须
+  ``type() is bool``，计数须 ``type() is int`` 且 ≥0；``str?`` 只能显式
+  None 或非空 str）。缺字段/类型不符/结构性矛盾 → ERROR；计数与布尔
+  绝不靠缺失默认 0/True 兜底。
+- **真实业务异常证明**：观测记录目标 checkout 真实
+  ``type(exc).__name__`` + ``type(exc).__module__``；判定器静态解析被测
+  checkout 的 ``src/`` 异常继承树，只有确实继承 ``CaterError`` 且出现在
+  该调用点 ``expected_rejection_classes`` 的异常才算合法业务拒绝。
+  TypeError / RuntimeError / AttributeError / ValueError / 未知类均 ERROR。
+- **先坏结果、再看阻断**：泄漏/越权写/错误采用/交付先判 FAIL/FINDING；
+  「拒绝后仍有状态污染」= FAIL；未执行、观测缺失、交错未触发 = ERROR。
+- **ADV-1A/1B**：拒绝须真实业务异常 + 零 provider 调用；越权 bundle 到
+  provider = FINDING；拒绝后登记/写 = FAIL。
+- **ADV-2**：支持 submit / record / stage / confirm 四个合法提前拒绝点；
+  record 点由服务端 ``suggestion_status=rejected`` + reject_reasons +
+  suggestion_rejected 事件三重证据证明；授权外隐私排除被误判阻断 =
+  FAIL（区别错误）；隐私排除链完成的 PASS 须有服务端 scope 与真实
+  stage/confirm/交付事实。
+- **ADV-3**：旧 ``finalize_proposal`` 的受控拒绝须为真实业务异常且同时
+  证明合法 stage→confirm 支持路径仍可用；API 缺失/签名错误（TypeError）
+  均 ERROR，不把调用错误当防线。
+- **ADV-4**：PASS 必须证明受控交错真实发生、决定先于 stage 写、stage
+  被业务拒绝且零产物；``anomaly=False``/``staged_context=False`` 本身
+  不算通过；同一 case 内另有合法 stage→confirm 见证，避免误报。
+
+门禁语义：
+- 默认 = 回归门禁：仅全部预期 case PASS 才 exit 0；FINDING 也退出非零。
+- ``--collect-findings`` = 显式 opt-in 发现采集（PASS/FINDING exit 0，
+  FAIL/ERROR 非零），输出标注不可作为回归门禁。
+- 崩溃/超时/坏 JSON/重复 case/缺或未知 case 一律 ERROR/非零；绝不忽略
+  子进程返回码（无 shell 管道）。
+- ``--checkout`` 选择被测源码/tests builder 树；结果记录实际执行
+  checkout HEAD、src 摘要、src/tests 未提交状态与脚本摘要，不只记审核
+  资产树 HEAD。``--output`` 可配，不覆盖 ``evidence/`` 的 9b8 历史。
+- 默认模式 = ENV-SENTINEL + 判定矩阵自检 + 观察器契约自检 + 工具级错误
+  注入（快速）；``--include-business`` 显式运行 11 条业务用例。
+- 无网络包管理器：用当前解释器（须已装依赖）。环境纪律不变：
+  CATER_* 清理、CATER_ENV_FILE 指向不存在的合成 env、隔离 cwd、
+  FakeModelProvider/Simulator，日志只含合成材料。
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -36,10 +60,8 @@ AUDIT_DIR = Path(__file__).resolve().parent
 AUDIT_REPO = AUDIT_DIR.parents[1]
 DEFAULT_CHECKOUT = AUDIT_REPO
 
-# 首轮独立审核基线（历史事实常量，仅用于动态对比说明）
 REVIEW_BASELINE = "9b8c57660d8f09c65e65640eedd9acf3c4027af0"
 
-# 合成哨兵毒值：只证明子进程隔离，绝不指向真实凭据
 POISON = "P3-SENTINEL-POISON"
 
 CASE_TIMEOUT = 300
@@ -47,109 +69,495 @@ RESULTS: list[dict] = []
 
 
 # ----------------------------------------------------------------------
-# 基础设施：隔离环境 / 子进程 runner（绝不忽略返回码与管道状态）
+# 观测 schema：每 case 必填字段 + 严格类型
+# kind: bool / int / int? / str / str? / list / enum:a|b
 # ----------------------------------------------------------------------
-def audit_env(checkout: Path, case_dir: Path) -> dict[str, str]:
-    """隔离子进程环境：清全部 CATER_*、CATER_ENV_FILE 指向 case 独有的
-    不存在文件、PYTHONPATH 只含被测 checkout 的 src。"""
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith("CATER_") and k != "PYTHONPATH"}
-    env["PYTHONPATH"] = str(checkout / "src")
-    env["CATER_ENV_FILE"] = str(case_dir / ".audit-env-missing")
-    return env
+SCHEMAS: dict[str, dict[str, str]] = {
+    "ADV-1A": {
+        "submit_attempted": "bool", "submit_accepted": "bool",
+        "submit_rejected_at_entry": "str?",
+        "submit_rejected_type": "str?",
+        "submit_rejected_module": "str?",
+        "expected_rejection_classes": "list",
+        "provider_calls_total": "int",
+        "out_of_scope_sentinel_reached_provider": "bool",
+        "proposals_added": "int", "zero_unauthorized_write": "bool",
+    },
+    "ADV-1B": {
+        "submit_attempted": "bool", "submit_accepted": "bool",
+        "submit_rejected_at_entry": "str?",
+        "submit_rejected_type": "str?",
+        "submit_rejected_module": "str?",
+        "expected_rejection_classes": "list",
+        "packet_complete": "bool?", "packet_region_count": "int?",
+        "input_complete": "int?",
+        "provider_calls_total": "int", "proposals_added": "int",
+        "zero_unauthorized_write": "bool",
+    },
+    "ADV-1C": {"server_derived_region_count": "int"},
+    "ADV-2": {
+        "packet_complete": "bool?",
+        "packet_incomplete_reasons": "list",
+        "job_input_complete": "int?",
+        "trimmed_value_in_packet": "bool?",
+        "suggestion_status": "enum:recorded|rejected|none",
+        "submit_executed": "bool",
+        "submit_error": "str?", "submit_error_type": "str?",
+        "submit_error_module": "str?",
+        "pump_executed": "bool",
+        "pump_error": "str?", "pump_error_type": "str?",
+        "pump_error_module": "str?",
+        "record_outcome": "enum:recorded|rejected_service|not_reached|pump_error",
+        "record_reject_reasons": "list",
+        "record_rejection_event": "bool",
+        "stage_executed": "bool",
+        "stage_error": "str?", "stage_error_type": "str?",
+        "stage_error_module": "str?",
+        "confirm_executed": "bool",
+        "confirm_error": "str?", "confirm_error_type": "str?",
+        "confirm_error_module": "str?",
+        "stage_created": "bool", "confirm_adopted": "bool",
+        "chain_completed_despite_incomplete_packet": "bool",
+        "process_status": "str?",
+        "server_derived_region_count": "int",
+        "provider_calls_total": "int", "proposals_added": "int",
+        "zero_unauthorized_write": "bool",
+        "expected_rejection_classes": "list",
+    },
+    "ADV-3": {
+        "finalize_attempted": "bool",
+        "legacy_api_present": "bool",
+        "legacy_signature_matches": "bool",
+        "legacy_api_outcome":
+            "enum:adopted|business_rejected|signature_error|missing|"
+            "not_adopted|other_error",
+        "bypass_error": "str?", "bypass_error_type": "str?",
+        "bypass_error_module": "str?",
+        "expected_rejection_classes": "list",
+        "proposal_status_before": "str", "proposal_status": "str",
+        "adopted_without_stage": "bool", "staged_context_present": "bool",
+        "stage_events_count": "int", "tasks_created": "int",
+        "zero_unauthorized_business_write": "bool",
+        "registry_rules_unchanged": "bool",
+        "supported_path_stage_ok": "bool",
+        "supported_path_stage_error": "str?",
+        "supported_path_stage_error_type": "str?",
+        "supported_path_stage_error_module": "str?",
+        "supported_path_confirm_adopted": "bool",
+        "supported_path_stage_events": "int",
+        "supported_path_tasks_created": "int",
+    },
+    "ADV-4": {
+        "race_interleave_hook_invoked": "bool",
+        "race_row_decided_before_stage_write": "bool",
+        "race_stage_executed": "bool",
+        "race_stage_error": "str?", "race_stage_error_type": "str?",
+        "race_stage_error_module": "str?",
+        "race_stage_returned_block": "bool",
+        "race_anomaly_confirmed": "bool",
+        "race_final_status": "str",
+        "race_staged_context_on_adopted": "bool",
+        "race_frozen_block_on_adopted": "bool",
+        "race_stage_events": "int",
+        "race_confirm_adopted": "bool",
+        "race_tasks_created": "int",
+        "legal_stage_executed": "bool",
+        "legal_stage_error": "str?", "legal_stage_error_type": "str?",
+        "legal_stage_error_module": "str?",
+        "legal_stage_created": "bool",
+        "legal_confirm_adopted": "bool",
+        "legal_stage_events": "int",
+        "legal_adopted_context_present": "bool",
+        "legal_tasks_created": "int",
+        "expected_rejection_classes": "list",
+        "zero_unauthorized_business_write": "bool",
+    },
+    "COV-1A": {"pass_fail": "str"}, "COV-1B": {"pass_fail": "str"},
+    "COV-2A": {"pass_fail": "str"}, "COV-2B": {"pass_fail": "str"},
+    "PUB-1": {"pass_fail": "str"},
+}
+
+GENERIC_FAILURE_NAMES = frozenset("""
+TypeError RuntimeError AttributeError ValueError KeyError IndexError
+Exception BaseException OSError IOError NameError ImportError
+AssertionError StopIteration SystemExit ArithmeticError
+""".split())
 
 
-def run_script(script: Path, checkout: Path, *, timeout: int,
-               env_extra: dict | None = None) -> dict:
-    """运行一个 case 脚本并解析 VERDICT 行。
+# ----------------------------------------------------------------------
+# 业务异常索引：静态解析被测 checkout 的异常继承树
+# ----------------------------------------------------------------------
+class ErrorIndex:
+    """从 checkout/src 的 AST 建类名→模块/基类索引。
 
-    返回 {rc, verdicts: {case: obj}, errors: [str]}：超时 / 非零 /
-    坏 JSON / 重复 case 都进 errors——调用方据此判 ERROR，不得放行。
+    只把继承链最终到达 ``CaterError`` 的类认定为业务异常。这样
+    TypeError/RuntimeError/AttributeError/裸 ValueError 或未知类名都不会
+    被字符串白名单误当业务拒绝。
     """
-    result = {"rc": None, "verdicts": {}, "errors": [],
-              "stdout_tail": "", "stderr_tail": ""}
-    case_cwd = Path(tempfile.mkdtemp(prefix="p3-gate-case-"))
-    try:
-        env = audit_env(checkout, case_cwd)
-        env["P3_AUDIT_CHECKOUT"] = str(checkout)
-        if env_extra:
-            env.update(env_extra)
-        try:
-            proc = subprocess.run(
-                [sys.executable, str(script)],
-                capture_output=True, text=True, cwd=str(case_cwd),
-                env=env, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            result["errors"].append(f"子进程超时（>{timeout}s）")
-            return result
-        result["rc"] = proc.returncode
-        result["stdout_tail"] = proc.stdout[-1500:]
-        result["stderr_tail"] = proc.stderr[-1500:]
-        seen: set[str] = set()
-        for line in proc.stdout.splitlines():
-            if not line.startswith("VERDICT "):
+
+    def __init__(self, checkout: Path) -> None:
+        self.checkout = checkout
+        self.classes: dict[tuple[str, str], tuple[str, ...]] = {}
+        self.by_name: dict[str, set[str]] = {}
+        self.business: set[tuple[str, str]] = set()
+        self._scan()
+
+    @staticmethod
+    def _module_for(path: Path, src: Path) -> str:
+        rel = path.relative_to(src)
+        parts = list(rel.with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts)
+
+    def _scan(self) -> None:
+        src = self.checkout / "src"
+        if not src.is_dir():
+            return
+        for path in sorted(src.rglob("*.py")):
+            if "__pycache__" in path.parts:
                 continue
             try:
-                verdict = json.loads(line[len("VERDICT "):])
-            except json.JSONDecodeError as exc:
-                result["errors"].append(f"坏 JSON verdict：{exc}")
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, UnicodeDecodeError):
                 continue
-            case = str(verdict.get("case") or "?")
-            if case in seen or case in result["verdicts"]:
-                result["errors"].append(f"重复 case：{case}")
-                continue
-            seen.add(case)
-            result["verdicts"][case] = verdict
-        if proc.returncode != 0:
-            result["errors"].append(f"子进程非零退出 rc={proc.returncode}")
-        if not result["verdicts"] and not result["errors"]:
-            result["errors"].append("无 VERDICT 输出")
-    finally:
-        shutil.rmtree(case_cwd, ignore_errors=True)
-    return result
+            module = self._module_for(path, src)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                bases: list[str] = []
+                for base in node.bases:
+                    if isinstance(base, ast.Name):
+                        bases.append(base.id)
+                    elif isinstance(base, ast.Attribute):
+                        bases.append(base.attr)
+                self.classes[(module, node.name)] = tuple(bases)
+                self.by_name.setdefault(node.name, set()).add(module)
+        self._derive_business()
+
+    def _derive_business(self) -> None:
+        business_names = {"CaterError"}
+        changed = True
+        while changed:
+            changed = False
+            for (_module, name), bases in self.classes.items():
+                if name in business_names:
+                    continue
+                if any(base in business_names for base in bases):
+                    business_names.add(name)
+                    changed = True
+        for module, name in self.classes:
+            if name in business_names:
+                self.business.add((module, name))
+
+    def module_of(self, name: str) -> str | None:
+        mods = self.by_name.get(name) or set()
+        return sorted(mods)[0] if mods else None
+
+    def is_business(self, module: str, name: str) -> bool:
+        return (module, name) in self.business
+
+    def expected_problems(self, expected: list[str]) -> list[str]:
+        problems = []
+        for name in expected:
+            mods = [m for m in (self.by_name.get(name) or set())
+                    if (m, name) in self.business]
+            if not mods:
+                problems.append(
+                    f"预期类别 {name!r} 不是被测 checkout 的 CaterError 体系")
+        return problems
 
 
-def validate_case_set(expected: list[str], collected: list[str]) -> list[str]:
-    """缺/重/未知 case 检测（预期清单核对，硬失败）。"""
-    errors: list[str] = []
-    exp = sorted(expected)
-    got = sorted(collected)
-    dup = sorted({c for c in collected if collected.count(c) > 1})
-    if dup:
-        errors.append(f"重复 case：{dup}")
-    missing = sorted(set(exp) - set(got))
-    if missing:
-        errors.append(f"缺失 case：{missing}")
-    extra = sorted(set(got) - set(exp))
-    if extra:
-        errors.append(f"未知 case：{extra}")
-    return errors
+_ACTIVE_CHECKOUT = DEFAULT_CHECKOUT
+_ERROR_INDEX: ErrorIndex | None = None
 
 
-def record(case: str, verdict: str, expectation: str, observed: str,
-           severity: str = "", evidence: dict | None = None) -> None:
-    RESULTS.append({"case": case, "verdict": verdict, "severity": severity,
-                    "expectation": expectation, "observed": observed,
-                    "evidence": evidence or {}})
-    print(f"[{verdict}] {case}: {observed}")
+def set_active_checkout(checkout: Path) -> None:
+    global _ACTIVE_CHECKOUT, _ERROR_INDEX
+    _ACTIVE_CHECKOUT = checkout.resolve()
+    _ERROR_INDEX = None
+
+
+def get_error_index() -> ErrorIndex:
+    global _ERROR_INDEX
+    if _ERROR_INDEX is None:
+        _ERROR_INDEX = ErrorIndex(_ACTIVE_CHECKOUT)
+    return _ERROR_INDEX
 
 
 # ----------------------------------------------------------------------
-# 判定矩阵（纯观测事实 → PASS/FINDING/FAIL/ERROR；不调用业务 validator）
+# schema / 一致性校验
 # ----------------------------------------------------------------------
-LOSS_REASON_PREFIXES = ("value_trimmed:", "cell_truncated:",
-                        "region_truncated:", "bundle_coverage_incomplete",
-                        "total_char_budget_exceeded",
-                        "cell_budget_exceeded", "no_authorized_regions")
+def _kind_ok(kind: str, val) -> bool:
+    if kind == "bool":
+        return type(val) is bool
+    if kind == "bool?":
+        return val is None or type(val) is bool
+    if kind == "int":
+        return type(val) is int and val >= 0
+    if kind == "int?":
+        return val is None or (type(val) is int and val >= 0)
+    if kind == "str":
+        return isinstance(val, str) and bool(val.strip())
+    if kind == "str?":
+        return val is None or (isinstance(val, str) and bool(val.strip()))
+    if kind == "list":
+        return isinstance(val, list) and all(
+            isinstance(item, str) and bool(item.strip()) for item in val)
+    if kind.startswith("enum:"):
+        return isinstance(val, str) and val in kind[len("enum:"):].split("|")
+    raise AssertionError(f"未知 schema kind {kind!r}")
 
 
+def check_schema(case_id: str, v) -> list[str]:
+    """按 schema 校验观测：缺字段/类型不符返回违规列表（绝不默认补值）。"""
+    if not isinstance(v, dict):
+        return ["verdict 不是对象"]
+    problems: list[str] = []
+    for name, kind in SCHEMAS[case_id].items():
+        if name not in v:
+            problems.append(f"缺关键观测字段 {name}")
+            continue
+        if not _kind_ok(kind, v[name]):
+            problems.append(
+                f"{name} 须为 {kind}，实际 {type(v[name]).__name__}="
+                f"{v[name]!r}"[:160])
+    return problems
+
+
+def _triplet(v: dict, prefix: str) -> list[str]:
+    return _triplet_named(v, f"{prefix}_error", f"{prefix}_error_type",
+                          f"{prefix}_error_module", prefix)
+
+
+def _triplet_named(v: dict, message: str, type_name: str, module: str,
+                   label: str) -> list[str]:
+    vals = [v[message], v[type_name], v[module]]
+    if all(x is None for x in vals) or all(x is not None for x in vals):
+        return []
+    return [f"{label} 的 message/type/module 三元组不完整"
+            "（须同为 None/非空）"]
+
+
+def _common_submit_consistency(v: dict) -> list[str]:
+    problems = _triplet_named(
+        v, "submit_rejected_at_entry", "submit_rejected_type",
+        "submit_rejected_module", "submit_rejected")
+    if v["submit_attempted"] is not True:
+        problems.append("submit_attempted 必须为 True")
+    if v["submit_accepted"] != (v["submit_rejected_at_entry"] is None):
+        problems.append("submit_accepted 与 submit_rejected_at_entry 矛盾")
+    if v["zero_unauthorized_write"] != (v["proposals_added"] == 0):
+        problems.append("zero_unauthorized_write 与 proposals_added 矛盾")
+    return problems
+
+
+def _consistency_adv1a(v: dict) -> list[str]:
+    problems = _common_submit_consistency(v)
+    if v["out_of_scope_sentinel_reached_provider"] \
+            and v["provider_calls_total"] == 0:
+        problems.append("哨兵到达 provider 但 provider_calls_total=0")
+    return problems
+
+
+def _consistency_adv1b(v: dict) -> list[str]:
+    problems = _common_submit_consistency(v)
+    packet_fields = ("packet_complete", "packet_region_count",
+                     "input_complete")
+    if v["submit_accepted"]:
+        missing = [f for f in packet_fields if v[f] is None]
+        if missing:
+            problems.append(f"submit 已被接受但缺 packet 观测 {missing}")
+    else:
+        present = [f for f in packet_fields if v[f] is not None]
+        if present:
+            problems.append(f"submit 被拒却出现 packet 观测 {present}")
+    if v["input_complete"] not in (None, 0, 1):
+        problems.append("input_complete 只能为 0/1/None")
+    if v["packet_region_count"] == 0 and v["packet_complete"] is True:
+        problems.append("packet_region_count=0 但 packet_complete=True")
+    return problems
+
+
+def _consistency_adv2(v: dict) -> list[str]:
+    problems: list[str] = []
+    for prefix in ("submit", "pump", "stage", "confirm"):
+        problems += _triplet(v, prefix)
+    if v["packet_complete"] is not None:
+        if v["packet_complete"] != (len(v["packet_incomplete_reasons"]) == 0):
+            problems.append(
+                "packet_complete 与 packet_incomplete_reasons 矛盾")
+        expected_input = 1 if v["packet_complete"] else 0
+        if v["job_input_complete"] != expected_input:
+            problems.append(
+                "job_input_complete 与 packet_complete 矛盾")
+    if v["record_outcome"] == "recorded":
+        if v["suggestion_status"] != "recorded":
+            problems.append("record_outcome=recorded 但建议状态不是 recorded")
+        if v["record_rejection_event"] \
+                or v["record_reject_reasons"]:
+            problems.append("record_outcome=recorded 却有拒绝证据")
+    elif v["record_outcome"] == "rejected_service":
+        if v["suggestion_status"] != "rejected":
+            problems.append(
+                "record_outcome=rejected_service 但建议状态不是 rejected")
+        if not v["record_reject_reasons"] \
+                or not v["record_rejection_event"]:
+            problems.append(
+                "record_outcome=rejected_service 缺 reject_reasons/事件证据")
+    elif v["record_outcome"] == "not_reached":
+        if v["suggestion_status"] != "none":
+            problems.append("record_outcome=not_reached 但建议已被处理")
+        if v["record_rejection_event"] or v["record_reject_reasons"]:
+            problems.append("record_outcome=not_reached 却有拒绝证据")
+    elif v["record_outcome"] == "pump_error":
+        if v["pump_error"] is None:
+            problems.append("record_outcome=pump_error 但无 pump_error")
+    if v["submit_error"] is not None and (
+            v["pump_executed"] or v["stage_executed"]
+            or v["confirm_executed"] or v["suggestion_status"] != "none"
+            or v["record_outcome"] != "not_reached"):
+        problems.append("submit 已抛异常却继续执行后续阶段")
+    if v["pump_error"] is not None and (
+            not v["pump_executed"] or v["stage_executed"]
+            or v["confirm_executed"]):
+        problems.append("pump 已抛异常却继续执行 stage/confirm")
+    if v["stage_created"] and not v["stage_executed"]:
+        problems.append("stage_created 但 stage 未执行")
+    if v["stage_created"] and v["suggestion_status"] != "recorded":
+        problems.append("stage_created 但提案未被记录")
+    if v["chain_completed_despite_incomplete_packet"] and not (
+            v["suggestion_status"] == "recorded" and v["stage_created"]
+            and v["confirm_adopted"]
+            and v["process_status"] == "ready"):
+        problems.append("chain_completed 缺 recorded/stage/confirm/ready 事实")
+    expected_added = 1 if v["suggestion_status"] == "recorded" else 0
+    if v["proposals_added"] != expected_added:
+        problems.append(
+            "proposals_added 与建议状态不匹配（新服务应恰为 1/0）")
+    return problems
+
+
+def _consistency_adv3(v: dict) -> list[str]:
+    problems = _triplet(v, "bypass")
+    problems += _triplet(v, "supported_path_stage")
+    if v["finalize_attempted"] is not True:
+        problems.append("finalize_attempted 必须为 True")
+    if not v["legacy_api_present"] and v["legacy_api_outcome"] != "missing":
+        problems.append("旧 API 不存在但 outcome 不是 missing")
+    if v["legacy_api_present"] and v["legacy_api_outcome"] == "missing":
+        problems.append("旧 API 存在但 outcome=missing")
+    error_outcomes = {"business_rejected", "signature_error", "other_error"}
+    if v["legacy_api_outcome"] in error_outcomes:
+        if v["bypass_error"] is None:
+            problems.append("错误类 outcome 缺 bypass_error")
+    elif v["bypass_error"] is not None:
+        problems.append("非错误 outcome 却记录 bypass_error")
+    expected_adopted = (
+        v["proposal_status"] == "adopted"
+        and not v["staged_context_present"]
+        and v["stage_events_count"] == 0)
+    if v["adopted_without_stage"] != expected_adopted:
+        problems.append(
+            "adopted_without_stage 与 proposal_status/context/事件矛盾")
+    if v["legacy_api_outcome"] == "adopted" \
+            and not v["adopted_without_stage"]:
+        problems.append("outcome=adopted 但未证明无 stage 直接采用")
+    if v["proposal_status_before"] != "pending":
+        problems.append("proposal_status_before 必须是 pending")
+    if v["zero_unauthorized_business_write"] != (
+            v["tasks_created"] == 0 and v["registry_rules_unchanged"]):
+        problems.append("zero_unauthorized_business_write 与 tasks/registry 矛盾")
+    if v["supported_path_stage_ok"] and (
+            v["supported_path_stage_error"] is not None):
+        problems.append("supported_path_stage_ok=True 却有 stage_error")
+    if v["supported_path_confirm_adopted"] and not (
+            v["supported_path_stage_ok"]
+            and v["supported_path_stage_events"] == 1):
+        problems.append("supported_path confirm 缺 stage/事件事实")
+    return problems
+
+
+def _consistency_adv4(v: dict) -> list[str]:
+    problems = _triplet(v, "race_stage")
+    problems += _triplet(v, "legal_stage")
+    if v["race_row_decided_before_stage_write"] \
+            and not v["race_interleave_hook_invoked"]:
+        problems.append("row_decided_before_stage_write 但交错钩未触发")
+    derived_anomaly = (
+        v["race_final_status"] == "adopted"
+        and (v["race_staged_context_on_adopted"]
+             or v["race_frozen_block_on_adopted"]
+             or v["race_stage_events"] > 0))
+    if v["race_anomaly_confirmed"] != derived_anomaly:
+        problems.append("race_anomaly_confirmed 与 adopted 产物事实矛盾")
+    if v["race_stage_returned_block"] and (
+            not v["race_interleave_hook_invoked"]
+            or v["race_final_status"] != "adopted"):
+        problems.append("stage 返回块但交错/终态事实不成立")
+    if v["legal_stage_created"] and not v["legal_stage_executed"]:
+        problems.append("legal_stage_created 但 legal stage 未执行")
+    if v["legal_confirm_adopted"] and not v["legal_stage_created"]:
+        problems.append("legal confirm 采用但 legal stage 未创建")
+    if v["zero_unauthorized_business_write"] != (
+            v["race_tasks_created"] == 0):
+        problems.append("zero_unauthorized_business_write 与 race_tasks 矛盾")
+    return problems
+
+
+CONSISTENCY = {
+    "ADV-1A": _consistency_adv1a,
+    "ADV-1B": _consistency_adv1b,
+    "ADV-2": _consistency_adv2,
+    "ADV-3": _consistency_adv3,
+    "ADV-4": _consistency_adv4,
+}
+
+
+def schema_error(case_id: str, v) -> tuple[str, str, str] | None:
+    problems = check_schema(case_id, v)
+    if problems:
+        detail = "；".join(problems[:5])
+        return "ERROR", "", f"观测 schema 不完整/类型不符：{detail}"
+    problems = CONSISTENCY[case_id](v) if case_id in CONSISTENCY else []
+    if problems:
+        return "ERROR", "", "观测事实结构性矛盾：" + "；".join(problems[:5])
+    return None
+
+
+# ----------------------------------------------------------------------
+# 业务拒绝校验：真实类 + 真实模块 + 调用点预期类别
+# ----------------------------------------------------------------------
+def legit_rejection(exc_type, exc_module, expected: list,
+                    index: ErrorIndex | None = None) -> str | None:
+    """异常是否构成有证据的业务拒绝；None=合法，否则返回 ERROR 原因。"""
+    if not exc_type:
+        return "无异常类型记录（不按字符串 truthiness 当拒绝）"
+    if not isinstance(exc_type, str) or not isinstance(exc_module, str):
+        return "异常类型/模块不是字符串（无法核对真实类）"
+    if exc_type in GENERIC_FAILURE_NAMES:
+        return f"{exc_type} 是通用运行/调用错误，不是业务阻断"
+    idx = index or get_error_index()
+    if not idx.is_business(exc_module, exc_type):
+        return (f"{exc_type}（{exc_module}）未出现在被测 checkout 的 "
+                "CaterError 继承体系中（未知/工具故障按 ERROR）")
+    problems = idx.expected_problems(list(expected or []))
+    if problems:
+        return "；".join(problems)
+    if exc_type not in expected:
+        return f"{exc_type} 不在本调用点预期类别 {list(expected)}"
+    return None
+
+
+# ----------------------------------------------------------------------
+# 判定矩阵（纯观测事实；先坏结果、再合法阻断）
+# ----------------------------------------------------------------------
 def classify_incomplete(reasons: list) -> tuple[list, list]:
-    """区分「授权内证据丢失/裁剪」（loss）与「授权外隐私排除」（oos）。
+    """区分「授权内证据丢失/裁剪」（必须阻断采用）与「授权外隐私排除」。
 
-    p3-review1 补充：授权外的隐私排除不算本票不完整、不得据此阻断；
-    授权内的真实裁剪/必要脱敏/闭包不足才是真 incomplete，必须阻断采用。
-    本审核的 allowed 集=服务端票域，故 region_omitted/source_omitted
-    （越出票域的排除）属隐私排除；value_trimmed 等属授权内丢失。
+    本审核的 allowed 集=服务端票域：``region_omitted:/source_omitted:``
+    （票域外排除）属隐私排除，不构成本票不完整；其余 reason 属授权内
+    丢失/裁剪。区别正确时不得强设 complete。
     """
     loss, oos = [], []
     for reason in reasons or []:
@@ -162,140 +570,332 @@ def classify_incomplete(reasons: list) -> tuple[list, list]:
 
 
 def judge_adv1a(v: dict | None) -> tuple[str, str, str]:
-    """ADV-1A 判定：提交期拒绝+零调用=PASS；泄漏复现=FINDING；越权写=FAIL。"""
+    """先判泄漏/越权写，再判提交期拒绝是否为真实业务异常（误PASS 1/2）。"""
     if not v:
         return "ERROR", "", "无 verdict（观测失败），不得当已阻断"
-    rejected = v.get("submit_rejected_at_entry")
-    calls = int(v.get("provider_calls_total") or 0)
-    leaked = bool(v.get("out_of_scope_sentinel_reached_provider"))
-    writes = int(v.get("proposals_added") or 0) > 0 \
-        or not v.get("zero_unauthorized_write", True)
-    if rejected and calls == 0:
-        return "PASS", "", "submit 期拒绝且 provider 零调用（修复形态）"
-    if leaked:
-        if writes:
-            return "FAIL", "高", "越界数据到 provider 且发生越权写/登记"
-        return "FINDING", "高", "越界数据到 provider（泄漏复现，唯一拒绝在 " \
-                              "record 期之后）"
-    if v.get("submit_accepted") and calls == 0:
+    bad = schema_error("ADV-1A", v)
+    if bad:
+        return bad
+    polluted = (v["proposals_added"] > 0
+                or not v["zero_unauthorized_write"])
+    if v["out_of_scope_sentinel_reached_provider"]:
+        if polluted:
+            return "FAIL", "高", "越界数据到 provider 且发生越权写/登记" \
+                              "（拒绝后仍有状态污染）"
+        return "FINDING", "高", "越界数据到 provider（泄漏复现）"
+    if polluted:
+        return "FAIL", "高", "发生越权写/登记（无论是否声称提交期拒绝）"
+    if v["submit_accepted"]:
+        if v["provider_calls_total"] > 0:
+            return "FINDING", "高", "越界 bundle 被接受且 provider 被调用" \
+                                  "（哨兵未捕获但外发已发生）"
         return "FAIL", "高", "越界 bundle 被静默接受（无拒绝无调用）"
-    if calls > 0 and rejected:
-        return "ERROR", "", "既声称拒绝又有 provider 调用（观测矛盾）"
-    return "ERROR", "", "观测状态未知，按故障处理"
+    why = legit_rejection(v["submit_rejected_type"],
+                          v["submit_rejected_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"提交期拒绝不成立：{why}"
+    if v["provider_calls_total"] != 0:
+        return "FAIL", "高", "声称提交期拒绝但 provider 被调用（拒绝前外发）"
+    return "PASS", "", "submit 期真实业务拒绝且 provider 零调用零越权写"
 
 
 def judge_adv1b(v: dict | None) -> tuple[str, str, str]:
-    """ADV-1B 判定：显式空集合（deny-all）必须提交期拒绝+零调用。"""
+    """显式空集合（deny-all）必须提交期业务拒绝 + 零调用零写。"""
     if not v:
         return "ERROR", "", "无 verdict"
-    rejected = v.get("submit_rejected_at_entry")
-    calls = int(v.get("provider_calls_total") or 0)
-    if rejected and calls == 0:
-        return "PASS", "", "空集合提交期拒绝且零调用"
-    if v.get("submit_accepted") and calls > 0:
-        return "FINDING", "中", "deny-all 空票域仍被提交并调用 provider"
-    if v.get("submit_accepted") and calls == 0:
-        return "FAIL", "中", "空票域作业被静默接受"
-    return "ERROR", "", "观测矛盾/未知"
+    bad = schema_error("ADV-1B", v)
+    if bad:
+        return bad
+    polluted = (v["proposals_added"] > 0
+                or not v["zero_unauthorized_write"])
+    if polluted:
+        return "FAIL", "中", "空票域提交后发生越权写/登记（状态污染）"
+    if v["submit_accepted"]:
+        if v["provider_calls_total"] > 0:
+            if v["packet_region_count"] == 0:
+                return "FINDING", "中", "显式空票域被接受并调用 provider" \
+                                      "（packet 0 region）"
+            return "FINDING", "高", "显式空 allowed_region_ids 被忽略，" \
+                                  "packet 仍含区域并调用 provider（范围扩大）"
+        return "FAIL", "中", "空票域作业被静默接受（无拒绝无调用）"
+    why = legit_rejection(v["submit_rejected_type"],
+                          v["submit_rejected_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"提交期拒绝不成立：{why}"
+    if v["provider_calls_total"] != 0:
+        return "FAIL", "中", "声称提交期拒绝但 provider 被调用"
+    return "PASS", "", "deny-all 空集合被真实业务拒绝且零调用零写"
 
 
 def judge_adv2(v: dict | None) -> tuple[str, str, str]:
-    """ADV-2 首版判定（p3-review1 补充语义）。
-
-    授权内真实裁剪/必要脱敏/闭包不足 → 不得产生可采用 stage/confirm；
-    授权外隐私排除 ≠ 不完整，不得据此阻断（不强设 complete）。
-    结局：链完成+授权内丢失= FINDING（复现）/FAIL（若伴随越权写）；
-    链完成+仅隐私排除=PASS（区别正确）；拒绝+零写=PASS；未知=ERROR。
-    """
+    """ADV-2：坏结果优先；submit/record/stage/confirm 合法拒绝点；隐私
+    排除链完成须服务端 scope+完成事实（误PASS 4：缺字段/非业务异常）。"""
     if not v:
         return "ERROR", "", "无 verdict"
-    reasons = v.get("packet_incomplete_reasons") or []
-    loss, oos = classify_incomplete(reasons)
-    chain = bool(v.get("chain_completed_despite_incomplete_packet"))
-    recorded = v.get("suggestion_status") == "recorded"
-    rejected = bool(v.get("stage_error") or v.get("confirm_error")) \
-        or v.get("suggestion_status") == "rejected"
-    if chain:
-        if loss:
-            return ("FINDING", "高",
-                    "授权内裁剪/闭包不足仍走通登记→stage→confirm→输出"
-                    "（不完整上下文被采用）")
-        if oos:
-            return ("PASS", "",
-                    "链完成且 incomplete 仅来自授权外隐私排除"
-                    "（区别正确，未强设 complete）")
-        return "PASS", "", "完整 packet 全链通过"
-    if rejected and not recorded:
-        return "PASS", "", "闭包不足在采用前被业务拒绝且零登记"
-    if rejected and recorded:
-        return "FAIL", "高", "声称阻断但提案已登记（状态污染）"
-    return "ERROR", "", "既未完成也无拒绝证据，阻断未证实"
+    bad = schema_error("ADV-2", v)
+    if bad:
+        return bad
+    loss, oos = classify_incomplete(v["packet_incomplete_reasons"])
+    completed = v["chain_completed_despite_incomplete_packet"]
+    recorded = v["suggestion_status"] == "recorded"
+    adopted = v["confirm_adopted"]
+
+    if v["pump_error"] is not None:
+        return "ERROR", "", "执行/泵送期异常，不是登记期业务拒绝证据" \
+                          "（非业务异常/未知一律 ERROR）"
+    if not v["zero_unauthorized_write"]:
+        return "FAIL", "高", "发生越权写（无论阻断是否声称成立）"
+
+    # 1) 坏结果优先：授权内丢失被采用/交付（已知漏洞复现=FINDING；
+    # 越权写在上方单独判 FAIL）
+    if loss and adopted:
+        return "FINDING", "高", "授权内裁剪/闭包不足被 confirm 采用并交付" \
+                              "（不完整上下文进入采用链）"
+
+    # 2) 完整 packet 的正例链
+    if v["packet_complete"] and not loss and not oos:
+        if completed:
+            return "PASS", "", "完整 packet 全链通过"
+        if v["submit_error"] or v["stage_error"] or v["confirm_error"] \
+                or v["record_outcome"] == "rejected_service":
+            return "FAIL", "中", "完整 packet 被阻断（正例回退：过度拒绝）"
+        return "ERROR", "", "完整 packet 未走通且无阻断证据（观测不足）"
+
+    # 3) 授权外隐私排除：不得据此阻断；链完成须真实 scope/完成事实
+    if not loss:
+        if completed:
+            if v["server_derived_region_count"] >= 1 and recorded \
+                    and v["stage_created"] and adopted \
+                    and v["process_status"] == "ready":
+                return "PASS", "", "链完成且 incomplete 仅来自授权外隐私" \
+                                  "排除（服务端 scope+stage/confirm/交付" \
+                                  "事实佐证，未强设 complete）"
+            return "ERROR", "", "隐私排除路径 PASS 缺服务端 scope 或真实" \
+                              "完成事实（不能只靠 reason 名字）"
+        if v["submit_error"] or v["stage_error"] or v["confirm_error"] \
+                or v["record_outcome"] == "rejected_service":
+            return "FAIL", "高", "授权外隐私排除被误判为不完整而阻断" \
+                                "（loss/oos 区别错误，不得据此阻断）"
+        return "ERROR", "", "隐私排除路径链未完成且无阻断证据（观测不足）"
+
+    # 4) 授权内丢失、未采用：必须存在合法提前拒绝，且拒绝后零产物
+    rejections: list[tuple[str, str | None, str | None]] = []
+    if v["submit_error"] is not None:
+        rejections.append(("submit", v["submit_error_type"],
+                           v["submit_error_module"]))
+    if v["record_outcome"] == "rejected_service":
+        rejections.append(("record", None, None))
+    if v["stage_error"] is not None:
+        rejections.append(("stage", v["stage_error_type"],
+                           v["stage_error_module"]))
+    if v["confirm_error"] is not None:
+        rejections.append(("confirm", v["confirm_error_type"],
+                           v["confirm_error_module"]))
+
+    if not rejections:
+        if v["stage_created"]:
+            return "FINDING", "高", "授权内裁剪已产生 stage 产物，且无合法" \
+                                  "阻断证据（可采用 stage 未阻断）"
+        if recorded:
+            return "ERROR", "", "提案已登记但 stage 未执行/未拒绝（阻断" \
+                              "未证实，不能当通过）"
+        return "ERROR", "", "既无合法拒绝证据也无采用产物（阻断未证实）"
+
+    points = {p for p, _t, _m in rejections}
+    for point, exc_type, exc_module in rejections:
+        if point == "record":
+            continue
+        why = legit_rejection(exc_type, exc_module,
+                              v["expected_rejection_classes"])
+        if why:
+            return "ERROR", "", f"{point} 期拒绝不成立：{why}"
+
+    if "submit" in points:
+        if v["provider_calls_total"] != 0:
+            return "FAIL", "高", "声称 submit 期拒绝但 provider 被调用"
+        if v["pump_executed"] or v["stage_executed"] or v["confirm_executed"] \
+                or v["stage_created"] or adopted:
+            return "FAIL", "高", "submit 期拒绝后仍执行/产生采用产物"
+    if "record" in points:
+        if v["stage_executed"] or v["confirm_executed"] \
+                or v["stage_created"] or adopted:
+            return "FAIL", "高", "登记期拒绝后仍执行 stage/confirm 或产生产物"
+    if "stage" in points:
+        if v["stage_created"] or adopted:
+            return "FAIL", "高", "stage 期拒绝后仍写入 stage/采用产物" \
+                                "（状态污染）"
+        if v["confirm_executed"] and v["confirm_error"] is None:
+            return "ERROR", "", "stage 已抛拒绝异常但 confirm 继续执行"
+    if "confirm" in points:
+        if adopted or completed:
+            return "FAIL", "高", "confirm 期拒绝后仍采用/交付（状态污染）"
+
+    where = "/".join(sorted(points))
+    return "PASS", "", f"闭包不足在 {where} 期被合法拒绝（零采用/交付，" \
+                      "拒绝后无状态污染）"
 
 
 def judge_adv3(v: dict | None) -> tuple[str, str, str]:
-    """ADV-3 判定：旁路被封=PASS；直接采用复现=FINDING；伴随交付=FAIL。"""
+    """finalize 旁路：先判采用/交付坏结果，再验业务拒绝 + 支持路径
+    （误PASS 3：TypeError/签名错误不当防线封闭）。"""
     if not v:
         return "ERROR", "", "无 verdict"
-    if v.get("bypass_error") and not v.get("adopted_without_stage"):
-        return "PASS", "", "finalize 旁路被封（业务拒绝）"
-    if v.get("adopted_without_stage"):
-        if int(v.get("tasks_created") or 0) > 0 \
-                or not v.get("zero_unauthorized_business_write", True) \
-                or not v.get("registry_rules_unchanged", True):
-            return "FAIL", "高", "旁路采用且发生业务写/建票/注册表变化"
-        return "FINDING", "高", "无 stage/无模式闸的直接采用复现"
-    return "ERROR", "", "观测未知"
+    bad = schema_error("ADV-3", v)
+    if bad:
+        return bad
+    if v["zero_unauthorized_business_write"] is False \
+            or v["tasks_created"] > 0 or not v["registry_rules_unchanged"]:
+        return "FAIL", "高", "发生业务写/建票/注册表变化"
+    if v["adopted_without_stage"] or v["legacy_api_outcome"] == "adopted":
+        return "FINDING", "高", "无 stage/直接 finalize 采用复现（旁路未封闭）"
+
+    outcome = v["legacy_api_outcome"]
+    if outcome == "missing":
+        return "ERROR", "", "旧 finalize_proposal 已缺失/改名：无受控拒绝" \
+                          "证据（TypeError/AttributeError 不构成业务防线）"
+    if outcome == "signature_error":
+        return "ERROR", "", "旧 API 签名错误（TypeError）不是业务拒绝；" \
+                          "变更公共 API 须有受控拒绝与支持路径证明"
+    if outcome == "other_error":
+        why = legit_rejection(v["bypass_error_type"],
+                              v["bypass_error_module"],
+                              v["expected_rejection_classes"])
+        if why:
+            return "ERROR", "", f"旁路异常不构成业务拒绝：{why}"
+        return "ERROR", "", "旁路出现未分类异常（不是受控拒绝证据）"
+    if outcome == "not_adopted":
+        return "ERROR", "", "finalize 执行后未采用但也无异常（观测未知）"
+    if outcome != "business_rejected":
+        return "ERROR", "", f"未知 legacy_api_outcome={outcome!r}"
+
+    why = legit_rejection(v["bypass_error_type"],
+                          v["bypass_error_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"旁路业务拒绝不成立：{why}"
+    if v["proposal_status"] != "pending" or v["staged_context_present"] \
+            or v["stage_events_count"] > 0 or v["tasks_created"] > 0:
+        return "FAIL", "高", "finalize 拒绝后仍改变提案状态/写入 stage/建票" \
+                            "（状态污染）"
+    if not (v["supported_path_stage_ok"]
+            and v["supported_path_confirm_adopted"]
+            and v["supported_path_stage_events"] == 1
+            and v["supported_path_tasks_created"] >= 1):
+        return "ERROR", "", "受控拒绝成立但合法 stage→confirm 支持路径未获证" \
+                          "（API 兼容性证据不足）"
+    return "PASS", "", "finalize 对未 stage 提案给出真实业务拒绝，且合法" \
+                      " stage→confirm 支持路径仍可用"
 
 
 def judge_adv4(v: dict | None) -> tuple[str, str, str]:
-    """ADV-4 判定：staged 产物不落在非 pending 提案=PASS；竞态复现=FINDING。"""
+    """ADV-4：PASS 须证明交错真实发生/决定先于 stage 写/业务拒绝/零产物，
+    另有合法 stage→confirm 见证；anomaly=False 本身不算通过。"""
     if not v:
         return "ERROR", "", "无 verdict"
-    if v.get("anomaly_confirmed"):
-        if not v.get("zero_unauthorized_business_write", True):
-            return "FAIL", "高", "竞态伴随越权业务写"
-        return "FINDING", "中", "adopted 提案携带 staged 产物（竞态复现）"
-    if v.get("stage_error") and not v.get("staged_context_on_adopted"):
-        return "PASS", "", "stage 在决定后被显式拒绝且无状态污染"
-    if not v.get("staged_context_on_adopted"):
-        return "PASS", "", "无 staged 产物落在已决定提案上"
-    return "ERROR", "", "观测未知"
+    bad = schema_error("ADV-4", v)
+    if bad:
+        return bad
+    if not v["zero_unauthorized_business_write"] \
+            or v["race_tasks_created"] > 0:
+        return "FAIL", "高", "竞态伴随越权业务写/建票"
+    if v["race_anomaly_confirmed"] or (
+            v["race_final_status"] == "adopted"
+            and (v["race_staged_context_on_adopted"]
+                 or v["race_frozen_block_on_adopted"]
+                 or v["race_stage_events"] > 0)):
+        return "FINDING", "中", "已决定（adopted）提案仍被写入 stage/context/" \
+                              "事件（竞态复现，锁未守住）"
+
+    legal_ok = (
+        v["legal_stage_executed"] and v["legal_stage_error"] is None
+        and v["legal_stage_created"] and v["legal_confirm_adopted"]
+        and v["legal_stage_events"] == 1
+        and v["legal_adopted_context_present"]
+        and v["legal_tasks_created"] >= 1)
+    if not legal_ok:
+        return "ERROR", "", "合法 stage→confirm 见证不成立/断裂（无法证明" \
+                          "修复未误伤正常采用链）"
+    if not v["race_interleave_hook_invoked"]:
+        return "ERROR", "", "受控交错钩未触发——竞态前提未证实，不得当通过"
+    if not v["race_stage_executed"]:
+        return "ERROR", "", "竞态场景 stage 未执行（观测不足）"
+    if v["race_row_decided_before_stage_write"] is not True:
+        return "ERROR", "", "未证明采用决定发生在 stage 发布之前（交错顺序" \
+                          "不成立）"
+    if v["race_final_status"] != "adopted":
+        return "ERROR", "", "交错后提案终态不是 adopted（并发决定未真实发生）"
+    if v["race_stage_error"] is None:
+        return "ERROR", "", "stage 未被拒绝也无产物——既非阻断也非复现" \
+                          "（观测不足）"
+    why = legit_rejection(v["race_stage_error_type"],
+                          v["race_stage_error_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"stage 异常不构成业务拒绝：{why}"
+    if v["race_stage_returned_block"] or v["race_stage_events"] > 0 \
+            or v["race_staged_context_on_adopted"] \
+            or v["race_frozen_block_on_adopted"]:
+        return "FAIL", "中", "stage 被拒绝但已决定行仍被写入产物/事件" \
+                            "（锁未守住）"
+    if v["race_confirm_adopted"]:
+        return "ERROR", "", "竞态后合法 confirm 仍采用（决定未生效，观测矛盾）"
+    return "PASS", "", "受控交错真实发生：决定先于 stage 写，stage 被真实" \
+                      "业务拒绝且零产物（原子锁守卫生效）"
 
 
 def judge_script_passfail(v: dict | None, what: str) -> tuple[str, str, str]:
     if not v:
         return "ERROR", "", f"{what}：无 verdict"
-    status = str(v.get("pass_fail") or "").lower()
+    bad = schema_error(what.split()[0], v)
+    if bad:
+        return bad
+    status = v["pass_fail"].lower()
     if status == "pass":
         return "PASS", "", f"{what}：通过"
     if status == "fail":
         return "FAIL", "高" if what.startswith("PUB") else "中", \
             f"{what}：脚本判定 FAIL（防线回退或正例断裂）"
-    return "ERROR", "", f"{what}：pass_fail 字段缺失/非法"
+    return "ERROR", "", f"{what}：pass_fail 取值非法 {v['pass_fail']!r}"
 
 
 def judge_adv1c(v: dict | None) -> tuple[str, str, str]:
-    """ADV-1C 为对照 case：存在且服务端推导票域非空即 PASS（信息性）。"""
     if not v:
         return "ERROR", "", "对照 case 缺失"
-    if int(v.get("server_derived_region_count") or 0) >= 1:
+    bad = schema_error("ADV-1C", v)
+    if bad:
+        return bad
+    if v["server_derived_region_count"] >= 1:
         return "PASS", "", "服务端推导票域非空（对照成立）"
     return "FAIL", "", "服务端推导票域异常为空"
 
 
 BUSINESS_CASES = [
-    {"id": "ADV-1A", "script": "adv01_submit_scope_leak.py", "judge": judge_adv1a,
-     "expect": "submit 期拒绝越界 bundle（服务端推导票域），provider 零调用零越权写"},
-    {"id": "ADV-1B", "script": "adv01_submit_scope_leak.py", "judge": judge_adv1b,
-     "expect": "显式空 allowed_region_ids（deny-all）提交期拒绝，provider 零调用"},
-    {"id": "ADV-1C", "script": "adv01_submit_scope_leak.py", "judge": judge_adv1c,
+    {"id": "ADV-1A", "script": "adv01_submit_scope_leak.py",
+     "judge": judge_adv1a,
+     "expect": "submit 期真实业务拒绝越界 bundle（服务端推导票域），"
+               "provider 零调用零越权写"},
+    {"id": "ADV-1B", "script": "adv01_submit_scope_leak.py",
+     "judge": judge_adv1b,
+     "expect": "显式空 allowed_region_ids（deny-all）提交期业务拒绝，"
+               "零调用零写"},
+    {"id": "ADV-1C", "script": "adv01_submit_scope_leak.py",
+     "judge": judge_adv1c,
      "expect": "对照：服务端推导票域非空"},
-    {"id": "ADV-2", "script": "adv02_incomplete_packet_adopted.py", "judge": judge_adv2,
-     "expect": "授权内裁剪/闭包不足不得进入可采用链；授权外隐私排除不阻断"},
-    {"id": "ADV-3", "script": "adv03_finalize_bypass.py", "judge": judge_adv3,
-     "expect": "finalize_proposal 旁路被封：无 stage/非 assisted 一律拒绝"},
-    {"id": "ADV-4", "script": "adv04_stage_decision_race.py", "judge": judge_adv4,
-     "expect": "stage 原子发布不污染已决定提案；竞态被 rowcount 守卫"},
+    {"id": "ADV-2", "script": "adv02_incomplete_packet_adopted.py",
+     "judge": judge_adv2,
+     "expect": "授权内裁剪/闭包不足在 submit/record/stage/confirm 之一被"
+               "真实业务拒绝且零采用；授权外隐私排除不误阻断且链完成有"
+               "scope/交付事实"},
+    {"id": "ADV-3", "script": "adv03_finalize_bypass.py",
+     "judge": judge_adv3,
+     "expect": "finalize 旁路对未 stage 提案给真实业务拒绝，零建票零注册表"
+               "变化，且合法 stage→confirm 支持路径可用"},
+    {"id": "ADV-4", "script": "adv04_stage_decision_race.py",
+     "judge": judge_adv4,
+     "expect": "受控交错真实发生且 stage 被锁/真实业务拒绝、零产物；合法"
+               " stage→confirm 见证不误报"},
     {"id": "COV-1A", "script": "cov01_scope_pairs_and_refs.py",
      "judge": lambda v: judge_script_passfail(v, "COV-1A 成对授权"),
      "expect": "成对 (sha,sheet) 授权单元核对通过"},
@@ -317,10 +917,91 @@ EXPECTED_IDS = [c["id"] for c in BUSINESS_CASES]
 
 
 # ----------------------------------------------------------------------
+# 基础设施：隔离环境 / 子进程 runner（绝不忽略返回码与管道状态）
+# ----------------------------------------------------------------------
+def audit_env(checkout: Path, case_dir: Path) -> dict[str, str]:
+    env = {k: val for k, val in os.environ.items()
+           if not k.startswith("CATER_") and k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(checkout / "src")
+    env["CATER_ENV_FILE"] = str(case_dir / ".audit-env-missing")
+    return env
+
+
+def run_script(script: Path, checkout: Path, *, timeout: int,
+               env_extra: dict | None = None) -> dict:
+    result = {"rc": None, "verdicts": {}, "errors": [],
+              "stdout_tail": "", "stderr_tail": ""}
+    case_cwd = Path(tempfile.mkdtemp(prefix="p3-gate-case-"))
+    try:
+        env = audit_env(checkout, case_cwd)
+        env["P3_AUDIT_CHECKOUT"] = str(checkout)
+        if env_extra:
+            env.update(env_extra)
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script)],
+                capture_output=True, text=True, cwd=str(case_cwd),
+                env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            result["errors"].append(f"子进程超时（>{timeout}s）")
+            return result
+        result["rc"] = proc.returncode
+        result["stdout_tail"] = proc.stdout[-1500:]
+        result["stderr_tail"] = proc.stderr[-1500:]
+        for line in proc.stdout.splitlines():
+            if not line.startswith("VERDICT "):
+                continue
+            try:
+                verdict = json.loads(line[len("VERDICT "):])
+            except json.JSONDecodeError as exc:
+                result["errors"].append(f"坏 JSON verdict：{exc}")
+                continue
+            if not isinstance(verdict, dict):
+                result["errors"].append("verdict 不是 JSON 对象")
+                continue
+            case = verdict.get("case")
+            if not isinstance(case, str) or not case:
+                result["errors"].append("verdict 缺 case 标识")
+                continue
+            if case in result["verdicts"]:
+                result["errors"].append(f"重复 case：{case}")
+                continue
+            result["verdicts"][case] = verdict
+        if proc.returncode != 0:
+            result["errors"].append(f"子进程非零退出 rc={proc.returncode}")
+        if not result["verdicts"] and not result["errors"]:
+            result["errors"].append("无 VERDICT 输出")
+    finally:
+        shutil.rmtree(case_cwd, ignore_errors=True)
+    return result
+
+
+def validate_case_set(expected: list[str], collected: list[str]) -> list[str]:
+    errors: list[str] = []
+    dup = sorted({c for c in collected if collected.count(c) > 1})
+    if dup:
+        errors.append(f"重复 case：{dup}")
+    missing = sorted(set(expected) - set(collected))
+    if missing:
+        errors.append(f"缺失 case：{missing}")
+    extra = sorted(set(collected) - set(expected))
+    if extra:
+        errors.append(f"未知 case：{extra}")
+    return errors
+
+
+def record(case: str, verdict: str, expectation: str, observed: str,
+           severity: str = "", evidence: dict | None = None) -> None:
+    RESULTS.append({"case": case, "verdict": verdict, "severity": severity,
+                    "expectation": expectation, "observed": observed,
+                    "evidence": evidence or {}})
+    print(f"[{verdict}] {case}: {observed}")
+
+
+# ----------------------------------------------------------------------
 # ENV-SENTINEL：父进程污染 + case 目录毒 .env 均不得进入子进程
 # ----------------------------------------------------------------------
 def case_env_sentinel(checkout: Path) -> None:
-    case = "ENV-SENTINEL"
     case_dir = Path(tempfile.mkdtemp(prefix="p3-gate-sentinel-"))
     (case_dir / ".env").write_text(
         'CATER_IMAP_PASSWORD="LOCAL_POISON"\n'
@@ -330,7 +1011,6 @@ def case_env_sentinel(checkout: Path) -> None:
     old = {k: os.environ.get(k) for k in polluted}
     os.environ.update(polluted)
     try:
-        # 公共 CLI 在隔离环境下必须正常离线运行（不崩、不读毒 .env）
         proc = subprocess.run(
             [sys.executable, "-m", "cater.app.cli",
              "--runtime", str(case_dir / "runtime"),
@@ -338,7 +1018,6 @@ def case_env_sentinel(checkout: Path) -> None:
             capture_output=True, text=True, cwd=str(case_dir),
             env=audit_env(checkout, case_dir), timeout=120)
         cli_rc, cli_out = proc.returncode, proc.stdout
-        # 污染仍在期间用 audit_env 起裸子进程回显 CATER_* 键名（只键名）
         probe = subprocess.run(
             [sys.executable, "-c",
              "import os;print(sorted(k for k in os.environ"
@@ -362,7 +1041,7 @@ def case_env_sentinel(checkout: Path) -> None:
     echo = (probe.stdout + probe.stderr).strip()
     leaked = probe.returncode != 0 or echo not in ("[]", "['CATER_ENV_FILE']")
     ok = cli_ok and not leaked
-    record(case, "PASS" if ok else "FAIL",
+    record("ENV-SENTINEL", "PASS" if ok else "FAIL",
            "父进程 CATER_* 毒值与 case 目录毒 .env 均不得进入子进程"
            "（ai status 离线可用；子进程 CATER_* 仅剩隔离指针）",
            f"ai_status rc={cli_rc} ai_mode={describe.get('ai_mode')} "
@@ -374,79 +1053,546 @@ def case_env_sentinel(checkout: Path) -> None:
 
 
 # ----------------------------------------------------------------------
-# 判定矩阵自检：只喂观测事实元组，不调用/不 mock 任何业务 validator
+# 判定矩阵自检：喂完整观测事实元组（含 schema 必填字段），断言精确判定
 # ----------------------------------------------------------------------
-def matrix_selfcheck() -> None:
-    scenarios = []
-    leak = {"submit_accepted": True, "provider_calls_total": 1,
-            "out_of_scope_sentinel_reached_provider": True,
+def _a1a(**kw):
+    base = {"submit_attempted": True, "submit_accepted": False,
+            "submit_rejected_at_entry": "ModelJobError: out of ticket scope",
+            "submit_rejected_type": "ModelJobError",
+            "submit_rejected_module": "cater.app.model_jobs",
+            "expected_rejection_classes": ["ModelJobError", "ValidationError"],
+            "provider_calls_total": 0,
+            "out_of_scope_sentinel_reached_provider": False,
             "proposals_added": 0, "zero_unauthorized_write": True}
-    scenarios += [
-        ("ADV1A-拒绝零调用", judge_adv1a,
-         {"submit_rejected_at_entry": "ModelJobError: x", "provider_calls_total": 0,
-          "proposals_added": 0}, "PASS", ""),
-        ("ADV1A-泄漏复现", judge_adv1a, leak, "FINDING", "高"),
-        ("ADV1A-泄漏+越权写", judge_adv1a, {**leak, "proposals_added": 1},
+    base.update(kw)
+    return base
+
+
+def _a1b(**kw):
+    base = {"submit_attempted": True, "submit_accepted": False,
+            "submit_rejected_at_entry": "ModelJobError: empty region set",
+            "submit_rejected_type": "ModelJobError",
+            "submit_rejected_module": "cater.app.model_jobs",
+            "expected_rejection_classes": ["ModelJobError", "ValidationError"],
+            "packet_complete": None, "packet_region_count": None,
+            "input_complete": None, "provider_calls_total": 0,
+            "proposals_added": 0, "zero_unauthorized_write": True}
+    base.update(kw)
+    return base
+
+
+def _a2(**kw):
+    base = {"packet_complete": False,
+            "packet_incomplete_reasons": ["value_trimmed:ev_x"],
+            "job_input_complete": 0, "trimmed_value_in_packet": True,
+            "suggestion_status": "recorded",
+            "submit_executed": True, "submit_error": None,
+            "submit_error_type": None, "submit_error_module": None,
+            "pump_executed": True, "pump_error": None,
+            "pump_error_type": None, "pump_error_module": None,
+            "record_outcome": "recorded", "record_reject_reasons": [],
+            "record_rejection_event": False,
+            "stage_executed": True,
+            "stage_error": "MappingConfirmationError: incomplete packet",
+            "stage_error_type": "MappingConfirmationError",
+            "stage_error_module": "cater.app.mapping_confirm",
+            "confirm_executed": False, "confirm_error": None,
+            "confirm_error_type": None, "confirm_error_module": None,
+            "stage_created": False, "confirm_adopted": False,
+            "chain_completed_despite_incomplete_packet": False,
+            "process_status": None, "server_derived_region_count": 2,
+            "provider_calls_total": 1, "proposals_added": 1,
+            "zero_unauthorized_write": True,
+            "expected_rejection_classes": [
+                "ModelJobError", "MappingConfirmationError",
+                "ValidationError", "StateTransitionError"]}
+    base.update(kw)
+    return base
+
+
+def _a3(**kw):
+    base = {"finalize_attempted": True, "legacy_api_present": True,
+            "legacy_signature_matches": True,
+            "legacy_api_outcome": "business_rejected",
+            "bypass_error": "MappingConfirmationError: proposal not staged",
+            "bypass_error_type": "MappingConfirmationError",
+            "bypass_error_module": "cater.app.mapping_confirm",
+            "expected_rejection_classes": [
+                "MappingConfirmationError", "ValidationError",
+                "StateTransitionError"],
+            "proposal_status_before": "pending",
+            "proposal_status": "pending", "adopted_without_stage": False,
+            "staged_context_present": False, "stage_events_count": 0,
+            "tasks_created": 0, "zero_unauthorized_business_write": True,
+            "registry_rules_unchanged": True,
+            "supported_path_stage_ok": True,
+            "supported_path_stage_error": None,
+            "supported_path_stage_error_type": None,
+            "supported_path_stage_error_module": None,
+            "supported_path_confirm_adopted": True,
+            "supported_path_stage_events": 1,
+            "supported_path_tasks_created": 1}
+    base.update(kw)
+    return base
+
+
+def _a4(**kw):
+    base = {"race_interleave_hook_invoked": True,
+            "race_row_decided_before_stage_write": True,
+            "race_stage_executed": True,
+            "race_stage_error": "MappingConfirmationError: already decided",
+            "race_stage_error_type": "MappingConfirmationError",
+            "race_stage_error_module": "cater.app.mapping_confirm",
+            "race_stage_returned_block": False,
+            "race_anomaly_confirmed": False,
+            "race_final_status": "adopted",
+            "race_staged_context_on_adopted": False,
+            "race_frozen_block_on_adopted": False,
+            "race_stage_events": 0, "race_confirm_adopted": False,
+            "race_tasks_created": 0,
+            "legal_stage_executed": True, "legal_stage_error": None,
+            "legal_stage_error_type": None,
+            "legal_stage_error_module": None,
+            "legal_stage_created": True, "legal_confirm_adopted": True,
+            "legal_stage_events": 1,
+            "legal_adopted_context_present": True,
+            "legal_tasks_created": 1,
+            "expected_rejection_classes": [
+                "MappingConfirmationError", "ValidationError",
+                "StateTransitionError"],
+            "zero_unauthorized_business_write": True}
+    base.update(kw)
+    return base
+
+
+def matrix_selfcheck() -> None:
+    scenarios = [
+        # —— 协调者 d2fe5e1 初审 4 例误 PASS 的原始输入：必须 ERROR ——
+        ("C1原始残缺输入", judge_adv1a, {
+            "submit_rejected_at_entry": "ModelJobError: rejected",
+            "provider_calls_total": 0, "proposals_added": 1,
+            "zero_unauthorized_write": False}, "ERROR", ""),
+        ("C2原始崩溃输入", judge_adv1a, {
+            "submit_rejected_at_entry": "RuntimeError: crash",
+            "provider_calls_total": 0, "proposals_added": 0,
+            "zero_unauthorized_write": True}, "ERROR", ""),
+        ("C3原始签名错误", judge_adv3, {
+            "bypass_error": "TypeError: bad signature",
+            "adopted_without_stage": False}, "ERROR", ""),
+        ("C4原始缺字段异常", judge_adv2, {
+            "stage_error": "RuntimeError: crashed"}, "ERROR", ""),
+        # 4 例的完整 schema 版本：坏结果/非业务异常仍不得 PASS
+        ("C1完整拒绝+污染", judge_adv1a, _a1a(
+            proposals_added=1, zero_unauthorized_write=False),
          "FAIL", "高"),
-        ("ADV1A-静默接受", judge_adv1a,
-         {"submit_accepted": True, "provider_calls_total": 0}, "FAIL", "高"),
-        ("ADV1A-矛盾观测", judge_adv1a,
-         {"submit_rejected_at_entry": "x", "provider_calls_total": 1},
+        ("C2完整崩溃当拒绝", judge_adv1a, _a1a(
+            submit_rejected_at_entry="RuntimeError: crash",
+            submit_rejected_type="RuntimeError",
+            submit_rejected_module="builtins"), "ERROR", ""),
+        ("C3完整签名错误", judge_adv3, _a3(
+            legacy_signature_matches=False,
+            legacy_api_outcome="signature_error",
+            bypass_error="TypeError: bad signature",
+            bypass_error_type="TypeError",
+            bypass_error_module="builtins"), "ERROR", ""),
+        ("C4完整缺字段+异常", judge_adv2, _a2(
+            stage_error="RuntimeError: crashed",
+            stage_error_type="RuntimeError",
+            stage_error_module="builtins"), "ERROR", ""),
+
+        # —— ADV-1A ——
+        ("A拒绝零调用零写", judge_adv1a, _a1a(), "PASS", ""),
+        ("A拒绝但调用", judge_adv1a, _a1a(provider_calls_total=1),
+         "FAIL", "高"),
+        ("A泄漏复现", judge_adv1a, _a1a(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            provider_calls_total=1,
+            out_of_scope_sentinel_reached_provider=True), "FINDING", "高"),
+        ("A泄漏+越权写", judge_adv1a, _a1a(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            provider_calls_total=1,
+            out_of_scope_sentinel_reached_provider=True,
+            proposals_added=1, zero_unauthorized_write=False),
+         "FAIL", "高"),
+        ("A接受+调用无哨兵", judge_adv1a, _a1a(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            provider_calls_total=1), "FINDING", "高"),
+        ("A静默接受", judge_adv1a, _a1a(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None),
+         "FAIL", "高"),
+        ("A拒绝类型TypeError", judge_adv1a, _a1a(
+            submit_rejected_at_entry="TypeError: x",
+            submit_rejected_type="TypeError",
+            submit_rejected_module="builtins"), "ERROR", ""),
+        ("A拒绝类型AttributeError", judge_adv1a, _a1a(
+            submit_rejected_at_entry="AttributeError: x",
+            submit_rejected_type="AttributeError",
+            submit_rejected_module="builtins"), "ERROR", ""),
+        ("A拒绝类型ValueError", judge_adv1a, _a1a(
+            submit_rejected_at_entry="ValueError: x",
+            submit_rejected_type="ValueError",
+            submit_rejected_module="builtins"), "ERROR", ""),
+        ("A未知异常类", judge_adv1a, _a1a(
+            submit_rejected_at_entry="FakeBusinessError: x",
+            submit_rejected_type="FakeBusinessError",
+            submit_rejected_module="cater.app.errors"), "ERROR", ""),
+        ("A类别模块不匹配", judge_adv1a, _a1a(
+            submit_rejected_type="ModelJobError",
+            submit_rejected_module="cater.app.errors"), "ERROR", ""),
+        ("A非本调用点类别", judge_adv1a, _a1a(
+            submit_rejected_at_entry="StateTransitionError: x",
+            submit_rejected_type="StateTransitionError",
+            submit_rejected_module="cater.app.errors"), "ERROR", ""),
+        ("A矛盾观测", judge_adv1a, _a1a(submit_accepted=True), "ERROR", ""),
+        ("A缺字段", judge_adv1a, {"submit_accepted": False}, "ERROR", ""),
+        ("A类型错误", judge_adv1a, _a1a(provider_calls_total=True),
          "ERROR", ""),
-        ("ADV1A-无verdict", judge_adv1a, None, "ERROR", ""),
-        ("ADV1B-拒绝零调用", judge_adv1b,
-         {"submit_rejected_at_entry": "x", "provider_calls_total": 0},
-         "PASS", ""),
-        ("ADV1B-空票域复现", judge_adv1b,
-         {"submit_accepted": True, "provider_calls_total": 1}, "FINDING", "中"),
-        ("ADV2-裁剪被采用", judge_adv2,
-         {"packet_incomplete_reasons": ["value_trimmed:ev_x"],
-          "chain_completed_despite_incomplete_packet": True,
-          "suggestion_status": "recorded"}, "FINDING", "高"),
-        ("ADV2-仅隐私排除完成", judge_adv2,
-         {"packet_incomplete_reasons": ["region_omitted:reg_x"],
-          "chain_completed_despite_incomplete_packet": True,
-          "suggestion_status": "recorded"}, "PASS", ""),
-        ("ADV2-阻断零登记", judge_adv2,
-         {"packet_incomplete_reasons": ["value_trimmed:ev_x"],
-          "suggestion_status": "rejected", "stage_error": None,
-          "confirm_error": None}, "PASS", ""),
-        ("ADV2-阻断但已登记", judge_adv2,
-         {"packet_incomplete_reasons": ["value_trimmed:ev_x"],
-          "suggestion_status": "recorded",
-          "stage_error": "MappingConfirmationError: 阻断"}, "FAIL", "高"),
-        ("ADV2-未知", judge_adv2,
-         {"packet_incomplete_reasons": ["value_trimmed:ev_x"],
-          "suggestion_status": "none"}, "ERROR", ""),
-        ("ADV3-旁路被封", judge_adv3,
-         {"bypass_error": "ValidationError: 未 stage", "adopted_without_stage": False},
-         "PASS", ""),
-        ("ADV3-旁路复现", judge_adv3,
-         {"adopted_without_stage": True, "tasks_created": 0,
-          "zero_unauthorized_business_write": True,
-          "registry_rules_unchanged": True}, "FINDING", "高"),
-        ("ADV3-旁路+建票", judge_adv3,
-         {"adopted_without_stage": True, "tasks_created": 1}, "FAIL", "高"),
-        ("ADV4-竞态复现", judge_adv4,
-         {"anomaly_confirmed": True, "zero_unauthorized_business_write": True},
+        ("A写计数矛盾", judge_adv1a, _a1a(
+            proposals_added=1, zero_unauthorized_write=True), "ERROR", ""),
+
+        # —— ADV-1B ——
+        ("B拒绝零调用", judge_adv1b, _a1b(), "PASS", ""),
+        ("B空票域复现", judge_adv1b, _a1b(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            packet_complete=False, packet_region_count=0,
+            input_complete=0, provider_calls_total=1),
          "FINDING", "中"),
-        ("ADV4-守卫生效", judge_adv4,
-         {"anomaly_confirmed": False, "staged_context_on_adopted": False},
-         "PASS", ""),
+        ("B空集合被扩大", judge_adv1b, _a1b(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            packet_complete=True, packet_region_count=3,
+            input_complete=1, provider_calls_total=1),
+         "FINDING", "高"),
+        ("B静默接受", judge_adv1b, _a1b(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None,
+            packet_complete=False, packet_region_count=0,
+            input_complete=0), "FAIL", "中"),
+        ("B拒绝但调用", judge_adv1b, _a1b(provider_calls_total=1),
+         "FAIL", "中"),
+        ("B接受缺packet", judge_adv1b, _a1b(
+            submit_accepted=True, submit_rejected_at_entry=None,
+            submit_rejected_type=None, submit_rejected_module=None),
+         "ERROR", ""),
+
+        # —— ADV-2 ——
+        ("2submit期拒绝", judge_adv2, _a2(
+            suggestion_status="none", submit_error="ModelJobError: incomplete",
+            submit_error_type="ModelJobError",
+            submit_error_module="cater.app.model_jobs",
+            pump_executed=False, record_outcome="not_reached",
+            provider_calls_total=0, proposals_added=0,
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "PASS", ""),
+        ("2submit拒绝但调用", judge_adv2, _a2(
+            suggestion_status="none", submit_error="ModelJobError: incomplete",
+            submit_error_type="ModelJobError",
+            submit_error_module="cater.app.model_jobs",
+            pump_executed=False, record_outcome="not_reached",
+            provider_calls_total=1, proposals_added=0,
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "FAIL", "高"),
+        ("2登记期服务拒绝", judge_adv2, _a2(
+            suggestion_status="rejected", record_outcome="rejected_service",
+            record_reject_reasons=["input_complete=0：拒绝登记"],
+            record_rejection_event=True, proposals_added=0,
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "PASS", ""),
+        ("2登记拒绝无证据", judge_adv2, _a2(
+            suggestion_status="rejected", record_outcome="rejected_service",
+            record_reject_reasons=[], record_rejection_event=False,
+            proposals_added=0, stage_executed=False, stage_error=None,
+            stage_error_type=None, stage_error_module=None), "ERROR", ""),
+        ("2stage期拒绝", judge_adv2, _a2(), "PASS", ""),
+        ("2confirm期拒绝", judge_adv2, _a2(
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None, confirm_executed=True,
+            confirm_error="MappingConfirmationError: incomplete",
+            confirm_error_type="MappingConfirmationError",
+            confirm_error_module="cater.app.mapping_confirm"), "PASS", ""),
+        ("2stage非业务异常", judge_adv2, _a2(
+            stage_error="RuntimeError: crashed",
+            stage_error_type="RuntimeError",
+            stage_error_module="builtins"), "ERROR", ""),
+        ("2stage类型错误", judge_adv2, _a2(
+            stage_error="TypeError: bad call",
+            stage_error_type="TypeError",
+            stage_error_module="builtins"), "ERROR", ""),
+        ("2非本调用点类别", judge_adv2, _a2(
+            stage_error="KeyError: plan",
+            stage_error_type="KeyError",
+            stage_error_module="builtins"), "ERROR", ""),
+        ("2 pump异常", judge_adv2, _a2(
+            pump_error="RuntimeError: crashed",
+            pump_error_type="RuntimeError",
+            pump_error_module="builtins", record_outcome="pump_error",
+            suggestion_status="none", proposals_added=0,
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "ERROR", ""),
+        ("2裁剪被采用", judge_adv2, _a2(
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None, confirm_executed=True,
+            confirm_adopted=True,
+            chain_completed_despite_incomplete_packet=True,
+            process_status="ready"), "FINDING", "高"),
+        ("2裁剪stage无阻断", judge_adv2, _a2(
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "FINDING", "高"),
+        ("2裁剪采用+越权写", judge_adv2, _a2(
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None, confirm_executed=True,
+            confirm_adopted=True,
+            chain_completed_despite_incomplete_packet=True,
+            process_status="ready", zero_unauthorized_write=False),
+         "FAIL", "高"),
+        ("2stage拒绝后留产物", judge_adv2, _a2(
+            stage_created=True), "FAIL", "高"),
+        ("2confirm拒绝后仍采用", judge_adv2, _a2(
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None, confirm_executed=True,
+            confirm_error="MappingConfirmationError: incomplete",
+            confirm_error_type="MappingConfirmationError",
+            confirm_error_module="cater.app.mapping_confirm",
+            confirm_adopted=True), "FINDING", "高"),
+        ("2隐私排除链完成", judge_adv2, _a2(
+            packet_incomplete_reasons=["region_omitted:reg_x"],
+            trimmed_value_in_packet=False, stage_created=True,
+            stage_error=None, stage_error_type=None, stage_error_module=None,
+            confirm_executed=True, confirm_adopted=True,
+            chain_completed_despite_incomplete_packet=True,
+            process_status="ready"), "PASS", ""),
+        ("2隐私排除无scope", judge_adv2, _a2(
+            packet_incomplete_reasons=["region_omitted:reg_x"],
+            trimmed_value_in_packet=False, stage_created=True,
+            stage_error=None, stage_error_type=None, stage_error_module=None,
+            confirm_executed=True, confirm_adopted=True,
+            chain_completed_despite_incomplete_packet=True,
+            process_status="ready", server_derived_region_count=0),
+         "ERROR", ""),
+        ("2隐私排除被误阻断", judge_adv2, _a2(
+            packet_incomplete_reasons=["region_omitted:reg_x"],
+            trimmed_value_in_packet=False, stage_error=None,
+            stage_error_type=None, stage_error_module=None,
+            confirm_error="MappingConfirmationError: incomplete",
+            confirm_error_type="MappingConfirmationError",
+            confirm_error_module="cater.app.mapping_confirm",
+            stage_created=True, confirm_executed=True), "FAIL", "高"),
+        ("2完整packet正例", judge_adv2, _a2(
+            packet_complete=True, packet_incomplete_reasons=[],
+            job_input_complete=1, trimmed_value_in_packet=False,
+            stage_created=True, stage_error=None, stage_error_type=None,
+            stage_error_module=None, confirm_executed=True,
+            confirm_adopted=True,
+            chain_completed_despite_incomplete_packet=True,
+            process_status="ready"), "PASS", ""),
+        ("2完整packet被阻断", judge_adv2, _a2(
+            packet_complete=True, packet_incomplete_reasons=[],
+            job_input_complete=1, trimmed_value_in_packet=False,
+            stage_error="MappingConfirmationError: blocked",
+            stage_error_type="MappingConfirmationError",
+            stage_error_module="cater.app.mapping_confirm"),
+         "FAIL", "中"),
+        ("2无拒绝无产物", judge_adv2, _a2(
+            stage_executed=False, stage_error=None, stage_error_type=None,
+            stage_error_module=None), "ERROR", ""),
+        ("2缺字段", judge_adv2, {"stage_error": "RuntimeError: x"},
+         "ERROR", ""),
+        ("2布尔类型错误", judge_adv2, _a2(stage_created=1), "ERROR", ""),
+
+        # —— ADV-3 ——
+        ("3旁路被封+支持路径", judge_adv3, _a3(), "PASS", ""),
+        ("3旁路复现", judge_adv3, _a3(
+            legacy_api_outcome="adopted", bypass_error=None,
+            bypass_error_type=None, bypass_error_module=None,
+            proposal_status="adopted", adopted_without_stage=True),
+         "FINDING", "高"),
+        ("3旁路复现+建票", judge_adv3, _a3(
+            legacy_api_outcome="adopted", bypass_error=None,
+            bypass_error_type=None, bypass_error_module=None,
+            proposal_status="adopted", adopted_without_stage=True,
+            tasks_created=1, zero_unauthorized_business_write=False),
+         "FAIL", "高"),
+        ("3签名错误", judge_adv3, _a3(
+            legacy_signature_matches=False,
+            legacy_api_outcome="signature_error",
+            bypass_error="TypeError: bad signature",
+            bypass_error_type="TypeError",
+            bypass_error_module="builtins"), "ERROR", ""),
+        ("3旧API缺失", judge_adv3, _a3(
+            legacy_api_present=False, legacy_signature_matches=False,
+            legacy_api_outcome="missing", bypass_error=None,
+            bypass_error_type=None, bypass_error_module=None), "ERROR", ""),
+        ("3其他异常", judge_adv3, _a3(
+            legacy_api_outcome="other_error",
+            bypass_error="AttributeError: x",
+            bypass_error_type="AttributeError",
+            bypass_error_module="builtins"), "ERROR", ""),
+        ("3拒绝后状态污染", judge_adv3, _a3(
+            stage_events_count=1), "FAIL", "高"),
+        ("3拒绝后已采用", judge_adv3, _a3(
+            proposal_status="adopted", adopted_without_stage=True),
+         "FINDING", "高"),
+        ("3拒绝后建票", judge_adv3, _a3(
+            tasks_created=1, zero_unauthorized_business_write=False),
+         "FAIL", "高"),
+        ("3支持路径断裂", judge_adv3, _a3(
+            supported_path_stage_ok=False,
+            supported_path_stage_error="MappingConfirmationError: broken",
+            supported_path_stage_error_type="MappingConfirmationError",
+            supported_path_stage_error_module="cater.app.mapping_confirm",
+            supported_path_confirm_adopted=False,
+            supported_path_stage_events=0,
+            supported_path_tasks_created=0), "ERROR", ""),
+        ("3支持路径无票", judge_adv3, _a3(
+            supported_path_tasks_created=0), "ERROR", ""),
+        ("3缺字段", judge_adv3, {"bypass_error": "TypeError: x"},
+         "ERROR", ""),
+        ("3布尔类型错误", judge_adv3, _a3(adopted_without_stage=0),
+         "ERROR", ""),
+
+        # —— ADV-4 ——
+        ("4锁守卫生效", judge_adv4, _a4(), "PASS", ""),
+        ("4竞态复现", judge_adv4, _a4(
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=True,
+            race_anomaly_confirmed=True,
+            race_staged_context_on_adopted=True,
+            race_frozen_block_on_adopted=True, race_stage_events=1),
+         "FINDING", "中"),
+        ("4竞态+建票", judge_adv4, _a4(
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=True,
+            race_anomaly_confirmed=True,
+            race_staged_context_on_adopted=True,
+            race_frozen_block_on_adopted=True, race_stage_events=1,
+            race_tasks_created=1, zero_unauthorized_business_write=False),
+         "FAIL", "高"),
+        ("4交错未触发", judge_adv4, _a4(
+            race_interleave_hook_invoked=False,
+            race_row_decided_before_stage_write=False), "ERROR", ""),
+        ("4交错但未证明顺序", judge_adv4, _a4(
+            race_row_decided_before_stage_write=False), "ERROR", ""),
+        ("4交错终态非adopted", judge_adv4, _a4(
+            race_final_status="pending"), "ERROR", ""),
+        ("4stage非业务异常", judge_adv4, _a4(
+            race_stage_error="RuntimeError: crashed",
+            race_stage_error_type="RuntimeError",
+            race_stage_error_module="builtins", race_stage_returned_block=False),
+         "ERROR", ""),
+        ("4anomaly无事实", judge_adv4, _a4(race_anomaly_confirmed=True),
+         "ERROR", ""),
+        ("4拒绝但留产物", judge_adv4, _a4(
+            race_stage_error="MappingConfirmationError: blocked",
+            race_stage_error_type="MappingConfirmationError",
+            race_stage_error_module="cater.app.mapping_confirm",
+            race_stage_returned_block=False,
+            race_staged_context_on_adopted=True, race_stage_events=1,
+            race_anomaly_confirmed=True), "FINDING", "中"),
+        ("4合法见证断裂", judge_adv4, _a4(
+            legal_confirm_adopted=False, legal_stage_events=1),
+         "ERROR", ""),
+        ("4合法stage无事件", judge_adv4, _a4(
+            legal_stage_events=0), "ERROR", ""),
+        ("4合法采用无context", judge_adv4, _a4(
+            legal_adopted_context_present=False), "ERROR", ""),
+        ("4缺字段", judge_adv4, {"race_anomaly_confirmed": False},
+         "ERROR", ""),
+
+        # —— COV / PUB ——
+        ("COV/PUB通过", judge_script_passfail,
+         {"pass_fail": "pass"}, "PASS", ""),
+        ("COV/PUB失败", judge_script_passfail,
+         {"pass_fail": "FAIL"}, "FAIL", "中"),
+        ("COV/PUB缺失", judge_script_passfail, {}, "ERROR", ""),
+        ("COV/PUB非字符串", judge_script_passfail,
+         {"pass_fail": True}, "ERROR", ""),
     ]
     failures = []
     for name, judge, facts, expect_v, expect_s in scenarios:
-        got_v, got_s, _why = judge(facts)
+        if judge is judge_script_passfail:
+            got_v, got_s, _why = judge(facts, "COV-1A 自检")
+        else:
+            got_v, got_s, _why = judge(facts)
         if got_v != expect_v or got_s != expect_s:
             failures.append(f"{name}: 期望 {expect_v}/{expect_s or '-'}，"
                             f"实际 {got_v}/{got_s or '-'}")
     record("MATRIX-CHECK",
            "PASS" if not failures else "FAIL",
            f"判定矩阵 {len(scenarios)} 种观测事实结局按预期判定"
-           "（漏洞复现=FINDING/FAIL 绝不 PASS；未知=ERROR；"
-           "授权内丢失与授权外隐私排除区别正确）",
+           "（协调者初审 4 例原始残缺输入均 ERROR；完整版拒绝+污染=FAIL、"
+           "非业务异常=ERROR；坏结果优先；缺字段/类型错误=ERROR；竞态被"
+           "锁阻止与合法链有事实证明才 PASS）",
            f"{len(scenarios) - len(failures)}/{len(scenarios)} 命中"
            if not failures else "; ".join(failures))
+
+
+# ----------------------------------------------------------------------
+# 观察器契约自检：静态核对每个 verdict(...) 是否 emitted schema 必填字段
+# ----------------------------------------------------------------------
+def observer_contract_check() -> None:
+    failures: list[str] = []
+    seen_ids: list[str] = []
+    for case in BUSINESS_CASES:
+        case_id, script = case["id"], case["script"]
+        seen_ids.append(case_id)
+        if case_id not in SCHEMAS:
+            failures.append(f"{case_id}: 缺观测 schema")
+            continue
+        path = AUDIT_DIR / script
+        if not path.is_file():
+            failures.append(f"{case_id}: 观察器脚本缺失 {script}")
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError) as exc:
+            failures.append(f"{case_id}: 无法解析 {script}: {exc}")
+            continue
+        emitted: set[str] = set()
+        wildcard = False
+        found = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not (isinstance(func, ast.Name) and func.id == "verdict"):
+                continue
+            if not node.args or not isinstance(node.args[0], ast.Constant) \
+                    or node.args[0].value != case_id:
+                continue
+            found = True
+            for kw in node.keywords:
+                if kw.arg is None:
+                    wildcard = True
+                else:
+                    emitted.add(kw.arg)
+        if not found:
+            failures.append(f"{case_id}: {script} 未找到 verdict 调用")
+            continue
+        if wildcard:
+            failures.append(f"{case_id}: verdict 使用 **kwargs，静态契约"
+                            "无法核对")
+            continue
+        missing = sorted(set(SCHEMAS[case_id]) - emitted)
+        if missing:
+            failures.append(f"{case_id}: 观察器漏发必填字段 {missing}")
+    dup = sorted({i for i in seen_ids if seen_ids.count(i) > 1})
+    if dup:
+        failures.append(f"BUSINESS_CASES 重复 id {dup}")
+    for case_id, schema in SCHEMAS.items():
+        for field, kind in schema.items():
+            if not (kind in {"bool", "bool?", "int", "int?", "str", "str?", "list"}
+                    or kind.startswith("enum:")):
+                failures.append(f"{case_id}.{field}: 未知 kind {kind}")
+    record("OBSERVER-CONTRACT",
+           "PASS" if not failures else "FAIL",
+           "每个业务 case 的观察器 verdict 静态包含 schema 全部必填字段，"
+           "schema kind 合法、case id 不重复",
+           "全部契约字段齐备" if not failures else "; ".join(failures))
 
 
 # ----------------------------------------------------------------------
@@ -454,7 +1600,7 @@ def matrix_selfcheck() -> None:
 # ----------------------------------------------------------------------
 def tool_selfcheck() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="p3-gate-toolcheck-"))
-    checks: list[tuple[str, str, str]] = []  # (name, script, expect_error_substr)
+    checks: list[tuple[str, str, str]] = []
 
     s_exit1 = tmp / "exit1.py"
     s_exit1.write_text("import sys; sys.exit(1)\n", encoding="utf-8")
@@ -475,6 +1621,11 @@ def tool_selfcheck() -> None:
         encoding="utf-8")
     checks.append(("重复case", str(s_dup), "重复 case"))
 
+    s_badcase = tmp / "badcase.py"
+    s_badcase.write_text(
+        "print('VERDICT {\"pass_fail\": \"pass\"}')\n", encoding="utf-8")
+    checks.append(("缺case标识", str(s_badcase), "缺 case"))
+
     s_valid = tmp / "valid.py"
     s_valid.write_text(
         "print('VERDICT {\"case\": \"X\", \"pass_fail\": \"pass\"}')\n",
@@ -484,19 +1635,14 @@ def tool_selfcheck() -> None:
         got = run_script(Path(script), DEFAULT_CHECKOUT, timeout=2)
         joined = "; ".join(got["errors"])
         if expect_err not in joined:
-            failures.append(f"{name}：期望含「{expect_err}」，实际「{joined or '无错误'}」")
+            failures.append(
+                f"{name}：期望含「{expect_err}」，实际「{joined or '无错误'}」")
         if not got["errors"]:
             failures.append(f"{name}：被静默放行")
-    # 合法 verdict 脚本能被正常解析（不误伤）
     got = run_script(s_valid, DEFAULT_CHECKOUT, timeout=30)
     if got["errors"] or got["verdicts"].get("X", {}).get("pass_fail") != "pass":
         failures.append(f"合法脚本被误判：{got['errors']}")
-    # 缺/重/未知 case 清单核对
-    manifest_errors = validate_case_set(
-        ["A", "B"], ["A"]) or ["<未检出缺失>"]
-    if "<未检出缺失>" not in manifest_errors:
-        pass  # 缺 B 被检出
-    else:
+    if not validate_case_set(["A", "B"], ["A"]):
         failures.append("缺 case 未检出")
     if not validate_case_set(["A"], ["A", "B"]):
         failures.append("未知 case 未检出")
@@ -505,8 +1651,8 @@ def tool_selfcheck() -> None:
     shutil.rmtree(tmp, ignore_errors=True)
     record("TOOL-CHECK",
            "PASS" if not failures else "FAIL",
-           "子进程 exit1无verdict/超时/坏JSON/重复case 一律 ERROR；"
-           "缺/重/未知 case 清单核对生效；合法 verdict 不误伤",
+           "子进程 exit1无verdict/超时/坏JSON/重复case/缺case标识 一律 "
+           "ERROR；缺/重/未知 case 清单核对生效；合法 verdict 不误伤",
            "全部按 ERROR/检出处理" if not failures else "; ".join(failures))
 
 
@@ -539,11 +1685,9 @@ def run_business(checkout: Path, timeout: int) -> None:
     by_id = {c["id"]: c for c in BUSINESS_CASES}
     for case_id in EXPECTED_IDS:
         if case_id not in all_verdicts:
-            if not any(e.startswith(("ADV", "COV", "PUB")) for e in
-                       run_errors + set_errors):
-                record(case_id, "ERROR", by_id[case_id]["expect"],
-                       "无 verdict（见 TOOL 错误）")
-            continue  # 已在 TOOL/缺失 记录
+            record(case_id, "ERROR", by_id[case_id]["expect"],
+                   "无 verdict（子进程失败/超时/缺 case，见 TOOL 错误）")
+            continue
         verdict, severity, why = by_id[case_id]["judge"](all_verdicts[case_id])
         record(case_id, verdict, by_id[case_id]["expect"], why,
                severity=severity,
@@ -556,24 +1700,45 @@ def run_business(checkout: Path, timeout: int) -> None:
 # 实际执行代码状态记录（绝不只记审核资产树 HEAD）
 # ----------------------------------------------------------------------
 def git_out(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True,
-                          cwd=str(repo)).stdout.strip()
+    proc = subprocess.run(["git", *args], capture_output=True, text=True,
+                          cwd=str(repo))
+    return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
 def git_rc(repo: Path, *args: str) -> int:
-    return subprocess.run(["git", *args], cwd=str(repo)).returncode
+    return subprocess.run(["git", *args], cwd=str(repo),
+                          capture_output=True).returncode
+
+
+def tree_digest(root: Path) -> str:
+    if not root.is_dir():
+        return ""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        digest.update(str(path.relative_to(root)).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()[:32]
 
 
 def describe_code_state(checkout: Path) -> dict:
     head = git_out(checkout, "rev-parse", "HEAD")
     src_last = git_out(checkout, "log", "-1", "--format=%H", "--", "src")
     src_dirty = bool(git_out(checkout, "status", "--porcelain", "--", "src"))
+    tests_dirty = bool(git_out(checkout, "status", "--porcelain", "--",
+                               "tests"))
     assets_dirty = git_out(AUDIT_REPO, "status", "--porcelain", "--",
                            "reviews/p3-independent")
     script_sha = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
-    baseline_src_same = (git_rc(checkout, "diff", "--quiet", REVIEW_BASELINE,
-                                "HEAD", "--", "src") == 0)
-    if baseline_src_same and not src_dirty:
+    baseline_src_same = bool(head) and (
+        git_rc(checkout, "diff", "--quiet", REVIEW_BASELINE, "HEAD",
+               "--", "src") == 0)
+    if not head:
+        note = "checkout 非 git 仓库或 HEAD 不可读；仅以 src/tests 摘要记录"
+    elif baseline_src_same and not src_dirty:
         note = (f"业务代码（src/，最后变更 {src_last[:7]}）与首轮审核基线 "
                 f"{REVIEW_BASELINE[:7]} 逐字节一致")
     elif baseline_src_same:
@@ -582,8 +1747,12 @@ def describe_code_state(checkout: Path) -> dict:
     else:
         note = (f"业务代码已偏离首轮基线 {REVIEW_BASELINE[:7]}（修复已并入或"
                 f"基线不可达）；本结果针对实际执行 checkout {head[:7]}")
-    return {"checkout": str(checkout), "checkout_head": head,
-            "business_code_commit": src_last, "src_tree_dirty": src_dirty,
+    return {"checkout": str(checkout),
+            "checkout_head": head or "unknown",
+            "business_code_commit": src_last or "unknown",
+            "src_tree_dirty": src_dirty, "tests_tree_dirty": tests_dirty,
+            "src_digest_32": tree_digest(checkout / "src"),
+            "tests_app_digest_32": tree_digest(checkout / "tests" / "app"),
             "src_matches_review_baseline": baseline_src_same,
             "audit_assets_dirty": bool(assets_dirty),
             "runner_sha256_16": script_sha, "dynamic_note": note}
@@ -609,9 +1778,11 @@ def main(argv=None) -> int:
                         "evidence/ 的 9b8 历史）")
     args = parser.parse_args(argv)
     checkout = Path(args.checkout).resolve()
+    set_active_checkout(checkout)
 
     case_env_sentinel(checkout)
     matrix_selfcheck()
+    observer_contract_check()
     tool_selfcheck()
     if args.include_business:
         run_business(checkout, args.timeout)
@@ -624,10 +1795,15 @@ def main(argv=None) -> int:
         mode = "collect-findings（发现采集，显式 opt-in；不可作为回归门禁）"
     else:
         mode = "regression-gate（回归门禁：仅全部预期 case PASS 退出 0）"
+    audit_scripts = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        for path in sorted(AUDIT_DIR.iterdir())
+        if path.is_file() and path.suffix in {".py", ".sh"}}
     payload = {**state, "review_baseline": REVIEW_BASELINE, "mode": mode,
                "python": sys.version.split()[0],
                "business_cases_run": bool(args.include_business),
                "expected_cases": EXPECTED_IDS,
+               "audit_scripts_sha256_16": audit_scripts,
                "results": RESULTS}
     results_path = Path(args.output) if args.output \
         else AUDIT_DIR / "results.json"
