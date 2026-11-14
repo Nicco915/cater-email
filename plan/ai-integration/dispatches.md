@@ -178,3 +178,10 @@ P3 ctx_92e28b283b7f正式交付c92613b/e7c8121/1763ad0，协调者独立复核�
 Orca创建显式child cater-ai-p4（identity wt2:local:494ae82d-9b6b-40bd-a438-a2ca50a8e156），branch Nicco915/cater-ai-p4，exact base d215e54e0e69f6434ba990a367981a6e130720e7，setup skip。exact树terminal create运行`dsh --profile dsh-tui`，handle term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d。已有登录，跳过欢迎guide，未改模型/全局权限/凭据。manual dispatch task_dd57d3f2ffa8→ctx_89c637efef79，return-preamble，injected=false。当前完整protocol及DeepSeek canonical任务/限制写入worker ignored runtime/ai-orchestration/p4-current-task.md，替代历史Claude inline任务；初始短提示只让读文件，accepted=true（DSH provider不支持turn_started观测，不能据此声称实施完成）。
 
 初始提示后一次screen回执ae7aae5d-6cd2-4a3d-a426-4341f8a80d2a证明DSH正在本树读取P3 model/confirmation/registry API，已开始任务；不以provider不支持观测而重复发提示。持久小回执p4-dispatch.json；完整原始回执仅主树ignored runtime/ai-orchestration/p4-dispatch-receipt.json。仅P4实施启动，独审待交付后以独立DeepSeek树派发；P5未启动。Gate A/B/C与固定模板/权限/商业隔离全部保留。派发后按Orca wake loop结束turn，不poll/watch/sleep。
+
+
+## 2026-11-15 P4交付与独立DeepSeek审核
+
+msg_2a67cdb8dea7收到实施86738bb正式worker_done；25files/4552insertions，source树干净。两次owned git stage/commit一次性权限菜单已核对范围后放行，无全局权限变化。报告与关键diff已读，P4尚未集成；完整回归与确认批次输出链仍待审核。p4-review.md保留当前concerns，不把19个新测试/旧路径浏览器截图当作完整mapped输出证明。
+
+新独审task_b191a6ad094b（依赖已交付P4 task）/ctx_3fd0e3e087d3，exact candidate86738bb，child cater-ai-p4-audit identity wt2:local:61053bda-b51d-493e-9777-43632836401f，branch Nicco915/cater-ai-p4-audit，term_26b90619-222f-44e7-b359-b1d6ec55c423，`dsh --profile dsh-tui`。manual dispatch injected=false，完整protocol/spec/current IDs写ignored runtime/ai-orchestration/p4-audit-current-task.md，初始短读文件提示accepted，request e95c8114-51d7-4202-a3d0-a7f9dfcf4582；DSH provider本身不报告turn_started，不重复发送。全原始回执仅主树ignored runtime/ai-orchestration/p4-audit-dispatch-receipt.json。审核严格只新增reviews/p4-independent，所有修复仍原DeepSeek实施树，P5继续逻辑阻断直到审核验收。

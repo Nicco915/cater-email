@@ -10,7 +10,7 @@
 |P2 DeepSeek|E.4后续修复已验收集成|source6704871→main2e51699；独立主树1190 passed/3 skipped，公开8/8 PASS；Task已完成，精确终端已关闭/ptyKilled=true，见p2-review.md|
 |P3 DeepSeek|离线阶段已验收集成|source ba8088b→main7f9b22a；主树1301 passed/3 skipped，真实provider仍Gate A，见p3-review.md|
 |P3独立审核 DeepSeek|v5已验收集成|source cb8db66→main1e8473a；实际main11/11业务+117矩阵PASS；历史2925cef发现保留；两worker已关闭ptyKilled=true|
-|P4 DeepSeek|已派发，待交付及独审|task_dd57d3f2ffa8 / ctx_89c637efef79，new child cater-ai-p4，base d215e54；执行tasks/p4-deepseek.md，见p4-dispatch.json|
+|P4 DeepSeek|source86738bb已交付，未验收/集成；独审已派|实施task_dd57d3f2ffa8 / ctx_89c637efef79；独审task_b191a6ad094b / ctx_3fd0e3e087d3，new child cater-ai-p4-audit，见p4-review.md|
 |E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|
 |P5 DeepSeek|依赖P4和E，未启动|整合回归、旁路与实单验收|
 

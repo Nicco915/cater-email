@@ -18,8 +18,16 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "dispatched; terminal screen proves active P4 API review; not completed or accepted",
-  "independent_audit": "required after implementation delivery; DeepSeek only",
+  "status": "implementation worker_done received; candidate 86738bb; not accepted or integrated",
+  "independent_audit": {
+    "task": "task_b191a6ad094b",
+    "dispatch": "ctx_3fd0e3e087d3",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "worktree": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0",
+    "prompt_request": "e95c8114-51d7-4202-a3d0-a7f9dfcf4582",
+    "prompt_accepted": true
+  },
   "p5_started": false,
   "open_gates": [
     "A",
@@ -27,5 +35,7 @@
     "C"
   ],
   "pushed": false,
-  "launch_screen_receipt": "ae7aae5d-6cd2-4a3d-a426-4341f8a80d2a"
+  "launch_screen_receipt": "ae7aae5d-6cd2-4a3d-a426-4341f8a80d2a",
+  "source_commit": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0",
+  "worker_done_message": "msg_2a67cdb8dea7"
 }

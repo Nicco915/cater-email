@@ -16,6 +16,12 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 旧漏洞原报告/2925cef FINDING保留。最新模式代次/语义版本/最终时刻、原子发布、完整性与确认事务内部采用能力均已验收；不能回退到公开decide/finalize模型采用或客户端bundle/allowlists注入。P2冒号商品吞行、原始/最终价和真正旧v2档重放都保留。
 
+## P4最新审核状态（2026-11-15）
+
+实施ctx_89c637efef79已worker_done succeeded，source86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0，原cater-ai-p4树tracked干净；仅收到交付，未验收/cherry-pick。报告19新测试、app680/7+config14、core566/5以及合成浏览器证据；全商业fixture回归待主树。确认批次offline输出未登记、计算输入/旧版本/歧义来源等需核实，见p4-review.md。
+
+独立DeepSeek审核task_b191a6ad094b / ctx_3fd0e3e087d3，terminal term_26b90619-222f-44e7-b359-b1d6ec55c423；new child /Users/nz/orca/workspaces/cater/cater-ai-p4-audit，branch Nicco915/cater-ai-p4-audit，exact base86738bb。仅可改reviews/p4-independent/**；完整任务书tasks/p4-independent-audit.md，protocol/current IDs写worker ignored runtime/ai-orchestration/p4-audit-current-task.md并已accepted读文件提示。派发后等待Orca唤醒，不poll；P5即使原DAG变ready也不得越过P4审核门禁。实施终端保留供具体返工，不重复拉起新实施树。
+
 ## 已完成worker与保留资源
 
 P3 task_33f485cceb49 / ctx_d61ec1f998df与审计task_e8f4d2223d80 / ctx_48d04318ebd8均worker_done。精确DSH终端term_5a59618d-6bf0-4454-9522-164a742ceac0、term_453b96f2-3c88-4e45-a613-34c4179b1558均在idle证明后关闭、ptyKilled=true；回执在p3-integration.json。P2终端也已关闭，源worktrees/commits保留，P2 uv.lock未跟踪不自动提交/删除。没有待续接的旧开发进程。
