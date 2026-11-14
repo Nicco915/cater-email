@@ -1,0 +1,31 @@
+{
+  "run": "run_44a2168ffbe2",
+  "coordinator": "term_30efa0f6-972d-4eba-8889-65582a77dabb",
+  "consumer_generation": 2,
+  "task": "task_dd57d3f2ffa8",
+  "dispatch": "ctx_89c637efef79",
+  "worker": "DeepSeek Harness",
+  "command": "dsh --profile dsh-tui",
+  "terminal": "term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d",
+  "worktree": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+  "worktree_identity": "wt2:local:494ae82d-9b6b-40bd-a438-a2ca50a8e156",
+  "branch": "Nicco915/cater-ai-p4",
+  "base": "d215e54e0e69f6434ba990a367981a6e130720e7",
+  "dispatch_receipt": "d9b52cf8-4df9-43e8-8cdf-93c53e0973f1",
+  "dispatch_request": "a5056fc2-f4f3-46ab-bb64-6a8dd1dbbdd1",
+  "injected": false,
+  "worker_task_file": "runtime/ai-orchestration/p4-current-task.md",
+  "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
+  "prompt_accepted": true,
+  "prompt_observation": "unsupported",
+  "status": "dispatched; terminal screen proves active P4 API review; not completed or accepted",
+  "independent_audit": "required after implementation delivery; DeepSeek only",
+  "p5_started": false,
+  "open_gates": [
+    "A",
+    "B",
+    "C"
+  ],
+  "pushed": false,
+  "launch_screen_receipt": "ae7aae5d-6cd2-4a3d-a426-4341f8a80d2a"
+}

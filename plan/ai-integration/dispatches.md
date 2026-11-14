@@ -169,3 +169,12 @@ P3 ctx_92e28b283b7f正式交付c92613b/e7c8121/1763ad0，协调者独立复核�
 期间P2 ctx_8b023acf3607交付5b3b3ed（报告删除因式搜索、受控alias、旧档一致）；be0ccff的最后语义约束由原生follow-up task_0a27fc294f37 / ctx_11477b107a7d继续，同树/term_10fd8bc2f8e706e43ddb118412ddcda6。worker-show确认ready/live/working，未重复启动；当前只收到报告，未将5b3b3ed当协调者验收，完整8例/主树回归仍待补丁最终审查。
 
 额度阻断：msg_stop_0d919c0b12478f8eaef93601证明P2推理因服务429结束；对P3及P3审计各一次exact terminal worker-read也确认同一5小时额度错误。三个dispatch开放、进程live，未声称退出；未自动重试、换服务或购买。已用异步问题直接请用户决定等待/DeepSeek/其他Claude服务。原树状态和审核脚本未提交补丁已备份，完整句柄、Task、续接/所有权要求见resume-after-quota.md。没有重置Run或提前启动P4/P5。
+
+
+## 2026-11-14 P4新协调正式派发
+
+用户FINAL HANDOFF RELEASE后，generation2唯一协调term_30efa0f6-972d-4eba-8889-65582a77dabb直接继续；未重复run-use/新建Run或协调者。check邮箱为空；task-list --ready仅task_dd57d3f2ffa8。reviewed main d215e54 tracked干净，P3/P2离线证据不变，未重跑已通过整套。
+
+Orca创建显式child cater-ai-p4（identity wt2:local:494ae82d-9b6b-40bd-a438-a2ca50a8e156），branch Nicco915/cater-ai-p4，exact base d215e54e0e69f6434ba990a367981a6e130720e7，setup skip。exact树terminal create运行`dsh --profile dsh-tui`，handle term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d。已有登录，跳过欢迎guide，未改模型/全局权限/凭据。manual dispatch task_dd57d3f2ffa8→ctx_89c637efef79，return-preamble，injected=false。当前完整protocol及DeepSeek canonical任务/限制写入worker ignored runtime/ai-orchestration/p4-current-task.md，替代历史Claude inline任务；初始短提示只让读文件，accepted=true（DSH provider不支持turn_started观测，不能据此声称实施完成）。
+
+初始提示后一次screen回执ae7aae5d-6cd2-4a3d-a426-4341f8a80d2a证明DSH正在本树读取P3 model/confirmation/registry API，已开始任务；不以provider不支持观测而重复发提示。持久小回执p4-dispatch.json；完整原始回执仅主树ignored runtime/ai-orchestration/p4-dispatch-receipt.json。仅P4实施启动，独审待交付后以独立DeepSeek树派发；P5未启动。Gate A/B/C与固定模板/权限/商业隔离全部保留。派发后按Orca wake loop结束turn，不poll/watch/sleep。

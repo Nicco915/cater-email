@@ -25,7 +25,7 @@ Orca登记的只作读取审核基线 /Users/nz/orca/workspaces/cater/cater-p3-a
 ## 新session下一步
 
 1. 当前Run接管已核实并记录，见p4-coordinator-handoff.json。新协调收到最终继续指令后直接派P4，不再等交接确认；旧session不再并行派发。
-2. P4还未启动。复用ready task_dd57d3f2ffa8，旧Claude标题/inline spec已由用户2026-11-14全部DSH明确覆盖；canonical任务书tasks/p4-deepseek.md（已更新确认权威与接口约束）。从最新已审核main创建新Orca child worktree，派DeepSeek。P5 task_f97cb6249b87仍pending依赖P4/E；不得提前启动。
+2. P4已由当前唯一协调者派发：task_dd57d3f2ffa8 / ctx_89c637efef79，DeepSeek终端term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d；新Orca child树/Users/nz/orca/workspaces/cater/cater-ai-p4，branch Nicco915/cater-ai-p4，reviewed base d215e54。旧Claude标题/inline spec由2026-11-14全部DSH授权及当前完整任务文件覆盖；canonical任务书tasks/p4-deepseek.md。manual dispatch未inject，protocol+最新任务书/约束保存在worker ignored runtime/ai-orchestration/p4-current-task.md，短读文件提示accepted。详细回执p4-dispatch.json；仅已派发，未声称交付/验收。P5 task_f97cb6249b87仍pending依赖P4/E；不得提前启动。
 3. 完整做P4.1—4.5：人工审核/例外确认与真实字段追溯、隔离和权限、模型不可用与异步状态、保留/备份说明。浏览器合成实测需Orca browser技能。stage是准备不是采用，UI用合法stage→confirm事务；规则启用另审。输出模板不加审计列，不新增Feishu机器人/自动收件回邮权限。
 
 ## 永久边界与执行约定
