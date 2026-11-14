@@ -29,6 +29,8 @@ P3此前六项要求详见tasks/p3-review2.md：模式/政策代次撤销、每�
 
 ## 接下来执行
 
+最新实际复核：2925cef已独立修好两处最终窗口，但v4对干净实际树完整11条业务门禁exit1：ADV-4 stage后公开decide可直接adopted/任务0（真实权限旁路）；ADV-1A/1B旧bundle参数TypeError、COV脚本旧API崩溃导致缺3case（工具适配错误）。不合入P3。续修任务书分别tasks/p3-adoption-authority-review.md与tasks/p3-audit-public-api-review.md；协调者明确批准ID-only应用绑定接口删除旧原型bundle/allowlists签名，但TypeError不能单独充当业务拒绝。新Task/Dispatch以随后回执为准。
+
 1. 核对P3新交付和当前HEAD，独立重放两项最终窗口与必要旧反例；不把worker自报/Task完成等同验收。
 2. 审核v4审计资产并对实际P3固定代码跑完整11条业务门禁；发现工具接口不匹配交原DSH审计树修，不能改业务迁就错误测试。
 3. P3通过再协调集成，冲突交原worker处理；必要主树回归必须实际包含已验收P2修复。worker未获合并其他树权限。
