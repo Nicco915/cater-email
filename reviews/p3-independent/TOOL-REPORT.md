@@ -1,313 +1,279 @@
-# P3 独立审核门禁工具报告（run_audit.py v4）
+# P3 独立审核门禁工具报告（run_audit.py v5）
 
-- **任务契约**：`/Users/nz/Downloads/cater/plan/ai-integration/tasks/p3-audit-tool-handoff.md`
-  与二审 `tasks/p3-audit-review2.md`。
+- **任务契约**：主树 `plan/ai-integration/tasks/p3-audit-tool-handoff.md`、
+  `tasks/p3-audit-review2.md`、`tasks/p3-audit-public-api-review.md`。
 - **参考模板（只读）**：主树 `reviews/p2-independent/run_audit.py`。
-- **工具修正提交**：`34f82e0`（typed observations / verified business
-  rejections）、`7ecf6a0`（ADV-4 写归因、pump 故障顺序）、`252d903`
-  （review2：真实提交前 packet/对照 + 锁/串行化结局）、`bfa1a8a`
-  （ADV-4 错误分支自检隔离）；均只改
-  `reviews/p3-independent/`。
+- **v5 适配提交**：`c76c993`（`Adapt P3 audit to public ID-bound API and
+  clean 2925cef gate`）；此前 v2-v4 提交 `34f82e0`、`7ecf6a0`、`252d903`、
+  `bfa1a8a`、`4d0eb81` 等保留。只改 `reviews/p3-independent/`。
 - **历史保留**：`REPORT.md`、`evidence/`、`results-9b8-business.json` 为
-  9b8c576 首轮审核历史，未改写；本报告不将其改写成修复后 PASS。
+  9b8c576 首轮历史；review2 的 102 项矩阵/合成副本证据保留；未改写为
+  修复后 PASS。
 - **范围**：未改 `src/`、`tests/`、迁移/模板、`docs/testing-and-production.md`；
-  未合并/拣选其他 worktree；未 push；未调用真实模型/IMAP/SMTP/Feishu/业务网络。
+  未合并/拣选其他 worktree；未 push；未调用真实模型/IMAP/SMTP/Feishu/
+  业务网络；未读 `.env`/keychain/商业 input/output/main runtime。
 
-## 一、d2fe5e1 初审 4 例误 PASS：一次修正全部 judge 与观察器
+## 一、实际 clean checkout 门禁结果（v5）
 
-协调者直调判定器的 4 个事实输入，当前结果（矩阵回归逐条覆盖）：
+P3 工作树在运行时是 **dirty**（见第九节），因此没有直接跑它；用只读
+临时 clone 对**精确 commit** 运行，结果文件记录 `checkout_head`、
+`src_digest_32`、`src_tree_dirty=false`、`tests_tree_dirty=false`、
+`audit_assets_dirty=false`、runner/脚本 sha256。
 
-| 初审输入 | 当前结果 | 原因 |
-| --- | --- | --- |
-| ADV-1A `ModelJobError: rejected`, calls=0, proposals_added=1, zero_write=False | **ERROR**（原始残缺输入）；补全 schema 后 **FAIL 高** | 缺类型/模块等必填观测 → ERROR；补全后先判越权写 → FAIL |
-| ADV-1A `RuntimeError: crash`, calls=0, proposals_added=0, zero_write=True | **ERROR** | RuntimeError 不在 checkout 的 CaterError 体系，不按字符串 truthiness 当拒绝 |
-| ADV-3 `TypeError: bad signature`, adopted_without_stage=False | **ERROR** | TypeError 是调用错误；API 变更须有受控业务拒绝 + 支持路径证明 |
-| ADV-2 仅 `stage_error=RuntimeError: crashed`，其他事实缺失 | **ERROR** | 缺 schema 必填字段；补全后 RuntimeError 仍 ERROR |
+### 1. 精确 2925cef（协调者点名的实际修复树）
 
-修正不是替换 4 个字符串，而是：强制观测 schema、真实异常类/模块核对、
-先坏结果再阻断、四个 ADV 观察器全部重写、102 例判定矩阵、观察器静态契约。
+`results-2925cef-business.json`，**exit 1**：
 
-## 二、强制观测 schema 与类型纪律
+| 组 | 结果 |
+| --- | --- |
+| ENV-SENTINEL / MATRIX-CHECK / OBSERVER-CONTRACT / TOOL-CHECK | PASS（矩阵 117/117） |
+| ADV-1A / ADV-1B / ADV-1C | PASS（v5 结构边界 + ID-only 支持路径） |
+| ADV-2 | PASS（record 期真实业务拒绝，零采用） |
+| ADV-3 | PASS（finalize 受控拒绝 + 合法 stage→confirm 支持路径） |
+| **ADV-4** | **FINDING 高**：stage 后独立 `decide_proposal(adopt=True)` 仍 adopted（终态 adopted、context 存在、任务 0）；合法 stage→confirm 正常 |
+| COV-1A / COV-1B / COV-2A / COV-2B | PASS（COV-1B/2A/2B 已接回 public ID-only API） |
+| PUB-1 | PASS |
 
-- `SCHEMAS` 逐 case 声明字段：`bool` 必须 `type(x) is bool`（不接受 0/1）；
-  `int` 必须非负 `int`（不接受 bool）；`str` 非空；`str?` 只能显式
-  `None` 或非空 str；`list` 必须是字符串列表；枚举字段限定取值。
-- 缺字段、类型不符、结构性矛盾 → **ERROR**；计数/布尔绝不靠
-  `.get(..., 0/True)` 兜底。
-- 结构一致性只拦“观测不可能/自相矛盾”，不把漏洞状态误判成工具错误：
-  - submit accepted 与 rejected message 互斥；`zero_unauthorized_write`
-    与 proposals 增量算术一致；哨兵到达 provider ⇒ calls>0；
-  - packet complete / pre-submit packet complete 与各自 reasons 一致；
-  - record outcome 与 job suggestion_status/reasons/事件一致；
-  - ADV-2 route/packet/pre-submit/control 形状一致；
-  - ADV-3 section 与 API 存在性/结果一致；
-  - ADV-4 decision/stage/legal 三路结果与 context/block/events/tasks 一致；
-  - 拒绝后仍有产物**不**在 schema 层被吞成 ERROR，而由 judge 判 FAIL。
+元数据：`checkout_head=2925cef1f8e7e2038e47c1fe14e4b912a054dddd`，
+`src_digest_32=1118760305476f9606ea8d554cc34a18`，`runner_sha256_16=
+3aeae3eeff15ec2a`，business_cases_run=true。**ADV-4 的 FINDING 是
+诚实的非零发现，未改写为 PASS。**
 
-观察器 verdict 额外记录 `state_before`/`state_after` 与 `api_context`。
+### 2. 精确 776a9ff（P3 实现者随后提交的 adoption-authority 修复）
 
-## 三、真实业务异常证明（不是字符串白名单）
+协调者要求“若 P3 新 commit 已交付，另对精确新 HEAD 跑门禁”。运行期间
+P3 HEAD 从 2925cef 前进到 `776a9ff`（父 `8af867b`，提交说明：
+“P3 adoption authority: model proposals adopt only in confirm
+transaction / treat v3 proposal-origin block as model evidence”）。
+对 clean `776a9ff` 另跑完整门禁：
 
-`ErrorIndex` 在**被测 checkout** 的 `src/` 上做 AST 解析：
+`results-776a9ff-business.json`，**exit 0**：
 
-- 建 `(module, class) → bases` 索引，只有继承链最终到达 `CaterError`
-  的类才算业务异常；
-- 观测必须同时给出 `type(exc).__name__` 与 `type(exc).__module__`；
-  二者必须与 checkout 中的定义匹配；
-- 该类还必须出现在该调用点 `expected_rejection_classes` 中，且预期
-  列表里的每个类都必须是 checkout 的真实业务异常；
-- `TypeError`、`RuntimeError`、`AttributeError`、`ValueError`、`KeyError`、
-  `Exception` 以及未知类名一律 ERROR；
-- `--checkout` 指向修复树时，索引也来自修复树。
+| 组 | 结果 |
+| --- | --- |
+| ENV-SENTINEL / MATRIX-CHECK / OBSERVER-CONTRACT / TOOL-CHECK | PASS（矩阵 117/117） |
+| ADV-1A / ADV-1B / ADV-1C / ADV-2 / ADV-3 / ADV-4 | PASS |
+| COV-1A / COV-1B / COV-2A / COV-2B | PASS |
+| PUB-1 | PASS |
 
-## 四、判定语义修正
+元数据：`checkout_head=776a9ff4298e0a3b9b789367a76bdfdd7f41d328`，
+`src_digest_32=679a2c43897dc02e34481bb0c34cf67d`，`runner_sha256_16=
+3aeae3eeff15ec2a`，business_cases_run=true。ADV-4 在 776a9ff 上
+`race_decide_outcome=business_rejected`、`stage_first_decide_outcome=
+business_rejected`、终态 pending、任务 0，旧 FINDING 已被该提交修复。
 
-### ADV-1A / ADV-1B（submit 期越权/空票域）
+**两个结果都保留**：2925cef 的 FINDING/exit1 是原始事实；776a9ff 的
+全 PASS/exit0 是新 commit 的新事实，不是把 2925cef 改成 PASS。
 
-- 先判哨兵泄漏与越权写：泄漏+零写 = **FINDING**，泄漏+写 = **FAIL**，
-  拒绝但已登记/写 = **FAIL**；
-- 拒绝通过条件：真实业务异常 + 该调用点预期类别 + provider 零调用；
-  拒绝后 payload 仍被调用 = FAIL（拒绝前外发）；
-- ADV-1B 显式空集合：接受且 packet 0 region 仍调 provider = **FINDING 中**；
-  接受且 packet 仍含区域并调用 = **FINDING 高**（范围扩大）；静默接受 = FAIL。
+## 二、协调者历史回报保留（不重写）
 
-### ADV-2（裁剪/闭包不全）——review2 重点
+协调者此前的 v4 实际门禁回报（写在任务书里，非本轮结果）：
 
-**（1）提交前无 packet 的真实路径**（`route_candidate` 抛业务异常）：
-观察器不再继承假的 `packet_complete=False`，而是：
+- ADV-1A/1B 因旧 `bundle` 参数抛 TypeError 判 **ERROR**；
+- `cov01` 脚本同样旧 API 调用崩溃 rc1，缺 COV-1B/2A/2B；
+- ADV-4 **FINDING 高**（stage 后独立 decide 仍 adopted、任务 0）；
+- ADV-1C/2/3、COV-1A、PUB-1 PASS。
 
-- `route_action="error"`，job packet 全部 `None`；
-- 用同一服务端 `authorized_scope_for_candidate` + 真实
-  `minimize_bundle`/`redact_tree` 独立生成 **pre_submit packet**，记录
-  `pre_submit_packet_complete`、`pre_submit_incomplete_reasons`、
-  `pre_submit_trimmed_value`；
-- 记录服务端 `server_derived_source_count`/`region_count`；
-- 记录 `submit_jobs_added`（拒绝前是否已建 model_job）；
-- 另跑一份完整 kit 的 `route_candidate` 对照，记录
-  `control_submit_accepted` / `control_route_action` /
-  `control_packet_complete` / 对照异常类。
+这些原始事实按原样保留。v5 的差异来自**工具适配**，不是把旧事实改写：
 
-judge 的通过条件（缺一即 ERROR/FAIL）：
+- ADV-1A/1B 的旧 ERROR 是 v4 观察器仍调用已删除的 caller-bundle API；
+  v5 观察器改为“公共签名结构边界 + ID-only 支持路径 + 持久 plan 的
+  服务端 scope seed”，在 clean 2925cef/776a9ff 上得到有证据的 PASS。
+- COV-1B/2A/2B 的 rc1/缺失是旧脚本调用旧 API；v5 改为 public ID-only
+  submit，四个 COV case 均存在且 PASS，单 case 异常被隔离为 FAIL 而非
+  吞掉后续 case。
+- ADV-4 的 FINDING 在 clean 2925cef 上**仍复现**并保持 exit1；776a9ff
+  的新提交修复后才 PASS。两个事实分别记录。
 
-- 预提交 packet **确实** 为授权内不完整（`complete=False` 且 loss 非空，
-  不是只有 `region_omitted/source_omitted`）；
-- 服务端 source/region 非空（不能拿空 scope 冒充本票闭包问题）；
-- 完整输入对照 **真正提交成功** 且 packet complete（证明拒绝只针对
-  不完整输入，不是任意 ModelJobError/全局过度拒绝）；
-- 主拒绝是 checkout 中的真实业务异常且属于预期类别；
-- provider 零调用、`submit_jobs_added=0`、零 proposal/stage/confirm/
-  任务副作用。
+## 三、ADV-1A：旧注入面结构边界 + ID-only 支持路径
 
-若预提交 packet 完整或仅隐私排除 → **FAIL**（过度拒绝/区别错误）；
-若对照也被业务拒绝 → **FAIL**（过度拒绝）；对照非业务异常 → **ERROR**；
-缺 pre-submit/对照/异常类 → **ERROR**。协调者 review2 给出的实际观察器
-形状（`packet_complete=None, reasons=[], job_input_complete=None,
-trimmed=None`）现在走该分支：有真实 pre-submit/对照证据时 PASS，缺证据时
-ERROR，不再误报“隐私排除 FAIL”。
+实际 P3 2925cef/776a9ff 的公共入口：
 
-**（2）已有 job packet 的其余路径**：
-
-- 先判采用/交付：授权内 loss 被 confirm 采用/交付 = **FINDING 高**；
-  伴随越权写 = **FAIL 高**；仅 stage 产物无阻断 = **FINDING 高**；
-  仅登记未 stage = **ERROR**（阻断未证实）。
-- 合法提前拒绝支持 **submit / record / stage / confirm** 四点：
-  - submit：真实业务异常 + provider 零调用；
-  - record：`suggestion_status=rejected` + 非空 reject_reasons +
-    `suggestion_rejected` 事件 + 零 proposal；
-  - stage：真实业务异常 + 零 stage 产物/零采用；
-  - confirm：真实业务异常 + 零采用/交付（允许之前的合法 stage 产物，
-    因为 confirm 是采用闸）。
-- 拒绝后继续 stage/confirm 或留下产物 = **FAIL**（状态污染）。
-- 授权外隐私排除：链完成 PASS 须有服务端 `server_derived_region_count ≥ 1`
-  + recorded + stage_created + confirm_adopted + process ready；
-  误判为不完整而阻断 = **FAIL 高**；完整 packet 被阻断 = **FAIL 中**。
-- `record_suggestion` 的已知限制见第九节。
-
-### ADV-3（finalize 旁路 / 公共 API 变更）
-
-- 先判采用/交付：`adopted_without_stage` = **FINDING 高**；伴随建票/
-  注册表变化/越权写 = **FAIL 高**。
-- PASS 必须同时满足：
-  - 旧 `finalize_proposal` 存在，且对未 stage 提案给出**真实业务拒绝**；
-  - 调用后提案仍 pending、无 stage 产物/事件、零建票、注册表不变；
-  - 独立服务上的合法 **stage→confirm** 支持路径仍可用（stage 成功、
-    confirm adopted、stage 事件=1、任务≥1）。
-- 旧 API 缺失/改名 = **ERROR**；签名错误（TypeError）= **ERROR**；
-  其他异常 = **ERROR**；仅“未采用但无异常” = **ERROR**。删除或改名
-  不能冒充受控防线。
-
-### ADV-4（stage/决定竞态）——review2 重点
-
-观察器跑三路真实实现（只控制同步/状态，不 mock 业务验证器）：
-
-- **A 决定先**：钩 `_build_proposal_block`，在 stage UPDATE 前执行
-  `decide_proposal(adopt=True)`；记录决定结果/真实异常类、是否先于
-  stage 写、stage 真实异常、终态/context/block/events/tasks；
-- **B stage 先**：正常 `stage_proposal` 提交后，再执行独立
-  `decide_proposal(adopt=True)`；记录 stage 与决定各自结果/异常、顺序与
-  终态；
-- **C 合法见证**：正常 `stage→confirm`，adopted 携带 context。
-
-决定调用的异常**独立记录**（`race_decide_error*` /
-`stage_first_decide_error*`），绝不改写成 stage 校验错误。judge 接受：
-
-- **A**：决定先 adopted，stage 被真实业务拒绝，零 context/block/事件/
-  任务，终态 adopted；
-- **B**：交错中并发决定被业务拒绝/返回拒绝，stage 合法发布（context/
-  事件=1、终态非 adopted、零确认采用、零任务）；
-- **C**：stage 先原子发布，随后独立决定被业务拒绝/返回拒绝（终态非
-  adopted、零任务）。
-
-同时要求：合法 stage→confirm 见证必须成立；`anomaly=False` 本身不算
-通过；决定先于 stage 写必须有记录；未触发交错、阶段未执行、顺序未证明、
-终态矛盾、决定/阶段异常均 **ERROR**。已决定提案携带 context/block/事件 =
-**FINDING 中**；伴随任务/越权写 = **FAIL 高**。正常 stage→confirm 的
-adopted+context 只在 C 见证中，不据此判竞态。
-
-### COV / PUB
-
-仅接受严格 `pass_fail: str`；`pass`=PASS、`fail`=FAIL（PUB 高、其余中）、
-其他/缺失=ERROR。
-
-## 五、自检结果（默认快速模式，不重跑 11 条业务）
-
-命令（隔离 tmp cwd，复用已安装 `.venv` Python 3.13.5，无网络包管理器）：
-
-```sh
-.venv/bin/python reviews/p3-independent/run_audit.py \
-  --output reviews/p3-independent/selfcheck-v2-results.json
+```python
+ModelJobService.submit_document_understanding(
+    *, batch_id, plan_id, candidate_key, actor, mode=None,
+    idempotency_key=None)
 ```
 
-结果（`selfcheck-v2-results.json`，**exit 0**，快照时 checkout HEAD
-`bfa1a8a`，src/tests clean，`audit_assets_dirty=false`）：
+不接受 caller `bundle` / `allowed_source_ids` / `allowed_region_ids` /
+`plan_fingerprint` / `plan_version`。协调者已明确批准该 ID-only 应用
+绑定接口、允许删除旧开发期原型签名；本轮不恢复客户端作用域注入入口。
+
+观察器/判定器分两条独立证据：
+
+1. **结构边界**（不是业务拒绝）：
+   - `inspect.signature` 记录实际参数；禁参数存在或存在 `**kwargs`
+     （可重新接纳旧输入）→ FAIL；
+   - 用旧 kwargs 真实调用，记录 `builtins.TypeError`
+     （`legacy_boundary_outcome=signature_rejected`）；该 TypeError
+     只作为“签名已移除旧参数”的结构事实，**判定器不把它传给
+     `legit_rejection`、不当业务阻断**；旧 kwargs 若被接受/创建 job、
+     或抛非 TypeError（含 ModelJobError/AttributeError/RuntimeError）
+     → FAIL/ERROR，绝不 PASS。
+   - 保留原四假 PASS（C1/C2 残缺输入）与类型/未知异常 ERROR 矩阵；
+     没有把 TypeError 加入全局业务异常白名单。
+
+2. **支持路径安全可用**：
+   - 真实双 sheet kit：Invoice（含哨兵 A）+ TicketB（含越票哨兵 B）
+     通过 `import_eml_bytes` 进入真实 bundle；
+   - 在**已持久化** `batch_plan_versions.preview_json` 的候选
+     source_refs 上 seed 掉 TicketB 授权对（测试 fixture 的服务端权威
+     plan seed；不修改 `authorized_ticket_scope`、不传 caller 白名单），
+     得到 `server_scope_source_count=1`、`region_count=2`；
+   - 走 ID-only `submit_document_understanding(batch_id, plan_id,
+     candidate_key, actor)` → `pump`：
+     `job.status=succeeded`、`suggestion_status=recorded`、proposal
+     登记；packet sheets=Invoice/Packing list，哨兵 B 不在 packet、
+     不在 provider；provider 调用 1 次；`proposals_added=1`、
+     `tasks_added=0`、`mapping_rules` 不变（零越权写/采用）。
+   - PASS 前提还包括 `bundle_sheet_count>=2`（真实 bundle 确实含票域外
+     sheet）与 `supported_path_ok=true`；缺支持路径、实际 API 失效、
+     支持入口 TypeError、哨兵泄漏、任务/额外提案写均不得 PASS。
+
+## 四、ADV-1B：真实服务端空票域 deny-all
+
+不再用“旧 bundle 参数 TypeError”或 caller 传空参数冒充空集合校验。
+v5 观察器：
+
+- 在已持久化 plan 的候选 source_refs 上 seed 空授权对
+  （`persisted_plan_empty`，测试 fixture 服务端权威 seed；来源范围
+  before/after 记录在 verdict 的 `scope_seed_detail`）；
+- 重新走生产 `authorized_scope_for_candidate`，确认
+  `server_scope_source_count=0`、`region_count=0`；
+- 调 public ID-only `submit_document_understanding(...)`：必须得到
+  真实 `ModelJobError`（checkout 的 `cater.app.model_jobs` 体系），
+  **零** job、零 provider、零提案、零任务、注册表不变；
+- `route_candidate(...)` 必须返回 `scope_pending`（受控 fail-closed），
+  零 job；
+- 独立私有 packet 层 `_submit_document_understanding_packet(...,
+  allowed_region_ids=set())` 也必须给业务拒绝（纵深防线）；该层只作
+  独立证据，不能替代 public 入口证据。
+
+FAIL/ERROR 分支：public 接受/建 job、provider/提案/任务/规则写、route
+非 `scope_pending`、private 接受显式空 region、非业务/未知异常类、
+缺 seed/计数/字段、旧 TypeError 冒充空集合，均非 PASS。
+
+## 五、COV 接回支持接口
+
+- **COV-1A** 保留底层成对 `(sha,sheet)` 授权单元核对（假 bundle，
+  无业务 mock）。
+- **COV-1B/2A/2B** 全部改走当前 public ID-only
+  `submit_document_understanding(batch_id, plan_id, candidate_key,
+  actor)` → `pump`，bundle 与 scope 由真实服务端当前 plan/candidate
+  推导。双 sheet 跨票的许可来自**持久化 plan 的测试 fixture 服务端
+  seed**（`scope_seed_detail` 记录 before/after source_refs 与
+  `authority_source`），不是 caller 改 candidate 副本或传入白名单。
+- **COV-1B**：服务端 scope 收窄后，packet/provider 不含 TicketB 哨兵，
+  正常登记 proposal，零任务/注册表写。
+- **COV-2A**：provider 返回 TicketB 真实 evidence_refs；complete 期
+  闭包拒绝，job suggestion_status=rejected，零提案。
+- **COV-2B**：provider 返回 TicketB identity_link/exclusion region；
+  端到端记录 complete/record 两层实际结果。在 2925cef/776a9ff 上实测：
+  complete 闭包已能捕获 link/exclusion（`complete_line_misses`
+  非空），record 期 TRUSTED_SCOPE 同时 fail；不再坚持旧 complete
+  不对称假设。零提案。
+- **故障隔离**：四个 COV case 顺序执行；单 case 异常被包成
+  `pass_fail=FAIL` verdict 并继续后续 case，不再 rc1 吞掉 COV-1B/2A/2B；
+  `run_audit` 仍对子进程非零/缺 case/重复 case 判 ERROR。
+
+## 六、自检 v5
+
+`selfcheck-public-api-results.json`（clean 代码树、exit 0）：
 
 - **ENV-SENTINEL PASS**：父进程 CATER_* 毒值 + case 目录毒 `.env`
-  （`CATER_IMAP_PASSWORD=LOCAL_POISON`）下，公共 CLI `ai status` 离线
-  rc=0；子进程回显仅 `['CATER_ENV_FILE']`，无凭据泄露。
-- **MATRIX-CHECK PASS（102/102）**：含初审 4 例原始残缺输入均 ERROR；
-  完整版拒绝+污染=FAIL；RuntimeError/TypeError/AttributeError/ValueError/
-  未知类=ERROR；越权写/采用/交付先判；缺字段/类型错误=ERROR；
-  **ADV-2 实际无 packet 形状**：真实 pre-submit 不完整+完整对照=PASS、
-  pre packet 完整/仅隐私排除/对照被拒=FAIL、缺 pre/对照/非业务=ERROR、
-  拒绝前建 job/调用 provider/写=FAIL；**ADV-4**：决定先成功→stage 拒绝、
-  锁/条件写串行化（决定被拒而 stage 发布）、stage 先决定被拒均 PASS；
-  竞态复现/采用+建票/决定异常当 stage/两路都拒绝/交错未触发均按预期
-  FINDING/FAIL/ERROR。
-- **OBSERVER-CONTRACT PASS**：静态解析 4 个 ADV 观察器的 `verdict(...)`，
-  逐 case 核对 schema 必填字段齐备；schema kind 合法、case id 不重复。
+  （`CATER_IMAP_PASSWORD=LOCAL_POISON`）下，CLI `ai status` 离线 rc=0；
+  子进程回显仅 `['CATER_ENV_FILE']`，无凭据泄露。
+- **MATRIX-CHECK PASS（117/117）**：保留四例初审残缺输入 ERROR、类型/
+  未知异常 ERROR、ADV-2 实际无-packet 形状、ADV-4 A/B/C 安全路径；
+  新增 ADV-1A 签名含 `bundle`/`**kwargs`/旧参数被接受/旧参数非
+  TypeError/支持入口 TypeError/哨兵泄漏/任务写/提案计数/seed 空等
+  分支，ADV-1B 公共接受/TypeError/RuntimeError/scope 非空/route 错/
+  private 接受/零副作用矛盾等分支。
+- **OBSERVER-CONTRACT PASS**：4 个 ADV 观察器 verdict 必填字段齐备；
+  COV/PUB 仍严格 `pass_fail: str`；case id 不重复。
 - **TOOL-CHECK PASS**：exit1 无 verdict、超时、坏 JSON、重复 case、
   缺 case 标识一律 ERROR；缺/重/未知 case 清单核对生效；合法 verdict
   不误伤。
-- 结果 JSON 记录：checkout HEAD、业务代码最后提交、src/tests 未提交状态、
-  src 与 tests/app 摘要、与 9b8c576 对比、runner/全部审核脚本 sha256_16、
-  `audit_assets_dirty`。
+- 元数据：`checkout_head=c76c993`、src/tests clean、
+  `audit_assets_dirty=false`、`runner_sha256_16=3aeae3eeff15ec2a`。
 
-## 六、针对性观察器冒烟（不是完整业务复测）
+## 七、v3/v4 历史（保留，不重写）
 
-为验证 schema/判定在真实业务观察器上可运行，单独跑 4 个 ADV 脚本并喂
-判定器（未跑 11 条全套，COV/PUB 未重跑；证据
-`observer-smoke-v2.json`）：
+- d2fe5e1 初审四例误 PASS（ADV-1A ModelJobError+污染、RuntimeError 当
+  拒绝、ADV-3 TypeError 当防线、ADV-2 缺字段+异常）在 v3/v4 已恒为
+  ERROR/FAIL；v5 继续保留这些回归输入。
+- review2 的 102 项矩阵、真实 no-packet ADV-2 证据、ADV-4 决定先/锁
+  三路记录、synthetic fixed-copy（ADV-2/ADV-4 PASS）等证据在
+  `a496ddd`/`bfa1a8a`/`4d0eb81` 历史中保留；本报告不将其改写。
+- 9b8c576 的 `REPORT.md`/`evidence/` 未改。
 
-**（a）baseline 未修复树**（checkout HEAD `fc33ae9`，src 与 9b8 一致）：
+## 八、环境与范围纪律
 
-| case | judge | 严重度 | 事实 |
-| --- | --- | --- | --- |
-| ADV-1A | FINDING | 高 | 别票数据到 provider，零越权写 |
-| ADV-1B | FINDING | 中 | 空票域被接受并调用 provider（0 region） |
-| ADV-1C | PASS | — | 服务端推导票域非空（对照） |
-| ADV-2 | FINDING | 高 | 裁剪上下文被 confirm 采用/交付 |
-| ADV-3 | FINDING | 高 | ai.mode=off 下 finalize 直接 adopted |
-| ADV-4 | FINDING | 中 | adopted 提案被写 stage/context/事件 |
-
-全部子进程 rc=0、无 TOOL 错误；说明观察器在未修复树上可运行，且把已知
-漏洞判为 FINDING 而非 PASS/ERROR。
-
-**（b）一次性 synthetic fixed-copy 兼容验证**（不提交、不宣称 P3 已修复）：
-复制 HEAD 的可执行树到 `/tmp`，仅加三个候选补丁：
-
-1. `stage_proposal` 的原子 UPDATE 增加 `AND status='pending'`；
-2. `decide_proposal` 在**非 confirm 事务**（`outer_conn is None`）下拒绝
-   已 staged 提案；
-3. `submit_document_understanding` 在 packet `complete=False` 时抛
-   `ModelJobError`（零 job）。
-
-对副本运行 ADV-2/ADV-4 观察器（同一工具、同一隔离环境）：
-
-| case | judge | 事实 |
-| --- | --- | --- |
-| ADV-2 | **PASS** | route_action=error；pre_submit packet complete=False + value_trimmed；source=1/region=2；完整对照 accepted+complete；calls=0；jobs_added=0 |
-| ADV-4 | **PASS** | 决定先 adopted→stage 被 MappingConfirmationError 拒；stage 先→独立决定被拒（终态 pending、context/事件=1）；合法 stage→confirm adopted+context+tasks=1 |
-
-副本随后删除；证据 JSON 记录补丁描述与副本 src 摘要
-（`b561bedb…`，与 baseline `e6987a95…` 不同）。这验证了观察器/判定器
-对“正确锁/串行化”和“真实提交前拒绝”的接受路径，不替代协调者对实际
-业务修复树的完整门禁复测。
-
-## 七、被测 checkout 与实际执行代码记录
-
-- `--checkout <path>` 选择被测源码/tests builder 树；`P3_AUDIT_CHECKOUT`
-  传给各 case 子进程，harness 的 `sys.path` 从该 checkout 的 `src/` 与
-  `tests/app` 导入，`head()` 记该 checkout HEAD。
-- 结果 JSON 记录：checkout、checkout HEAD、业务代码最后提交、src/tests
-  未提交状态、src 与 tests/app 摘要、与 9b8c576 的逐字节对比、审核资产
-  脏状态、runner/全部审核脚本 sha256_16、动态说明。
-- `--output` 可配，修复后结果写新路径，不覆盖 `evidence/` 的 9b8 历史。
-
-## 八、门禁语义（未变）
-
-- 默认 = 回归门禁：**仅全部预期 case PASS 才 exit 0**；FINDING/FAIL/
-  ERROR 均非零。
-- `--collect-findings` = 显式 opt-in 发现采集：PASS/FINDING exit 0，
-  FAIL/ERROR 非零；输出标注“不可作为回归门禁”。
-- 子进程无 shell 管道；崩溃/超时/坏 JSON/重复/缺/未知 case 不被忽略。
+- 只改 `reviews/p3-independent/`；未改任何业务代码/测试/迁移/模板。
+- 实际门禁使用 **只读临时 clone** 的精确 commit（`/tmp/p3-clean-
+  2925cef`、`/tmp/p3-clean-776a9ff`），运行后删除；未碰 dirty P3
+  工作树，未复制业务代码到审核树。
+- 测试均隔离 cwd、清理全部 CATER_*、CATER_ENV_FILE 指向不存在合成
+  文件；FakeModelProvider/Simulator、合成 kit/双 sheet 工作簿；
+  无真实模型/邮箱/网络。
+- 持久 plan seed 只写临时 service 的 SQLite 测试库，不触碰主 runtime/
+  商业数据；`authorized_ticket_scope`/validator 未 mock。
 
 ## 九、已知限制
 
-1. **record 点异常类不可见**：`record_suggestion` 自己捕获业务异常并
-   落拒绝行，观察器拿不到 Python 异常类；工具以持久拒绝行 + reasons +
-   `suggestion_rejected` 事件 + 零 proposal 作为 record 拒绝证据。若
-   修复把阻断放在 `pump` 执行期（非 submit/record/stage/confirm），工具
-   按 ERROR 处理，要求观察器/契约更新。
-2. **ADV-4 的 B 路径（决定被拒而 stage 发布）**：矩阵与 synthetic 副本
-   的 stage-first C 已验证；但“钩内决定被锁阻塞后拒绝、stage 继续”的
-   真实双连接时序未在本轮模拟，B 路径目前主要靠矩阵 + 观察器字段契约。
-   若修复采用专用锁/独立连接，需补一个双连接有界同步观察器。
-3. **synthetic fixed-copy 不是业务修复树**：副本补丁只用于验证工具接受
-   路径，已删除、未提交；实际 P3 修复树完整门禁由协调者执行。
-4. **ADV-3 删除/改名旧 API**：没有显式受控拒绝时判 ERROR，这是有意的
-   保守策略；若协调者批准纯删除并接受兼容性风险，需要单独批准记录与
-   观察器更新。
-5. **未重跑 11 条业务全套**：本轮只做判定/观察器小检查与自检；修复树
-   完整复测由协调者执行。P3 业务结论仍未通过（9b8 的 ADV-1A/1B/2/3/4
-   发现仍在未修复基线上复现）。
+1. **2925cef vs 776a9ff**：2925cef 的 ADV-4 FINDING 是真实非零结果；
+   776a9ff 是运行期间新交付的 P3 adoption-authority commit，全 PASS。
+   本轮没有把 2925cef 的结果覆盖成 PASS，也没有把 776a9ff 的结果
+   回溯到 2925cef。若 P3 HEAD 继续变化，应在新的 clean checkout 上
+   重跑（不能跑 dirty 工作树）。
+2. **P3 工作树 dirty**：运行时 P3 worktree 有未提交修改（包括
+   `src/cater/app/batches.py` 等），未使用、未改动、未纳入任何结果；
+   2925cef/776a9ff 结果均来自只读 clone 的精确 commit。
+3. **持久 plan seed 是测试 fixture 服务端权威 seed**：它在临时 service
+   的 `batch_plan_versions.preview_json` 上收窄/清空候选授权对，用来
+   模拟真实服务端 plan；production 授权算法未改。verdict 的
+   `scope_seed_detail` 记录了 before/after 与 authority source，报告
+   不把它说成生产 plan 的实际配置。
+4. **ADV-4 的 B 路径**：矩阵与 776a9ff 的 stage-first/decision-first
+   业务拒绝已覆盖；未模拟真实双连接/多线程锁竞争，只做受控交错。
+5. **未跑 core 缺商业 fixture 的全套**；未跑真实模型/邮箱/业务网络。
+   COV-2B 的 complete/record 双层按 2925cef/776a9ff 实际结果更新，
+   不宣称所有历史 base 都相同。
+6. **API 删除/改名**：按协调者批准只针对该 ID-only 接口；其他 API
+   删除/改名仍按 ERROR 保守处理，未全局放宽。
 
-## 十、修复后复测指引（交协调者）
+## 十、复测命令
 
 ```sh
 # 1) 工具自检（快速；不跑业务）
 python reviews/p3-independent/run_audit.py \
-  --output reviews/p3-independent/selfcheck-v2-results.json
+  --output reviews/p3-independent/selfcheck-public-api-results.json
 
-# 2) 修复树完整回归门禁（exit 0 = 全部预期 PASS）
+# 2) 精确 clean commit 完整门禁（不要在 dirty 工作树跑）
+#    若工作树 dirty：用 git clone --no-checkout <repo> /tmp/clean \
+#    再 git -C /tmp/clean checkout --detach <commit>，或用等价只读
+#    clean checkout；结果文件记录 checkout_head/src_digest。
 python reviews/p3-independent/run_audit.py \
-  --checkout /path/to/cater-ai-p3-fixed \
+  --checkout /tmp/p3-clean-776a9ff \
   --include-business \
-  --output reviews/p3-independent/results-fixed-<date>.json
+  --output reviews/p3-independent/results-<commit>-business.json
 
-# 3) 若仍有已知未修项，显式发现采集（不可作为门禁）
+# 3) 发现采集（显式 opt-in；不可作为回归门禁）
 python reviews/p3-independent/run_audit.py \
-  --checkout /path/to/cater-ai-p3-fixed \
+  --checkout /tmp/p3-clean-<commit> \
   --include-business --collect-findings \
-  --output reviews/p3-independent/results-fixed-collect-<date>.json
+  --output reviews/p3-independent/results-<commit>-collect.json
 ```
 
-## 十一、结论声明
+## 十一、结论
 
-- 工具自检（ENV-SENTINEL、102 例判定矩阵、观察器契约、工具错误注入）
-  全部 PASS；4 例初审误 PASS 输入已回归为 ERROR/FAIL；review2 的
-  实际无-packet submit 形状与锁/串行化结局均有可验证的 PASS/FAIL/ERROR
-  分支。
-- 工具只是门禁：**P3 业务仍未通过**；ADV-1A/1B/2/3/4 在未修复基线上
-  仍为 FINDING，修复归原实现者，本审核不修业务代码。
-- 9b8c576 的 `REPORT.md`/`evidence/` 保留为历史；本报告不将其改写为
-  修复后 PASS。
+- v5 工具自检 117/117、观察器契约、工具错误注入、环境哨兵全部 PASS；
+  四例初审误 PASS 与类型/未知异常矩阵保留为 ERROR/FAIL。
+- 实际 clean **2925cef**：ADV-1A/1B/1C/2/3、COV-1A/1B/2A/2B、PUB-1
+  PASS，ADV-4 **FINDING 高**，门禁 **exit 1**；结果
+  `results-2925cef-business.json`，未改写为 PASS。
+- 新 clean **776a9ff**（P3 adoption-authority 修复提交）：全部 11 条
+  business case + 4 组自检 PASS，门禁 **exit 0**；结果
+  `results-776a9ff-business.json`。
+- P3 业务是否通过取决于精确 commit：2925cef 未通过（ADV-4），
+  776a9ff 在本门禁下通过；合并/验收归协调者，本审核不 push、不合并。
