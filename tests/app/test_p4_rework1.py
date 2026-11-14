@@ -556,7 +556,7 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
         output_dir=failed_dir,
         reference_payload=service.references.core_references(),
         reference_version=service.references.reference_version(),
-        destination={"name": "法国", "alpha3": "FRA"},
+        destination=service.offline_trace.destination(task_id),
         boundary_before=boundary, boundary_after=boundary, actor="tester")
     assert replay["id"] == failed_run_id
     assert service.db.scalar(
@@ -575,7 +575,7 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
             output_dir=tmp_path / "offline-run-1",
             reference_payload=service.references.core_references(),
             reference_version=service.references.reference_version(),
-            destination={"name": "法国", "alpha3": "FRA"},
+            destination=service.offline_trace.destination(task_id),
             boundary_before=before, boundary_after=after, actor="tester")
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == run_rows

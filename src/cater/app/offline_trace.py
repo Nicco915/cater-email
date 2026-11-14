@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .errors import ValidationError
+from .reference import ReferenceService
 from .response import validate_core_response
 from .util import (is_within, sha256_bytes, sha256_file,
                    sha256_text, stored_filename, utc_now)
@@ -59,6 +60,8 @@ class OfflineTraceRegistry:
         self.batches = batches
         self.tasks = tasks
         self.logger = logger
+        self.references = ReferenceService(
+            db, logger, tasks_dir=config.tasks_dir)
 
     # ------------------------------------------------------------------
     # paths / boundaries
@@ -93,6 +96,33 @@ class OfflineTraceRegistry:
             "mail": int(self.db.scalar(
                 "SELECT COUNT(*) FROM mail_messages WHERE task_id = ?",
                 (task_id,)) or 0),
+        }
+
+    def destination(self, task_id: str) -> dict:
+        """服务器当前的目的国确认（只读），用于注册时独立复核绑定。"""
+        from .batch_destinations import BatchDestinationService
+
+        task = self.tasks.require(task_id)
+        hold = self.tasks.batch_hold(task_id) or {}
+        batch_id = str(hold.get("batch_id") or "")
+        if not batch_id:
+            raise OfflineTraceError("任务不属于已确认批次，无法绑定目的国")
+        data = BatchDestinationService(
+            self.db, self.references, self.tasks, self.logger
+        ).get_batch_destinations(batch_id)
+        row = next(
+            (item for item in data.get("rows") or []
+             if str(item.get("task_id")) == str(task_id)), None)
+        if row is None:
+            raise OfflineTraceError("该票不在批次目的国确认列表中")
+        alpha3 = str(row.get("destination_alpha3") or "").strip() or None
+        name = str(row.get("destination_name") or "").strip() or None
+        return {
+            "name": name,
+            "alpha3": alpha3,
+            "revision": int(row.get("revision") or 0),
+            "confirmed_by": row.get("confirmed_by"),
+            "confirmed_at": row.get("confirmed_at"),
         }
 
     # ------------------------------------------------------------------
@@ -155,7 +185,10 @@ class OfflineTraceRegistry:
             raise OfflineTraceError("report.plan_id 与任务绑定不符")
         if str(report.get("candidate_key") or "") != candidate_key:
             raise OfflineTraceError("report.candidate_key 与任务绑定不符")
-
+        current_destination = self.destination(task_id)
+        if not isinstance(destination, dict) or destination != current_destination:
+            raise OfflineTraceError(
+                "目的国确认与当前服务器状态不符（或运行后已变更）：拒绝注册")
         # Report bytes: parse and bind to the in-memory report; a changed
         # offline_report.json must not become catalog truth.
         try:
@@ -178,6 +211,15 @@ class OfflineTraceRegistry:
             reference_payload, ensure_ascii=False, sort_keys=True,
             default=str).encode("utf-8")
         reference_sha = sha256_bytes(reference_bytes)
+        current_reference_bytes = json.dumps(
+            self.references.core_references(), ensure_ascii=False,
+            sort_keys=True, default=str).encode("utf-8")
+        if int(self.references.reference_version()) != int(reference_version):
+            raise OfflineTraceError(
+                "参考数据版本在运行后已变化：拒绝把旧参考绑定登记为当前运行")
+        if current_reference_bytes != reference_bytes:
+            raise OfflineTraceError(
+                "参考数据字节在运行后已变化：拒绝登记（不允许把当前参考冒充历史）")
         report_ref = report.get("references") or {}
         if int(report_ref.get("version") or -1) != int(reference_version):
             raise OfflineTraceError("reference version 与 report 不一致")
