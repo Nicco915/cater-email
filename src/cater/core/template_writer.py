@@ -112,6 +112,10 @@ def write_output(template_dir: str, spec: TemplateSpec, rows: list,
     template_path = Path(template_dir) / spec.template_filename
     if not template_path.exists():
         raise TemplateWriteError(f"模板缺失：{template_path}")
+    # P4 trace：产物必须能够追溯到实际写入所用的固定模板字节，
+    # 不能只靠"当前模板"推断。模板哈希随产物一起入库（输出文件本身
+    # 不含任何新增审计列/表头）。
+    template_sha256 = hashlib.sha256(template_path.read_bytes()).hexdigest()
 
     values_by_row = {}
     for i, row_data in enumerate(rows):
@@ -154,7 +158,7 @@ def write_output(template_dir: str, spec: TemplateSpec, rows: list,
 
     digest = hashlib.sha256(final_path.read_bytes()).hexdigest()
     return {"path": str(final_path), "filename": output_filename, "sha256": digest,
-            "template": spec.key}
+            "template": spec.key, "template_sha256": template_sha256}
 
 
 def _verify(output_path: str, template_path: str, spec: TemplateSpec, rows: list) -> None:

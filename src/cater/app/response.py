@@ -95,6 +95,13 @@ def validate_core_response(response: Any, *, output_dir: Path) -> dict[str, Any]
                 "sha256": actual,
                 "size_bytes": path.stat().st_size,
                 "kind": raw.get("kind"),
+                # P4：把"实际用于写入的固定模板契约/模板字节哈希"随产物
+                # 登记；只接受字符串，缺失保持 None（历史/第三方产物不
+                # 伪造模板信息）。输出文件本身不变。
+                "template": raw.get("template")
+                if isinstance(raw.get("template"), str) else None,
+                "template_sha256": raw.get("template_sha256")
+                if isinstance(raw.get("template_sha256"), str) else None,
             }
         )
     if status == "ready" and not artifacts:

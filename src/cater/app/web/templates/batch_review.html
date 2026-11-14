@@ -1,0 +1,392 @@
+{% extends "base.html" %}
+{% block title %}例外确认 · 批次 {{ overview.batch.id }} · CATER{% endblock %}
+{% block content %}
+{% set batch = overview.batch %}
+{% set plan = overview.plan %}
+{% set mode = overview.ai_mode %}
+<div class="page-head">
+  <div>
+    <h1>例外确认与审核准备</h1>
+    <div class="muted">批次 <span class="mono">{{ batch.id }}</span>
+      {% if plan %} · 方案 v{{ plan.version }} <span class="mono">{{ plan.id }}</span>{% endif %}
+      · ai.mode = <strong>{{ mode }}</strong></div>
+  </div>
+  <div class="actions">
+    <a class="button" href="/batches/{{ batch.id }}{% if plan %}?plan={{ plan.id }}{% endif %}">返回批次页</a>
+    <a class="button" href="/model-jobs?batch={{ batch.id }}">该批次模型作业</a>
+  </div>
+</div>
+
+{% if mode == 'off' %}
+<div class="notice warn">
+  模型分析未启用（ai.mode=off）：提交会被拒绝且零 provider 调用；已启用规则路径不受影响。
+  需要模型建议时，请在 <a href="/settings">设置</a> 显式切换 shadow/assisted 并填写审计理由。
+</div>
+{% elif mode == 'shadow' %}
+<div class="notice">
+  ai.mode=shadow：只记录建议与验证结果，<strong>不能本票 stage 或采用</strong>，也不会静默升级为 assisted。
+  需要在设置页显式切换并重新分析，才能进入本票准备流程。
+</div>
+{% else %}
+<div class="notice">
+  ai.mode=assisted：可对服务端已登记 pending 提案做本票 staging。
+  <strong>stage 只是准备，不是采用</strong>；采用只在批次确认建票事务内发生。
+</div>
+{% endif %}
+
+<h2>按票识别状态</h2>
+<table class="grid">
+  <thead><tr><th>候选票</th><th>类别</th><th>识别状态</th><th>匹配规则</th><th>最近作业</th><th>pending 建议</th><th></th></tr></thead>
+  <tbody>
+    {% for item in overview.candidates %}
+    {% set cand = item.candidate %}
+    {% set latest_job = item.jobs[-1] if item.jobs else None %}
+    <tr class="{% if item.candidate_key == selected_candidate %}selected-row{% endif %}">
+      <td><span class="mono">{{ item.candidate_key }}</span>
+        <div class="muted">
+          {% for name, values in (cand.identity or {}).items() %}
+            {{ name }}={{ values | join(', ') }}{% if not loop.last %} · {% endif %}
+          {% endfor %}
+        </div></td>
+      <td>{{ cand.kind }}{% if cand.needs_confirmation %} <span class="badge warn">需确认</span>{% endif %}</td>
+      <td><span class="badge">{{ item.recognition.code }}</span> {{ item.recognition.label }}
+        <div class="muted">{{ item.recognition.reason }}</div></td>
+      <td>
+        {% if not item.rule_status.available %}
+          <span class="muted">无法预检：{{ item.rule_status.error }}</span>
+        {% elif item.rule_status.match_count == 1 %}
+          {% for match in item.rule_status.matches %}
+            <span class="badge">{{ match.rule_key }}@{{ match.version }}</span>
+          {% endfor %}
+        {% elif item.rule_status.match_count == 0 %}
+          <span class="muted">0 条 enabled 规则命中（不任取）</span>
+        {% else %}
+          <span class="badge warn">{{ item.rule_status.match_count }} 条规则同时命中（不得任取）</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if latest_job %}
+          <a href="/model-jobs/{{ latest_job.id }}" class="mono">{{ latest_job.id }}</a>
+          <div><span class="badge status-{{ latest_job.status }}">{{ latest_job.status }}</span>
+            {{ latest_job.suggestion_status }}</div>
+        {% else %}<span class="muted">-</span>{% endif %}
+      </td>
+      <td>
+        {% set pending = item.proposals | selectattr('status', 'equalto', 'pending') | list %}
+        {% if pending %}<span class="badge warn">{{ pending | length }}</span>{% else %}0{% endif %}
+      </td>
+      <td><a class="button" href="{{ review_path(batch.id, candidate_key=item.candidate_key, plan_id=(plan.id if plan else None)) }}">查看本票</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if not review %}
+<p class="empty">该批次没有可审核的候选票。</p>
+{% else %}
+{% set candidate = review.candidate %}
+{% set stale_proposals = review.proposals | selectattr('stale_plan') | list %}
+{% if stale_proposals %}
+<div class="notice warn">
+  该票存在绑定<strong>旧方案版本</strong>的 pending 提案（
+  {% for item in stale_proposals %}<span class="mono">{{ item.proposal_id }}</span> v{{ item.plan_version }}{% if not loop.last %}、{% endif %}{% endfor %}
+  ）：旧方案提案不能被当前方案 stage/采用。请基于当前方案版本重新分析；本页不会把旧提案重签或覆盖。
+</div>
+{% endif %}
+<h2>本票：<span class="mono">{{ review.candidate_key }}</span></h2>
+<div class="panel">
+  <h3>识别与问题</h3>
+  <dl class="facts">
+    <dt>类别</dt><dd>{{ candidate.kind }}</dd>
+    <dt>识别状态</dt><dd><span class="badge">{{ review.recognition.code }}</span> {{ review.recognition.label }} — {{ review.recognition.reason }}</dd>
+    <dt>需要确认</dt><dd>{{ '是' if candidate.needs_confirmation else '否' }}</dd>
+    <dt>匹配规则</dt><dd>
+      {% if review.rule_status.available %}
+        {% if review.rule_status.matches %}
+          {% for match in review.rule_status.matches %}<span class="badge">{{ match.rule_key }}@{{ match.version }}</span> {% endfor %}
+        {% else %}0 条 enabled 规则命中{% endif %}
+        <span class="muted">（检出 profile：{{ review.rule_status.detected_profiles | join(', ') or '-' }}）</span>
+      {% else %}<span class="muted">无法预检：{{ review.rule_status.error }}</span>{% endif %}
+    </dd>
+  </dl>
+  {% if candidate.facts %}
+  <h3>金额 / 数量 / 重量事实（仅展示，不构成批准）</h3>
+  <table class="grid">
+    <tbody>
+      {% for name, fact in candidate.facts.items() %}
+      <tr><th>{{ name }}</th><td>
+        {% if fact.conflict %}<span class="badge warn">冲突</span>
+          {% for variant in fact.variants %}{{ variant.value }}（{{ variant.sources | length }} 来源）{% if not loop.last %} / {% endif %}{% endfor %}
+        {% else %}{{ fact.value }}{% endif %}
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if candidate.issues %}
+  <h3>业务问题与 required action</h3>
+  <table class="grid">
+    <thead><tr><th>代码</th><th>问题</th><th>需要动作</th><th>来源</th></tr></thead>
+    <tbody>
+      {% for issue in candidate.issues %}
+      <tr>
+        <td>{% if issue.blocking %}<span class="badge warn">{{ issue.code }}</span>{% else %}<span class="badge">{{ issue.code }}</span>{% endif %}</td>
+        <td class="pre">{{ issue.message }}</td>
+        <td class="pre">{{ issue.required_action or '-' }}</td>
+        <td class="mono">{{ issue.record_key or '-' }} / {{ issue.field or '-' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h3>原文 / 单元格 / 公式（问题来源，只读）</h3>
+  {% if review.issue_evidence %}
+  <table class="grid">
+    <thead><tr><th>问题</th><th>来源文件 / SHA-256</th><th>定位</th><th>原值 / 公式 / 缓存</th></tr></thead>
+    <tbody>
+      {% for item in review.issue_evidence %}
+      <tr>
+        <td><span class="badge warn">{{ item.issue_code }}</span>
+          <div class="muted pre">{{ item.issue_message }}</div>
+          {% if item.required_action %}<div class="muted pre">需：{{ item.required_action }}</div>{% endif %}</td>
+        <td>
+          {% if item.file %}
+            {{ item.file.filename }}
+            <div class="muted mono">{{ item.file.sha256[:16] }}…</div>
+            <a class="button" href="/batches/{{ batch.id }}/assets/{{ item.file.asset_id }}">下载原件</a>
+          {% else %}
+            {% if item.source.filename %}{{ item.source.filename }}{% else %}<span class="muted">非工作簿来源</span>{% endif %}
+          {% endif %}
+        </td>
+        <td class="mono">{{ item.source.type or '-' }} {{ item.source.sheet or '' }}{% if item.source.cell %}!{{ item.source.cell }}{% endif %}
+          {% if item.source.table_index %}<div>表 {{ item.source.table_index }} 行 {{ item.source.row }}</div>{% endif %}</td>
+        <td>
+          {% if item.error %}<span class="badge warn">{{ item.error }}</span>
+          {% elif item.cell %}
+            <div>原值：<span class="pre">{{ item.cell.raw }}</span>（{{ item.cell.raw_type }}）</div>
+            {% if item.cell.formula %}<div>公式：<span class="mono">{{ item.cell.formula }}</span></div>{% endif %}
+            {% if item.cell.formula %}<div>缓存：{{ item.cell.cached_value if item.cell.cache_present else '不可用' }}</div>{% endif %}
+          {% else %}<span class="muted">该来源没有可读取的工作簿单元格</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">该候选没有可定位的问题来源单元格。</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h3>异步模型作业（页面不等待 provider）</h3>
+  {% if review.jobs %}
+  <table class="grid">
+    <thead><tr><th>作业</th><th>角色/模式</th><th>状态</th><th>建议状态</th><th>provider / model</th><th>提示版本</th><th>创建/更新</th><th>错误/说明</th></tr></thead>
+    <tbody>
+      {% for job in review.jobs %}
+      <tr>
+        <td><a href="/model-jobs/{{ job.id }}" class="mono">{{ job.id }}</a></td>
+        <td>{{ job.role }}<div class="muted">{{ job.mode }}</div></td>
+        <td><span class="badge status-{{ job.status }}">{{ job.status }}</span>
+          <div class="muted">尝试 {{ job.attempts }}/{{ job.max_attempts }}</div></td>
+        <td>{{ job.suggestion_status }}
+          {% if job.proposal_id %}<div><a class="mono" href="/model-jobs/{{ job.id }}">提案 {{ job.proposal_id[:16] }}…</a></div>{% endif %}</td>
+        <td>{{ job.provider_id }} / {{ job.model_id or '-' }}{% if job.model_revision %} ({{ job.model_revision }}){% endif %}
+          <div class="muted mono">{{ job.input_digest[:16] }}… complete={{ job.input_complete }} redactions={{ job.redactions }}</div></td>
+        <td>v{{ job.prompt_version }}</td>
+        <td class="nowrap">{{ job.created_at }}<div class="muted">{{ job.updated_at }}</div></td>
+        <td class="pre">{% if job.error %}{{ job.error }}{% elif job.reject_reasons %}{{ job.reject_reasons }}{% else %}-{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">该候选还没有模型作业。{% if mode == 'off' %}（模型关闭时提交会被明确拒绝）{% endif %}</p>{% endif %}
+  <p class="muted">成功、失败、取消、拒绝、失效（晚到/旧租约/模式代次变化）都保留在作业事件中；
+    <a href="/model-jobs?batch={{ batch.id }}">查看作业列表</a>。</p>
+</div>
+
+<div class="panel">
+  <h3>模型建议与验证结果（建议不是事实/批准）</h3>
+  {% if review.proposals %}
+    {% for proposal in review.proposals %}
+    {% set payload = proposal.payload or {} %}
+    <div class="proposal">
+      <div><span class="badge status-{{ proposal.status }}">{{ proposal.status }}</span>
+        提案 <span class="mono">{{ proposal.proposal_id }}</span>
+        {% if proposal.staged %}<span class="badge">已 stage（未采用）</span>{% endif %}
+        {% if proposal.stale_plan %}<span class="badge warn">旧方案 v{{ proposal.plan_version }}（不可 stage/采用）</span>{% endif %}
+        <span class="muted">created_by={{ proposal.created_by }} · {{ proposal.created_at }}
+          {% if proposal.decided_by %} · decided_by={{ proposal.decided_by }} {{ proposal.decided_at }}{% endif %}</span>
+      </div>
+      {% if proposal.validation_summary %}
+      <p>验证：<strong>{{ '有阻断' if proposal.validation_summary.blocking else '无阻断' }}</strong>
+        （pass {{ proposal.validation_summary.pass_count }} / fail {{ proposal.validation_summary.fail_count }}）
+        {% if proposal.validation_summary.blocking_rules %}阻断规则：{{ proposal.validation_summary.blocking_rules | join(', ') }}{% endif %}
+        {% if payload.confidence is defined %}<span class="muted">模型 confidence={{ payload.confidence }}（仅展示，不决定放行）</span>{% endif %}
+      </p>
+      {% endif %}
+
+      {% set mapping_conf = proposal.frozen_block or {} %}
+      {% if proposal.staged and mapping_conf.mapping_digest %}
+      <p class="muted">已准备冻结映射摘要 <span class="mono">{{ mapping_conf.mapping_digest }}</span>
+        origin={{ mapping_conf.origin.kind if mapping_conf.origin else (mapping_conf.rule or {}) }}
+        profile {{ mapping_conf.profile.name if mapping_conf.profile else '-' }}@{{ mapping_conf.profile.version if mapping_conf.profile else '-' }}
+        validator={{ mapping_conf.validator_version }} extractor={{ mapping_conf.extractor_version }} adapter={{ mapping_conf.adapter_version }}</p>
+      {% endif %}
+
+      {% if payload.unresolved_questions %}
+      <h4>业务问题（模型提出，仅供人工核对）</h4>
+      <ul>
+        {% for question in payload.unresolved_questions %}
+        <li>{{ question.question }}{% if question.evidence_refs %} <span class="muted mono">{{ question.evidence_refs | join(', ') }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
+      {% if payload.field_mappings %}
+      <h4>采用后将使用的字段映射（声明式）</h4>
+      <table class="grid">
+        <thead><tr><th>字段</th><th>角色</th><th>操作（受限声明）</th></tr></thead>
+        <tbody>
+          {% for mapping in payload.field_mappings %}
+          <tr><td class="mono">{{ mapping.field }}</td><td>{{ mapping.role }}</td>
+            <td><pre>{{ mapping.op | jsonpretty }}</pre></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+
+      {% set evidence = review.proposal_evidence.get(proposal.proposal_id) or [] %}
+      {% if evidence %}
+      <h4>提案引用的原始证据（当前可信来源；公式不执行）</h4>
+      {% for region in evidence %}
+      <div class="source-region">
+        <div><span class="badge">{{ region.kind }}</span>
+          {{ region.source_filename or '-' }}
+          <span class="muted mono">{{ (region.source_sha256 or '')[:16] }}…</span>
+          <span class="muted">{{ region.locator | jsonpretty }}</span>
+          {% if region.error %}<span class="badge warn">{{ region.error }}</span>{% endif %}
+        </div>
+        {% if region.cells %}
+        <table class="grid">
+          <thead><tr><th>定位</th><th>原值</th><th>公式</th><th>缓存</th><th>类型</th></tr></thead>
+          <tbody>
+            {% for cell in region.cells %}
+            <tr>
+              <td class="mono">{{ cell.locator | jsonpretty }}</td>
+              <td class="pre">{{ cell.raw_value }}</td>
+              <td class="mono">{{ cell.formula or '-' }}</td>
+              <td>{% if cell.formula %}{{ cell.cached_value if cell.cache_present else '不可用' }}{% else %}-{% endif %}</td>
+              <td>{{ cell.raw_type }}{% if cell.truncated %} <span class="badge warn">截断</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% endif %}
+
+      {% set checks = proposal.validation.checks if proposal.validation else [] %}
+      {% if checks %}
+      <details><summary>逐条验证 checks（{{ checks | length }}）</summary>
+        <table class="grid">
+          <thead><tr><th>规则/版本</th><th>结果</th><th>scope</th><th>期望/观察</th><th>理由/动作</th></tr></thead>
+          <tbody>
+            {% for check in checks %}
+            <tr>
+              <td class="mono">{{ check.rule_id }}@{{ check.rule_version }}</td>
+              <td>{% if check.status == 'fail' %}<span class="badge warn">fail</span>{% else %}<span class="badge">pass</span>{% endif %}
+                {% if check.blocking %}<span class="muted">blocking</span>{% endif %}</td>
+              <td class="pre">{{ check.scope }}</td>
+              <td><pre>{{ {'expected': check.expected, 'observed': check.observed} | jsonpretty }}</pre></td>
+              <td class="pre">{{ check.reason }}{% if check.action %}<div class="muted">{{ check.action }}</div>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+  <p class="empty">该候选没有已登记的模型提案。</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h3>操作（职责分离，互不替代）</h3>
+
+  <h4>1. 分析 / 重新分析（只提交异步作业；不等于 stage/采用）</h4>
+  {% if mode == 'off' %}
+    <p class="muted">模型关闭：不能提交分析。请先在设置页显式切换模式。</p>
+  {% else %}
+  <form method="post" action="/batches/{{ batch.id }}/review/analyze" class="stack">
+    {% include "_csrf.html" %}
+    <input type="hidden" name="candidate" value="{{ review.candidate_key }}">
+    <input type="hidden" name="plan_id" value="{{ plan.id }}">
+    <label>分析/重新分析理由（必填，审计）
+      <input type="text" name="reason" maxlength="500" required placeholder="例如：人工核对候选后请求补充映射建议">
+    </label>
+    {% set pending = review.proposals | selectattr('status', 'equalto', 'pending') | list %}
+    {% set active = review.jobs | selectattr('status', 'in', ['pending', 'running']) | list %}
+    <label class="checkall">
+      <input type="checkbox" name="reanalyze" value="1"
+        {% if (not review.jobs) or pending or active %}disabled{% endif %}>
+      重新分析（生成新作业；需已有终态作业且无 pending 提案）
+    </label>
+    <p class="muted">规则优先：若当前恰好一条 enabled 规则命中，提交会返回规则命中且零模型调用。
+      在途作业（{{ active | length }}）不会重复提交；有 pending 提案时必须先拒绝或直接 stage，不能并存新 pending。</p>
+    <button type="submit">提交分析</button>
+  </form>
+  {% endif %}
+
+  <h4>2. 本票 stage（准备冻结映射；仍不是采用）</h4>
+  {% if mode != 'assisted' %}
+    <p class="muted">当前 ai.mode={{ mode }}：不允许模型提案本票 stage（不静默升级）。</p>
+  {% endif %}
+  {% set stageable = [] %}
+  {% for proposal in review.proposals %}
+    {% if proposal.status == 'pending' and mode == 'assisted' and not proposal.stale_plan %}
+      {% set _ = stageable.append(proposal) %}
+      <form method="post" action="/batches/{{ batch.id }}/review/stage" class="inline">
+        {% include "_csrf.html" %}
+        <input type="hidden" name="candidate" value="{{ review.candidate_key }}">
+        <input type="hidden" name="plan_id" value="{{ plan.id }}">
+        <input type="hidden" name="proposal_id" value="{{ proposal.proposal_id }}">
+        <input type="text" name="reason" maxlength="500" required placeholder="本票 staging 理由（必填）">
+        <button type="submit">准备本票映射（proposal {{ proposal.proposal_id[:16] }}…）</button>
+      </form>
+    {% endif %}
+  {% endfor %}
+  {% if not stageable and mode == 'assisted' %}
+    <p class="muted">{% if stale_proposals %}只有绑定旧方案的 pending 提案，必须按当前方案重新分析后才能 stage。{% else %}没有可 stage 的 pending 提案。{% endif %}</p>
+  {% endif %}
+
+  <h4>3. 采用（只能通过确认建票；本页不提供采用按钮）</h4>
+  <p class="muted">确认建票会在同一事务内复核批次/方案/候选/规则/pins/资产清单并原子采用 staged 提案。
+    <a class="button" href="/batches/{{ batch.id }}{% if plan %}?plan={{ plan.id }}{% endif %}">前往批次确认页</a></p>
+
+  <h4>4. 拒绝模型建议（独立审计动作）</h4>
+  {% for proposal in review.proposals %}
+    {% if proposal.status == 'pending' %}
+    <form method="post" action="/batches/{{ batch.id }}/review/reject" class="inline">
+      {% include "_csrf.html" %}
+      <input type="hidden" name="proposal_id" value="{{ proposal.proposal_id }}">
+      <input type="hidden" name="candidate" value="{{ review.candidate_key }}">
+      <input type="hidden" name="plan_id" value="{{ plan.id }}">
+      <input type="text" name="reason" maxlength="500" required placeholder="拒绝理由（必填）">
+      <button type="submit" class="danger">拒绝提案 {{ proposal.proposal_id[:16] }}…</button>
+    </form>
+    {% endif %}
+  {% endfor %}
+
+  <h4>5. 通用规则启用/停用（第三类权限，独立页面）</h4>
+  <p class="muted">模型路径绝不自动启用/停用规则；本票采用也不会把模型提案泛化为通用规则。
+    <a class="button" href="/rules">前往规则审核页</a></p>
+</div>
+{% endif %}
+{% endblock %}

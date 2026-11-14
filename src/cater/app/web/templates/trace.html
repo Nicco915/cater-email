@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}追溯 · {{ overview.task.id }} · CATER{% endblock %}
+{% block content %}
+{% set task = overview.task %}
+{% set snap = overview.snapshot %}
+<div class="page-head">
+  <div>
+    <h1>输出与字段追溯</h1>
+    <div class="muted">任务 <span class="mono">{{ task.id }}</span>
+      · v{{ overview.version }} · 状态 {{ task.status }} · 业务类型 {{ task.kind }}
+      · ai.mode={{ overview.ai_mode }}</div>
+  </div>
+  <div class="actions">
+    <a class="button" href="/tasks/{{ task.id }}">返回任务页</a>
+    <a class="button" href="/model-jobs?task={{ task.id }}">该任务模型作业</a>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>追溯概览</h2>
+  <dl class="facts">
+    <dt>任务/版本</dt><dd class="mono">{{ task.id }} v{{ overview.version }}（字段来源 {{ overview.provenance_count }} 条）</dd>
+    <dt>批次/票</dt><dd>
+      {% if overview.batch %}
+        <a href="/batches/{{ overview.batch.batch_id }}/review?candidate={{ overview.batch.candidate_key }}">batch {{ overview.batch.batch_id }}</a>
+        · candidate {{ overview.batch.candidate_key }} · plan {{ overview.batch.plan_id }}
+        （v{{ overview.batch.plan.version }}，指纹 <span class="mono">{{ overview.batch.plan.source_fingerprint }}</span>）
+      {% else %}<span class="muted">旧单票路径：无批次/冻结映射/确认快照</span>{% endif %}
+    </dd>
+    <dt>确认快照</dt><dd>
+      {% if snap.applicable %}
+        trusted <span class="mono">{{ snap.trusted_hash }}</span><br>
+        verified <span class="mono">{{ snap.verified_hash }}</span>
+        {% if snap.ok %}<span class="badge">校验一致</span>{% else %}<span class="badge warn">校验失败：{{ snap.error }}</span>{% endif %}
+        <div class="muted">资产 {{ snap.asset_count }} 个{{ (' · ' ~ snap.created_at) if snap.created_at else '' }}</div>
+      {% else %}<span class="muted">不适用（旧单票路径）</span>{% endif %}
+    </dd>
+    <dt>冻结映射</dt><dd>
+      {% if overview.mapping %}
+        <span class="badge">{{ overview.mapping.origin_kind }}</span>
+        {% if overview.mapping.origin_kind == 'rule' and overview.mapping.rule %}
+          规则 {{ overview.mapping.rule.key }}@{{ overview.mapping.rule.version }}
+        {% elif overview.mapping.origin_kind == 'proposal' %}
+          提案 <span class="mono">{{ overview.mapping.proposal_id }}</span>
+          {% if overview.mapping.job_id %} · <a href="/model-jobs/{{ overview.mapping.job_id }}">作业 {{ overview.mapping.job_id }}</a>{% endif %}
+        {% endif %}
+        <div class="muted">profile {{ overview.mapping.profile.name if overview.mapping.profile else '-' }}@{{ overview.mapping.profile.version if overview.mapping.profile else '-' }}
+          · mapping_digest <span class="mono">{{ overview.mapping.mapping_digest }}</span></div>
+        <div class="muted">validator={{ overview.mapping.validator_version }} extractor={{ overview.mapping.extractor_version }} adapter={{ overview.mapping.adapter_version }}
+          · staged_by={{ overview.mapping.created_by }} {{ overview.mapping.created_at }}</div>
+      {% else %}<span class="muted">无冻结映射（旧单票路径或尚未确认）</span>{% endif %}
+    </dd>
+  </dl>
+</div>
+
+<div class="panel">
+  <h2>输出产物与固定模板</h2>
+  {% if overview.artifacts %}
+  <table class="grid">
+    <thead><tr><th>产物</th><th>大小/SHA-256</th><th>模板契约</th><th>模板哈希</th><th></th></tr></thead>
+    <tbody>
+      {% for artifact in overview.artifacts %}
+      {% set tpl = artifact.template %}
+      <tr>
+        <td>{{ artifact.filename }}<div class="muted mono">#{{ artifact.id }} · v{{ artifact.version }}</div></td>
+        <td>{{ artifact.size_bytes }} bytes<div class="muted mono">{{ artifact.sha256[:24] }}…</div></td>
+        <td>{% if tpl.available %}<span class="badge">{{ tpl.key }}</span> {{ tpl.filename }} · sheet {{ tpl.sheet_name }}
+          <div class="muted">保护行 {{ tpl.protected_rows }} · 数据起始行 {{ tpl.data_start_row }}</div>
+          {% else %}<span class="badge warn">未识别</span> {{ tpl.reason }}{% endif %}</td>
+        <td class="mono">
+          {% if tpl.recorded_sha256 %}产物登记 {{ tpl.recorded_sha256[:20] }}…
+            {% if tpl.hash_match is false %}<div><span class="badge warn">当前模板字节已变化</span></div>{% endif %}
+          {% else %}<span class="muted">历史产物未登记模板哈希（不反推）</span>{% endif %}
+          {% if tpl.current_sha256 %}<div class="muted">当前模板 {{ tpl.current_sha256[:20] }}…</div>{% endif %}
+        </td>
+        <td><a class="button" href="/artifacts/{{ artifact.id }}">下载产物</a>
+          <a class="button" href="/tasks/{{ task.id }}/trace?artifact_id={{ artifact.id }}&cell={{ 'B' ~ (tpl.data_start_row if tpl.available else 6) }}">追溯首行</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">当前版本没有已登记输出产物（任务可能尚未执行/未登记；追溯仍可查 record/field 的既有来源）。</p>{% endif %}
+</div>
+
+<div class="panel">
+  <h2>查询</h2>
+  <form class="filters" method="get" action="/tasks/{{ task.id }}/trace">
+    <input type="hidden" name="version" value="{{ overview.version }}">
+    <label>产物
+      <select name="artifact_id">
+        <option value="">选择产物</option>
+        {% for artifact in overview.artifacts %}
+        <option value="{{ artifact.id }}" {% if query.artifact_id == artifact.id|string %}selected{% endif %}>{{ artifact.filename }} #{{ artifact.id }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>单元格<input type="text" name="cell" value="{{ query.cell }}" placeholder="例如 H6" maxlength="12"></label>
+    <label>sheet（可选，留空按模板）<input type="text" name="sheet" value="{{ query.sheet }}" maxlength="80"></label>
+    <button type="submit">从输出单元格追溯</button>
+  </form>
+  <form class="filters" method="get" action="/tasks/{{ task.id }}/trace">
+    <input type="hidden" name="version" value="{{ overview.version }}">
+    <label>record_key
+      {% if overview.record_keys %}
+      <select name="record_key">
+        <option value="">该版本记录键</option>
+        {% for key in overview.record_keys %}<option value="{{ key }}" {% if query.record_key == key %}selected{% endif %}>{{ key }}</option>{% endfor %}
+      </select>
+      {% else %}<input type="text" name="record_key" value="{{ query.record_key }}" maxlength="200">{% endif %}
+    </label>
+    <label>field（可选，留空列出全部）<input type="text" name="field" value="{{ query.field }}" placeholder="例如 unit_price" maxlength="100"></label>
+    <button type="submit">从记录/字段追溯</button>
+  </form>
+  <p class="muted">只允许本任务的 artifact / record_key；跨任务或不存在一律 404。
+    查询只读，不修改任何数据、不执行公式、不调用模型/网络。</p>
+</div>
+
+{% if trace_error %}<div class="notice warn">{{ trace_error }}</div>{% endif %}
+
+{% if trace %}
+{% set completeness = trace.completeness %}
+<div class="panel" id="trace-chain">
+  <h2>追溯链 <span class="badge {% if completeness.status == 'untrusted' %}warn{% endif %}">{{ completeness.label }}</span></h2>
+  {% if completeness.missing %}<p class="muted">未记录/不完整环节：{{ completeness.missing | join('、') }}</p>{% endif %}
+  {% if completeness.not_applicable %}<p class="muted">不适用：{{ completeness.not_applicable | join('、') }}</p>{% endif %}
+  {% if trace.warnings %}
+  <div class="notice warn">
+    <ul>{% for warning in trace.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <div class="chips">
+    <a class="chip" href="#step-output">输出</a>
+    <a class="chip" href="#step-standard">标准值</a>
+    <a class="chip" href="#step-source">来源证据</a>
+    <a class="chip" href="#step-mapping">映射/规则/提案</a>
+    <a class="chip" href="#step-checks">checks</a>
+    <a class="chip" href="#step-approval">审批/适用</a>
+    <a class="chip" href="#step-snapshot">快照</a>
+    <a class="chip" href="#step-template">模板</a>
+  </div>
+
+  {% if trace.kind == 'cell' %}
+    {% set chain = trace.chain %}
+    <h3 id="step-output">1. 输出 artifact / sheet / cell</h3>
+    <dl class="facts">
+      <dt>artifact</dt><dd>{{ trace.artifact.filename }}（#{{ trace.artifact.id }}，v{{ trace.artifact.version }}）
+        <a class="button" href="/artifacts/{{ trace.artifact.id }}">下载</a></dd>
+      <dt>位置</dt><dd class="mono">{{ trace.sheet }}!{{ trace.cell }} · 列 {{ trace.column }} → 字段 {{ trace.field }}</dd>
+      <dt>输出值</dt><dd class="pre">{{ trace.output_value }}</dd>
+      <dt>record_key</dt><dd class="mono">{{ trace.record_key }} · row_index={{ chain.row_index if chain.row_index is not none else '-' }}</dd>
+    </dl>
+    {% include "_trace_chain.html" %}
+    {% include "_trace_context.html" %}
+  {% else %}
+    <h3>记录：<span class="mono">{{ trace.record_key }}</span>{% if trace.field %} · 字段 {{ trace.field }}{% endif %}</h3>
+    {% if trace.artifacts %}
+    <p class="muted">输出行：
+      {% for item in trace.artifacts %}{{ item.artifact.filename }} 行 {{ item.rows | join(', ') }} {% endfor %}
+    </p>
+    {% endif %}
+    {% for chain in trace.chains %}
+      <div class="trace-field">
+        <h4>字段 <span class="mono">{{ chain.field }}</span>
+          {% if chain.output_cell %}<span class="muted">← {{ chain.output_cell }}</span>{% endif %}
+          {% if chain.matches_output is sameas true %}<span class="badge">一致</span>
+          {% elif chain.matches_output is sameas false %}<span class="badge warn">不一致</span>
+          {% else %}<span class="badge warn">无来源</span>{% endif %}
+        </h4>
+        <dl class="facts">
+          <dt>输出值</dt><dd class="pre">{{ chain.output_value if chain.output_value is not none else '（未输出/非模板列）' }}</dd>
+          <dt>标准值</dt><dd class="pre">{{ chain.standard_value if chain.standard_value is not none else '（无记录）' }}</dd>
+          <dt>比对</dt><dd>{{ chain.match_note }}</dd>
+          {% if chain.normalization %}<dt>规范化</dt><dd class="pre">{{ chain.normalization.summary }}</dd>{% endif %}
+        </dl>
+        {% set source = chain.source %}
+        <div class="source-region">
+          <strong>来源：</strong>{{ source.kind if source else '-' }}
+          {% if source.detail %}<span class="muted">（{{ source.detail }}）</span>{% endif %}
+          {% if source and source.available %}
+            {% if source.file %}<div>{{ source.file.filename }} · <span class="muted mono">{{ (source.file.sha256 or '')[:24] }}…</span>
+              {% if source.file.hash_verified %}<span class="badge">字节哈希一致</span>{% elif source.file.hash_verified is sameas false %}<span class="badge warn">哈希不符</span>{% endif %}</div>{% endif %}
+            {% if source.cell %}<div>原值：<span class="pre">{{ source.cell.raw }}</span>（{{ source.cell.raw_type }}）</div>
+              {% if source.cell.formula %}<div>公式：<span class="mono">{{ source.cell.formula }}</span></div>
+                <div>缓存：{{ source.cell.cached_value if source.cell.cache_present else '不可用' }}</div>{% endif %}
+              {% if source.cell.note %}<div class="muted">{{ source.cell.note }}</div>{% endif %}
+            {% endif %}
+            {% if source.reference %}<div class="muted">参考快照 v{{ source.reference.recorded_version }} · <span class="mono">{{ (source.reference.sha256 or '')[:24] }}…</span> · 机型 {{ source.reference.machine_count }}</div>{% endif %}
+          {% else %}
+            <span class="muted">{{ source.reason if source else '来源未记录' }}</span>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+    {% include "_trace_context.html" %}
+  {% endif %}
+</div>
+{% elif not trace_error %}
+<p class="muted">输入 artifact/cell 或 record_key 开始追溯。</p>
+{% endif %}
+
+<p class="muted">限制说明：普通 append-only 审计 + 哈希可检出改动，但本机数据库管理员仍可直接改库/改文件，
+  因此这不是"防管理员篡改"的保证；文件清理/测试数据清空/备份恢复会影响对应环节的可追溯性。</p>
+{% endblock %}

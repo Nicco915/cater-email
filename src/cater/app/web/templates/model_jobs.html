@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}模型作业 · CATER{% endblock %}
+{% block content %}
+<h1>模型作业与建议审计</h1>
+<p class="muted">ai.mode = <strong>{{ ai_mode }}</strong>。作业队列是 SQLite 持久队列；
+  页面只读展示，不泵送 provider、不触发网络调用。成功/失败/取消/拒绝/失效（晚到、旧租约、模式代次变化）全部保留事件。</p>
+<p class="muted">统计：{% for status, count in (usage.jobs or {}).items() %}{{ status }}={{ count }} {% endfor %}
+  · tokens={{ usage.tokens_total }}</p>
+
+<form class="filters" method="get" action="/model-jobs">
+  <label>状态
+    <select name="status">
+      <option value="">全部</option>
+      {% for name in statuses %}<option value="{{ name }}" {% if status == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>角色
+    <select name="role">
+      <option value="">全部</option>
+      {% for name in roles %}<option value="{{ name }}" {% if role == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>批次
+    <input type="text" name="batch" value="{{ batch_id }}" placeholder="batch_…">
+  </label>
+  <label>任务
+    <input type="text" name="task" value="{{ task_id }}" placeholder="task_…">
+  </label>
+  <button type="submit">筛选</button>
+</form>
+
+{% if jobs %}
+<table class="grid">
+  <thead><tr><th>作业</th><th>角色</th><th>模式/状态</th><th>建议</th><th>绑定</th><th>provider / model</th><th>提示版本</th><th>创建</th></tr></thead>
+  <tbody>
+    {% for job in jobs %}
+    <tr>
+      <td><a href="/model-jobs/{{ job.id }}" class="mono">{{ job.id }}</a>
+        {% if job.proposal_id %}<div class="muted mono">提案 {{ job.proposal_id[:16] }}…</div>{% endif %}</td>
+      <td>{{ job.role }}</td>
+      <td><span class="badge status-{{ job.status }}">{{ job.status }}</span>
+        <div class="muted">{{ job.mode }} · {{ job.suggestion_status }}</div></td>
+      <td>{{ job.suggestion_status }}
+        {% if job.reject_reasons %}<div class="muted pre">{{ job.reject_reasons }}</div>{% endif %}</td>
+      <td class="mono">
+        {% if job.batch_id %}<a href="/batches/{{ job.batch_id }}/review?candidate={{ job.candidate_key }}">{{ job.batch_id }}</a><div class="muted">{{ job.candidate_key or '-' }}</div>{% endif %}
+        {% if job.task_id %}<div><a href="/tasks/{{ job.task_id }}/trace">{{ job.task_id }}</a></div>{% endif %}
+      </td>
+      <td>{{ job.provider_id }} / {{ job.model_id or '-' }}{% if job.model_revision %} ({{ job.model_revision }}){% endif %}</td>
+      <td>v{{ job.prompt_version }}</td>
+      <td class="nowrap">{{ job.created_at }}<div class="muted">{{ job.updated_at }}</div></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">没有符合条件的模型作业。</p>
+{% endif %}
+{% endblock %}

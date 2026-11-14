@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}模型作业 {{ job.id }} · CATER{% endblock %}
+{% block content %}
+{% set mode = ai_mode %}
+<div class="page-head">
+  <div>
+    <h1>模型作业 <span class="mono">{{ job.id }}</span></h1>
+    <div class="muted">{{ job.role }} · {{ job.mode }} · <span class="badge status-{{ job.status }}">{{ job.status }}</span>
+      · suggestion={{ job.suggestion_status }} · ai.mode={{ mode }}</div>
+  </div>
+  <a class="button" href="/model-jobs">返回模型作业列表</a>
+</div>
+
+{% if job.status == 'failed' or job.error %}
+<div class="notice warn">作业失败/错误：<span class="pre">{{ job.error }}</span></div>
+{% elif job.status in ['pending', 'running'] and mode == 'off' %}
+<div class="notice warn">作业仍在队列，但当前 ai.mode=off：执行会拒绝且零 provider 调用，需显式切换模式。</div>
+{% endif %}
+
+<div class="panel">
+  <h2>身份与版本（服务端记录）</h2>
+  <dl class="facts">
+    <dt>角色 / 模式</dt><dd>{{ job.role }} / {{ job.mode }}{% if job.execution_mode %}（执行模式 {{ job.execution_mode }}，代次 {{ job.execution_mode_epoch }}）{% endif %}</dd>
+    <dt>状态</dt><dd>{{ job.status }} / {{ job.suggestion_status }}</dd>
+    <dt>provider</dt><dd>{{ job.provider_id }} / {{ job.model_id or '-' }}{% if job.model_revision %} ({{ job.model_revision }}){% endif %}</dd>
+    <dt>prompt / input</dt><dd>prompt_version v{{ job.prompt_version }} · input_digest <span class="mono">{{ job.input_digest }}</span> · complete={{ job.input_complete }} · redactions={{ job.redactions }}</dd>
+    <dt>绑定</dt><dd class="mono">
+      {% if job.batch_id %}<a href="/batches/{{ job.batch_id }}/review?candidate={{ job.candidate_key }}">batch {{ job.batch_id }}</a> · candidate {{ job.candidate_key or '-' }} · plan {{ job.plan_id or '-' }} v{{ job.plan_version or '-' }}<br>{% endif %}
+      {% if job.task_id %}<a href="/tasks/{{ job.task_id }}/trace">task {{ job.task_id }}</a><br>{% endif %}
+      bundle {{ job.bundle_id or '-' }}<br>digest {{ job.bundle_digest or '-' }}
+    </dd>
+    <dt>尝试/时限</dt><dd>{{ job.attempts }}/{{ job.max_attempts }} · run_after {{ job.run_after }} · deadline {{ job.deadline_at }}</dd>
+    <dt>用量</dt><dd>tokens={{ job.tokens_used if job.tokens_used is not none else '-' }} · latency={{ job.latency_ms if job.latency_ms is not none else '-' }}ms</dd>
+    <dt>时间</dt><dd>created {{ job.created_at }} · started {{ job.started_at or '-' }} · finished {{ job.finished_at or '-' }} · updated {{ job.updated_at }}</dd>
+    {% if job.cancel_reason %}<dt>取消理由</dt><dd class="pre">{{ job.cancel_reason }}</dd>{% endif %}
+    {% if job.result_digest %}<dt>结果摘要</dt><dd class="mono">{{ job.result_digest }}</dd>{% endif %}
+  </dl>
+  <p class="muted">租约 token 等能力凭据不在界面展示；内部思考链不采集、不展示。输入/输出在入库前已做秘密脱敏。</p>
+</div>
+
+<div class="panel">
+  <h2>请求/受保护版本</h2>
+  {% if job.request_versions %}
+  <pre>{{ job.request_versions | jsonpretty }}</pre>
+  {% else %}<p class="empty">历史作业未记录请求版本绑定（采用侧 fail-closed 要求重新分析）。</p>{% endif %}
+  {% if job.evidence_index_counts %}
+  <h3>证据索引（仅计数）</h3>
+  <pre>{{ job.evidence_index_counts | jsonpretty }}</pre>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>输入摘要（已脱敏、可追溯的最小证据）</h2>
+  {% if job.input %}
+  <details><summary>展开输入 packet</summary><pre>{{ job.input | jsonpretty }}</pre></details>
+  {% else %}<p class="empty">无输入记录。</p>{% endif %}
+</div>
+
+<div class="panel">
+  <h2>输出与建议</h2>
+  {% if job.reject_reasons %}
+  <h3>拒绝理由（不重试）</h3>
+  <pre>{{ job.reject_reasons | jsonpretty }}</pre>
+  {% endif %}
+  {% if proposal %}
+  <h3>已发布提案</h3>
+  <p><span class="badge status-{{ proposal.status }}">{{ proposal.status }}</span>
+    <span class="mono">{{ proposal.proposal_id }}</span>
+    {% if proposal.staged %}<span class="badge">已 stage（未采用）</span>{% endif %}
+    {% if proposal.decided_by %} · decided_by {{ proposal.decided_by }} {{ proposal.decided_at }}{% endif %}</p>
+  {% if proposal.decision_reason %}<p class="muted pre">决定理由：{{ proposal.decision_reason }}</p>{% endif %}
+  {% if job.batch_id %}
+  <a class="button" href="/batches/{{ job.batch_id }}/review?candidate={{ job.candidate_key }}">前往本票审核（stage 需要人工理由）</a>
+  {% endif %}
+  {% endif %}
+  {% if job.result %}
+  <details><summary>展开受保护结果（已脱敏）</summary><pre>{{ job.result | jsonpretty }}</pre></details>
+  {% else %}<p class="empty">无结果记录。</p>{% endif %}
+</div>
+
+<div class="panel">
+  <h2>作业事件（append-only 审计）</h2>
+  {% if events %}
+  <table class="grid">
+    <thead><tr><th>时间</th><th>动作</th><th>actor</th><th>明细</th></tr></thead>
+    <tbody>
+      {% for event in events %}
+      <tr>
+        <td class="nowrap">{{ event.created_at }}</td>
+        <td class="mono">{{ event.action }}</td>
+        <td>{{ event.actor }}</td>
+        <td>{% if event.detail %}<details><summary>明细</summary><pre>{{ event.detail | jsonpretty }}</pre></details>{% else %}-{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">没有事件记录。</p>{% endif %}
+</div>
+{% endblock %}

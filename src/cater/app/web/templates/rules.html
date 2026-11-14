@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}映射规则审核 · CATER{% endblock %}
+{% block content %}
+<h1>映射规则审核</h1>
+<p class="muted">规则启用/停用是独立的人工审核动作（actor=web-admin，role=reviewer，时间/理由服务端记录）。
+  它与「模型提案」「本票 stage/采用」是三个不同权限动作：模型路径不会自动启用/停用任何规则，
+  已确认快照和旧任务也不会因规则状态变化而被改写。ai.mode = <strong>{{ ai_mode }}</strong>。</p>
+
+{% if rules %}
+<table class="grid">
+  <thead><tr><th>规则</th><th>状态</th><th>适用</th><th>测试来源</th><th>版本信息</th><th>审核操作</th><th>审核历史</th></tr></thead>
+  <tbody>
+    {% for rule in rules %}
+    <tr>
+      <td><span class="mono">{{ rule.rule_key }}@{{ rule.version }}</span>
+        <div>{{ rule.name }}</div>
+        {% if rule.description %}<div class="muted pre">{{ rule.description }}</div>{% endif %}</td>
+      <td><span class="badge {% if rule.status == 'enabled' %}status-ready{% elif rule.status == 'draft' %}warn{% endif %}">{{ rule.status }}</span></td>
+      <td><pre>{{ rule.applies_to | jsonpretty }}</pre>
+        {% if rule.rejects %}<details><summary>拒绝条件</summary><pre>{{ rule.rejects | jsonpretty }}</pre></details>{% endif %}
+        <div class="muted">profiles: {{ rule.profile_refs | jsonpretty }}</div></td>
+      <td class="pre">{{ rule.test_source | jsonpretty if rule.test_source else '-' }}</td>
+      <td class="muted">created {{ rule.created_by }} {{ rule.created_at }}<br>updated {{ rule.updated_by }} {{ rule.updated_at }}
+        {% if rule.parent_key %}<br>parent {{ rule.parent_key }}@{{ rule.parent_version }}{% endif %}</td>
+      <td>
+        {% if rule.status == 'draft' %}
+        <form method="post" action="/rules/{{ rule.rule_key }}/{{ rule.version }}/review" class="stack">
+          {% include "_csrf.html" %}
+          <input type="hidden" name="action" value="enable">
+          <label>审核理由（必填）<input type="text" name="reason" maxlength="500" required></label>
+          <label class="checkall"><input type="checkbox" name="confirm" value="1" required> 本人已审核该规则的测试来源与 pin，并确认启用</label>
+          <button type="submit">启用规则</button>
+        </form>
+        {% elif rule.status == 'enabled' %}
+        <form method="post" action="/rules/{{ rule.rule_key }}/{{ rule.version }}/review" class="stack">
+          {% include "_csrf.html" %}
+          <input type="hidden" name="action" value="disable">
+          <label>停用理由（必填）<input type="text" name="reason" maxlength="500" required></label>
+          <label class="checkall"><input type="checkbox" name="confirm" value="1" required> 确认停用该规则（不回写已确认快照/旧任务）</label>
+          <button type="submit" class="danger">停用规则</button>
+        </form>
+        {% else %}<span class="muted">已停用；如需恢复，需要以新版本替代并重新审核。</span>{% endif %}
+      </td>
+      <td>
+        {% if rule.reviews %}
+        <table class="grid">
+          <thead><tr><th>时间</th><th>动作</th><th>actor/role</th><th>理由</th></tr></thead>
+          <tbody>
+            {% for review in rule.reviews %}
+            <tr><td class="nowrap">{{ review.created_at }}</td><td>{{ review.action }}</td>
+              <td>{{ review.actor }} / {{ review.role }}</td><td class="pre">{{ review.reason }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<span class="muted">无审核记录</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">还没有登记任何映射规则。</p>
+{% endif %}
+{% endblock %}

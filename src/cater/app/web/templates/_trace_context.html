@@ -1,0 +1,151 @@
+{# P4 trace：映射/检查/审批/快照/模板上下文（调用方提供 trace） #}
+<h3 id="step-mapping">4. 映射 / 规则 / 提案版本</h3>
+{% set mapping = trace.mapping %}
+{% if mapping %}
+<dl class="facts">
+  <dt>来源</dt><dd><span class="badge">{{ mapping.origin_kind }}</span>
+    {% if mapping.origin_kind == 'rule' and mapping.rule %}规则 {{ mapping.rule.key }}@{{ mapping.rule.version }}
+    {% elif mapping.origin_kind == 'proposal' %}提案 <span class="mono">{{ mapping.proposal_id }}</span>
+      · digest <span class="mono">{{ mapping.proposal_digest }}</span>
+      · recorded_by {{ mapping.origin.recorded_by if mapping.origin else '-' }}
+      {% if mapping.job_id %} · <a href="/model-jobs/{{ mapping.job_id }}">作业 {{ mapping.job_id }}</a>{% endif %}
+    {% else %}{{ mapping.origin_kind }}{% endif %}</dd>
+  <dt>profile</dt><dd>{{ mapping.profile.name if mapping.profile else '-' }}@{{ mapping.profile.version if mapping.profile else '-' }}
+    · definition_digest <span class="mono">{{ mapping.profile.definition_digest if mapping.profile else '-' }}</span></dd>
+  <dt>冻结摘要</dt><dd class="mono">mapping {{ mapping.mapping_digest }}<br>adapter {{ mapping.adapter_result_digest }}</dd>
+  <dt>版本</dt><dd>schema={{ mapping.schema_version }} · validator={{ mapping.validator_version }} · extractor={{ mapping.extractor_version }} · adapter={{ mapping.adapter_version }}</dd>
+  <dt>准备人/时间</dt><dd>{{ mapping.created_by }} · {{ mapping.created_at }}</dd>
+</dl>
+{% if mapping.job %}
+<details><summary>模型作业身份（provider/model/prompt/输入摘要）</summary>
+  <dl class="facts">
+    <dt>作业</dt><dd><a href="/model-jobs/{{ mapping.job.id }}" class="mono">{{ mapping.job.id }}</a> · {{ mapping.job.status }}/{{ mapping.job.suggestion_status }}</dd>
+    <dt>provider</dt><dd>{{ mapping.job.provider_id }} / {{ mapping.job.model_id or '-' }}{% if mapping.job.model_revision %} ({{ mapping.job.model_revision }}){% endif %}</dd>
+    <dt>prompt/input</dt><dd>v{{ mapping.job.prompt_version }} · input_digest <span class="mono">{{ mapping.job.input_digest }}</span> · complete={{ mapping.job.input_complete }} · redactions={{ mapping.job.redactions }}</dd>
+  </dl>
+</details>
+{% endif %}
+{% if mapping.proposal %}
+<details><summary>提案原文/业务问题（建议不是批准）</summary>
+  {% set payload = mapping.proposal.payload or {} %}
+  {% if payload.unresolved_questions %}
+  <ul>{% for question in payload.unresolved_questions %}<li>{{ question.question }}</li>{% endfor %}</ul>
+  {% endif %}
+  <pre>{{ payload.field_mappings | jsonpretty }}</pre>
+  {% if mapping.proposal.validation_summary %}<p class="muted">验证：pass {{ mapping.proposal.validation_summary.pass_count }} / fail {{ mapping.proposal.validation_summary.fail_count }} · blocking={{ mapping.proposal.validation_summary.blocking }}</p>{% endif %}
+</details>
+{% endif %}
+{% else %}
+<p class="muted">无冻结映射：旧单票处理路径不生成 MappingProposal/规则版本，字段来源由解析器 provenance 直接记录。</p>
+{% endif %}
+
+<h3 id="step-checks">5. checks（处理期问题与执行核对）</h3>
+{% set checks = trace.checks %}
+<dl class="facts">
+  <dt>布局指纹</dt><dd class="mono">{{ checks.layout_fingerprint or '-' }}</dd>
+  <dt>映射执行复核</dt><dd>{% if checks.mapping_confirmation %}<pre>{{ checks.mapping_confirmation | jsonpretty }}</pre>{% else %}<span class="muted">无（旧路径）</span>{% endif %}</dd>
+</dl>
+{% if checks.issues %}
+<table class="grid">
+  <thead><tr><th>代码/状态</th><th>记录/字段</th><th>消息</th><th>阻塞</th></tr></thead>
+  <tbody>{% for issue in checks.issues %}<tr>
+    <td class="mono">{{ issue.code }} {{ issue.status }}</td>
+    <td class="mono">{{ issue.record_key or '-' }} / {{ issue.field or '-' }}</td>
+    <td class="pre">{{ issue.message }}</td>
+    <td>{{ '是' if issue.blocking else '否' }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">该记录/版本没有 task_issues 记录。</p>{% endif %}
+{% if checks.execution_checks %}
+<details><summary>映射执行最终核对（{{ checks.execution_checks | length }}）</summary>
+  <pre>{{ checks.execution_checks | jsonpretty }}</pre>
+</details>
+{% endif %}
+{% if checks.layout_checks %}
+<details><summary>解析布局 checks（{{ checks.layout_checks | length }}）</summary>
+  <pre>{{ checks.layout_checks | jsonpretty }}</pre>
+</details>
+{% endif %}
+
+<h3 id="step-approval">6. 审批与适用（人/时间/理由/范围）</h3>
+{% set approvals = trace.approvals %}
+{% if approvals.batch %}
+<dl class="facts">
+  <dt>批次确认</dt><dd>{{ approvals.batch.confirmed_by }} · {{ approvals.batch.confirmed_at }}
+    · 指纹 <span class="mono">{{ approvals.batch.confirmed_fingerprint }}</span>
+    · plan {{ approvals.batch.confirmed_plan_id }}</dd>
+  <dt>候选</dt><dd class="mono">{{ approvals.batch.candidate_key }}</dd>
+</dl>
+{% endif %}
+{% if approvals.source_reviews %}
+<details open><summary>窄范围源审查（{{ approvals.source_reviews | length }}）</summary>
+  <table class="grid">
+    <thead><tr><th>类别</th><th>来源</th><th>定位</th><th>actor/时间</th><th>理由</th></tr></thead>
+    <tbody>{% for review in approvals.source_reviews %}<tr>
+      <td>{{ review.code }}</td><td class="mono">{{ review.source_sha256[:16] }}…</td>
+      <td class="mono">{{ review.region_sheet }}!{{ review.cell }}</td>
+      <td>{{ review.actor }}<div class="muted">{{ review.created_at }}</div></td>
+      <td class="pre">{{ review.reason }}</td></tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endif %}
+{% if approvals.proposal_decisions %}
+<details open><summary>提案决定（{{ approvals.proposal_decisions | length }}）</summary>
+  <table class="grid">
+    <thead><tr><th>提案</th><th>状态</th><th>决定人/时间</th><th>理由</th></tr></thead>
+    <tbody>{% for item in approvals.proposal_decisions %}<tr>
+      <td class="mono">{{ item.proposal_id }}</td><td>{{ item.status }}</td>
+      <td>{{ item.decided_by }}<div class="muted">{{ item.decided_at }}</div></td><td class="pre">{{ item.reason }}</td></tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endif %}
+{% if approvals.stage_events %}
+<details><summary>stage 事件（proposal 冻结映射准备，非采用）</summary>
+  <table class="grid">
+    <thead><tr><th>动作</th><th>actor/时间</th><th>理由</th><th>明细</th></tr></thead>
+    <tbody>{% for item in approvals.stage_events %}<tr>
+      <td>{{ item.action }}</td><td>{{ item.actor }}<div class="muted">{{ item.created_at }}</div></td>
+      <td class="pre">{{ item.reason }}</td>
+      <td>{% if item.detail_json %}<pre>{{ item.detail_json }}</pre>{% else %}-{% endif %}</td></tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endif %}
+{% if approvals.destination_events %}
+<details><summary>目的国逐票确认事件（业务审批）</summary>
+  <pre>{{ approvals.destination_events | jsonpretty }}</pre>
+</details>
+{% endif %}
+{% if approvals.overrides %}
+<details><summary>人工补充修正 overrides（{{ approvals.overrides | length }}）</summary>
+  <pre>{{ approvals.overrides | jsonpretty }}</pre>
+</details>
+{% endif %}
+{% if not approvals.batch and not approvals.source_reviews and not approvals.overrides %}
+<p class="muted">旧单票路径：没有批次确认/窄范围审查记录（人工修正见任务页 overrides）。</p>
+{% endif %}
+
+<h3 id="step-snapshot">7. 确认快照（可信哈希）</h3>
+{% set snap = trace.snapshot %}
+{% if snap.applicable %}
+<dl class="facts">
+  <dt>trusted_hash</dt><dd class="mono">{{ snap.trusted_hash }}</dd>
+  <dt>verified_hash</dt><dd class="mono">{{ snap.verified_hash }}</dd>
+  <dt>校验</dt><dd>{% if snap.ok %}<span class="badge">ok</span>{% else %}<span class="badge warn">{{ snap.error }}</span>{% endif %}</dd>
+  <dt>资产数/创建</dt><dd>{{ snap.asset_count }} · {{ snap.created_at }}</dd>
+</dl>
+{% else %}<p class="muted">不适用（旧单票路径；没有批次冻结快照）。</p>{% endif %}
+
+<h3 id="step-template">8. 固定模板契约与版本/哈希</h3>
+{% set tpl = trace.template %}
+{% if tpl and tpl.available %}
+<dl class="facts">
+  <dt>模板</dt><dd>{{ tpl.key }} · {{ tpl.filename }} · sheet {{ tpl.sheet_name }}</dd>
+  <dt>保护行/数据起始</dt><dd>{{ tpl.protected_rows }} / {{ tpl.data_start_row }}</dd>
+  <dt>产物登记哈希</dt><dd class="mono">{{ tpl.recorded_sha256 or '未登记（历史产物，不反推）' }}</dd>
+  <dt>当前模板哈希</dt><dd class="mono">{{ tpl.current_sha256 or '-' }}
+    {% if tpl.hash_match is sameas false %}<span class="badge warn">与产物登记不一致（模板已变更）</span>
+    {% elif tpl.hash_match %}<span class="badge">一致</span>{% endif %}</dd>
+  <dt>输出列契约</dt><dd>{% for column in tpl.columns %}{{ column.column }}={{ column.field }}{% if column.numeric %}（数值）{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+  <dt>审计列</dt><dd>无新增审计列：上表即固定模板白名单列，追溯信息只存在于数据库/界面。</dd>
+</dl>
+{% elif tpl %}<p class="badge warn">{{ tpl.reason }}</p>
+{% else %}<p class="muted">该记录没有可关联的输出产物，因此没有模板契约上下文。</p>{% endif %}

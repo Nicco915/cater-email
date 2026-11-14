@@ -758,6 +758,7 @@ class ModelJobService:
     def list_jobs(self, *, status: Optional[str] = None,
                   role: Optional[str] = None,
                   batch_id: Optional[str] = None,
+                  task_id: Optional[str] = None,
                   limit: int = 100) -> list[dict]:
         sql = "SELECT * FROM model_jobs"
         clauses: list[str] = []
@@ -771,6 +772,9 @@ class ModelJobService:
         if batch_id:
             clauses.append("batch_id = ?")
             params.append(batch_id)
+        if task_id:
+            clauses.append("task_id = ?")
+            params.append(task_id)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY created_at, id LIMIT ?"

@@ -176,3 +176,11 @@ details summary { cursor: pointer; color: var(--accent); }
   dl.facts { grid-template-columns: 1fr; }
   .topbar { padding: 10px 14px; }
 }
+/* P4 review / trace */
+.selected-row { background: #eef5fb; }
+.trace-field { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 12px 0; background: #fbfcfd; }
+.trace-field h4, .proposal h4, .source-region h4 { margin: 12px 0 6px; }
+.proposal { border-top: 1px solid var(--line); padding: 12px 0; }
+.proposal:first-child { border-top: 0; padding-top: 0; }
+.source-region { border-left: 3px solid var(--line); padding: 6px 0 6px 10px; margin: 8px 0; }
+.source-region table { margin-top: 6px; }

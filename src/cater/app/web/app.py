@@ -160,7 +160,11 @@ def create_app(
             params["message"] = message[:800]
         if error:
             params["error"] = error[:800]
-        target = f"{path}?{urlencode(params)}" if params else path
+        if params:
+            separator = "&" if "?" in path else "?"
+            target = f"{path}{separator}{urlencode(params)}"
+        else:
+            target = path
         return RedirectResponse(target, status_code=303)
 
     async def form_data(request: Request) -> Any:
@@ -565,6 +569,10 @@ def create_app(
             "sending.dry_run": checked(form, "dry_run"),
             "sending.enabled": checked(form, "enabled"),
             "scan.poll_interval_seconds": text(form, "poll_interval", "60"),
+            # P4：ai.mode 只能在此显式切换（带审计理由），页面/审批流程
+            # 绝不静默升级。缺省 = 保持当前值，旧表单兼容。
+            "ai.mode": text(form, "ai_mode",
+                            service.settings.current().ai_mode),
         }
         reason = text(form, "reason", "web admin").strip() or "web admin"
         return run_action(
@@ -1125,6 +1133,24 @@ def create_app(
         detail["staged_proposals"] = _pending_staged_proposals(
             batch_id, plan.get("id"))
         detail["reviewable_issues"] = _reviewable_issues(batch_id, detail)
+        # P4.1：识别状态、规则版本、模型建议/验证与异步作业统一由只读
+        # 审核服务给出。页面渲染绝不泵送 provider 作业（异步任务可见、
+        # 不阻塞页面）；读取失败只降级该区块，不影响既有批次操作。
+        review_overview: dict[str, Any] = {}
+        review_error = None
+        try:
+            review_overview = service.review_trace.batch_overview(
+                batch_id, plan_id=plan.get("id"))
+        except Exception as exc:
+            service.logger.exception("batch_review_overview_failed", exc,
+                                     batch_id=batch_id)
+            review_error = f"{type(exc).__name__}: {exc}"
+        detail["review_overview"] = review_overview
+        detail["review_error"] = review_error
+        detail["review_by_candidate"] = {
+            item["candidate_key"]: item
+            for item in (review_overview.get("candidates") or [])
+        }
         return render(request, "batch_detail.html", **detail)
 
     @app.post("/batches/{batch_id}/adjust")
@@ -1393,6 +1419,284 @@ def create_app(
             asset["resolved_path"],
             media_type="application/octet-stream",
             filename=safe_filename(str(asset.get("filename") or "asset.bin")),
+        )
+
+    # ------------------------------------------------------------------
+    # P4：人工审核准备、模型作业、规则审核与完整追溯
+    # ------------------------------------------------------------------
+    def review_path(batch_id: str, *, candidate_key: str | None = None,
+                    plan_id: str | None = None) -> str:
+        params: dict[str, str] = {}
+        if plan_id:
+            params["plan"] = plan_id
+        if candidate_key:
+            params["candidate"] = candidate_key
+        base = f"/batches/{batch_id}/review"
+        return f"{base}?{urlencode(params)}" if params else base
+
+    def review_or_404(batch_id: str, *, candidate_key: str,
+                      plan_id: str | None = None) -> dict[str, Any]:
+        try:
+            return service.review_trace.candidate_review(
+                batch_id, candidate_key, plan_id=plan_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Batch or candidate not found")
+        except CaterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            service.logger.exception("batch_review_detail_failed", exc,
+                                     batch_id=batch_id)
+            raise HTTPException(
+                status_code=400,
+                detail=f"审核视图不可用：{type(exc).__name__}") from exc
+
+    @app.get("/batches/{batch_id}/review", response_class=HTMLResponse)
+    def batch_review_page(request: Request, batch_id: str):
+        _batch_or_404(batch_id)
+        plan_id = (request.query_params.get("plan") or "").strip() or None
+        candidate_key = (request.query_params.get("candidate") or "").strip() or None
+        try:
+            overview = service.review_trace.batch_overview(
+                batch_id, plan_id=plan_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Batch not found")
+        except CaterError as exc:
+            return flash_redirect(f"/batches/{batch_id}", error=f"{exc.code}: {exc}")
+        if candidate_key is None and overview.get("candidates"):
+            candidate_key = overview["candidates"][0]["candidate_key"]
+        review = None
+        if candidate_key:
+            review = review_or_404(
+                batch_id, candidate_key=candidate_key,
+                plan_id=(overview.get("plan") or {}).get("id"))
+        return render(
+            request,
+            "batch_review.html",
+            overview=overview,
+            review=review,
+            selected_candidate=candidate_key,
+            review_path=review_path,
+        )
+
+    def _review_action_redirect(batch_id: str, candidate_key: str,
+                                plan_id: str) -> str:
+        return review_path(batch_id, candidate_key=candidate_key,
+                           plan_id=plan_id)
+
+    @app.post("/batches/{batch_id}/review/analyze")
+    async def batch_review_analyze(request: Request, batch_id: str):
+        form = await form_data(request)
+        verify_csrf(request, form)
+        _batch_or_404(batch_id)
+        candidate = text(form, "candidate").strip()
+        plan_id = text(form, "plan_id").strip()
+        reason = text(form, "reason").strip()
+        reanalyze = checked(form, "reanalyze")
+        if not candidate or not plan_id:
+            return flash_redirect(
+                f"/batches/{batch_id}/review", error="缺少候选或方案版本，未提交")
+        target = _review_action_redirect(batch_id, candidate, plan_id)
+        try:
+            route = service.review_trace.analyze_candidate(
+                batch_id, candidate_key=candidate, plan_id=plan_id,
+                actor="web-admin", reason=reason, reanalyze=reanalyze)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Batch or candidate not found")
+        except CaterError as exc:
+            return flash_redirect(target, error=f"{exc.code}: {exc}")
+        except ValueError as exc:
+            return flash_redirect(target, error=str(exc))
+        except Exception as exc:
+            service.logger.exception("web_model_analysis_failed", exc,
+                                     batch_id=batch_id)
+            return flash_redirect(
+                target, error=f"{type(exc).__name__}: 提交分析失败")
+        if route.get("action") == "rule_matched":
+            return flash_redirect(
+                target,
+                message=f"规则优先命中 {route.get('rule')}：未提交模型作业（零调用）")
+        if route.get("action") == "scope_pending":
+            return flash_redirect(
+                target,
+                message="票域白名单为空，未提交模型作业：请先人工确认票域/归属")
+        job_id = route.get("job_id")
+        return flash_redirect(
+            target,
+            message=(f"已提交{'重新' if reanalyze else ''}分析作业 {job_id}"
+                     f"（{route.get('job_status', 'pending')}，异步运行，不阻塞页面）"
+                     if job_id else f"分析路由结果：{route.get('action')}"))
+
+    @app.post("/batches/{batch_id}/review/stage")
+    async def batch_review_stage(request: Request, batch_id: str):
+        form = await form_data(request)
+        verify_csrf(request, form)
+        _batch_or_404(batch_id)
+        candidate = text(form, "candidate").strip()
+        plan_id = text(form, "plan_id").strip()
+        proposal_id = text(form, "proposal_id").strip()
+        reason = text(form, "reason").strip()
+        if not (candidate and plan_id and proposal_id):
+            return flash_redirect(
+                f"/batches/{batch_id}/review",
+                error="缺少候选/方案/提案标识，未做任何 stage")
+        target = _review_action_redirect(batch_id, candidate, plan_id)
+        try:
+            staged = service.review_trace.stage_candidate(
+                batch_id, candidate_key=candidate, plan_id=plan_id,
+                proposal_id=proposal_id, actor="web-admin", reason=reason)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Proposal not found in this batch")
+        except CaterError as exc:
+            return flash_redirect(target, error=f"{exc.code}: {exc}")
+        except ValueError as exc:
+            return flash_redirect(target, error=str(exc))
+        except Exception as exc:
+            service.logger.exception("web_model_stage_failed", exc,
+                                     batch_id=batch_id)
+            return flash_redirect(
+                target, error=f"{type(exc).__name__}: 本票 staging 失败（零采用）")
+        digest = str((staged.get("block") or {}).get("mapping_digest") or "")
+        if staged.get("idempotent"):
+            return flash_redirect(
+                target,
+                message="该提案已按同一上下文准备过：返回原冻结块（未覆盖、未采用）")
+        return flash_redirect(
+            target,
+            message=(f"已准备本票冻结映射（提案 {proposal_id[:18]}…，"
+                     f"摘要 {digest[:16]}…）。stage 只是准备，尚未采用；"
+                     "采用只在批次确认建票事务内发生。"))
+
+    @app.post("/batches/{batch_id}/review/reject")
+    async def batch_review_reject(request: Request, batch_id: str):
+        form = await form_data(request)
+        verify_csrf(request, form)
+        _batch_or_404(batch_id)
+        proposal_id = text(form, "proposal_id").strip()
+        candidate = text(form, "candidate").strip()
+        plan_id = text(form, "plan_id").strip()
+        reason = text(form, "reason").strip()
+        if not proposal_id:
+            return flash_redirect(
+                f"/batches/{batch_id}/review", error="缺少提案标识，未拒绝")
+        target = _review_action_redirect(batch_id, candidate, plan_id)
+        try:
+            result = service.review_trace.reject_candidate_proposal(
+                batch_id, proposal_id=proposal_id, actor="web-admin",
+                reason=reason)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Proposal not found in this batch")
+        except CaterError as exc:
+            return flash_redirect(target, error=f"{exc.code}: {exc}")
+        except Exception as exc:
+            service.logger.exception("web_model_reject_failed", exc,
+                                     batch_id=batch_id)
+            return flash_redirect(
+                target, error=f"{type(exc).__name__}: 拒绝提案失败")
+        return flash_redirect(
+            target,
+            message=f"已拒绝提案 {proposal_id[:18]}…（状态 {result.get('status')}，"
+                    "审计保留；不影响已确认快照/旧任务）")
+
+    @app.get("/model-jobs", response_class=HTMLResponse)
+    def model_jobs_page(request: Request):
+        status = (request.query_params.get("status") or "").strip()
+        role = (request.query_params.get("role") or "").strip()
+        batch_id = (request.query_params.get("batch") or "").strip() or None
+        task_id = (request.query_params.get("task") or "").strip() or None
+        jobs = service.review_trace.list_jobs(
+            status=status or None, role=role or None,
+            batch_id=batch_id, task_id=task_id)
+        return render(
+            request, "model_jobs.html", jobs=jobs,
+            status=status, role=role, batch_id=batch_id or "",
+            task_id=task_id or "",
+            usage=service.model_jobs.usage_summary(),
+            ai_mode=service.settings.current().ai_mode,
+            statuses=("pending", "running", "succeeded", "failed", "cancelled"),
+            roles=("document_understanding", "issue_explanation", "semantic_review"),
+        )
+
+    @app.get("/model-jobs/{job_id}", response_class=HTMLResponse)
+    def model_job_page(request: Request, job_id: str):
+        try:
+            detail = service.review_trace.job_detail(job_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Model job not found")
+        return render(request, "model_job.html", **detail)
+
+    @app.get("/rules", response_class=HTMLResponse)
+    def rules_page(request: Request):
+        return render(
+            request, "rules.html",
+            rules=service.review_trace.list_rules(),
+            ai_mode=service.settings.current().ai_mode,
+        )
+
+    @app.post("/rules/{rule_key}/{version}/review")
+    async def rules_review(request: Request, rule_key: str, version: int):
+        form = await form_data(request)
+        verify_csrf(request, form)
+        action = text(form, "action")
+        reason = text(form, "reason").strip()
+        if action not in {"enable", "disable"}:
+            raise HTTPException(status_code=400, detail="Invalid rule review action")
+        if not checked(form, "confirm"):
+            return flash_redirect(
+                "/rules", error="规则启用/停用需要勾选独立审核确认")
+        if not reason:
+            return flash_redirect("/rules", error="规则审核必须填写理由")
+        return run_action(
+            request, "/rules",
+            lambda: service.rule_registry.review_rule(
+                rule_key=rule_key, version=int(version), action=action,
+                actor="web-admin", role="reviewer", reason=reason),
+            success=(f"规则 {rule_key}@{version} 已{'启用' if action == 'enable' else '停用'}"
+                     "（独立 rule_reviews 审计；不影响已确认快照/旧任务）"),
+        )
+
+    @app.get("/tasks/{task_id}/trace", response_class=HTMLResponse)
+    def task_trace_page(request: Request, task_id: str):
+        version_raw = (request.query_params.get("version") or "").strip()
+        version = None
+        if version_raw:
+            if not re.fullmatch(r"\d+", version_raw):
+                raise HTTPException(status_code=400, detail="Invalid version")
+            version = int(version_raw)
+        try:
+            overview = service.review_trace.task_overview(task_id, version)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Task not found")
+        artifact_id = (request.query_params.get("artifact_id") or "").strip()
+        cell = (request.query_params.get("cell") or "").strip()
+        record_key = (request.query_params.get("record_key") or "").strip()
+        field = (request.query_params.get("field") or "").strip()
+        sheet = (request.query_params.get("sheet") or "").strip()
+        if artifact_id and cell and record_key:
+            raise HTTPException(
+                status_code=400,
+                detail="一次只查询一种追溯对象（artifact/cell 或 record/field）")
+        trace = None
+        trace_error = None
+        try:
+            if artifact_id and cell:
+                trace = service.review_trace.trace_cell(
+                    task_id, artifact_id, cell, sheet or None)
+            elif record_key:
+                trace = service.review_trace.trace_record(
+                    task_id, record_key, field or None)
+        except KeyError:
+            # 跨票/不存在一律 404：不泄露别票是否存在的细节。
+            raise HTTPException(
+                status_code=404, detail="Trace target not found for this task")
+        except CaterError as exc:
+            trace_error = f"{exc.code}: {exc}"
+        return render(
+            request, "trace.html", overview=overview, trace=trace,
+            trace_error=trace_error, query={
+                "version": version or overview["version"],
+                "artifact_id": artifact_id, "cell": cell,
+                "record_key": record_key, "field": field, "sheet": sheet,
+            },
         )
 
     # ------------------------------------------------------------------

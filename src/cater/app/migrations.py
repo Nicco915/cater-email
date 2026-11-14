@@ -885,6 +885,19 @@ ALTER TABLE model_jobs ADD COLUMN result_digest TEXT;
 """
 
 
+MIGRATION_20 = """
+-- 阶段 P4：输出产物绑定实际写入所用的固定模板契约与模板字节哈希。
+-- 历史产物新列为 NULL（追溯界面如实显示"未记录"，绝不按当前模板
+-- 反推历史哈希）；输出文件本身不新增任何审计列/表头。
+ALTER TABLE task_artifacts ADD COLUMN template_key TEXT;
+ALTER TABLE task_artifacts ADD COLUMN template_sha256 TEXT;
+
+-- 字段来源绑定稳定的**输出行号**（同一料号重复出现时按行区分）；
+-- 历史行 NULL 时只能按记录键展示并显式标注歧义，绝不任取一行。
+ALTER TABLE field_provenance ADD COLUMN row_index INTEGER;
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -905,4 +918,6 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(17, "mapping_proposal_server_binding", MIGRATION_17),
     Migration(18, "model_jobs_and_proposal_staging", MIGRATION_18),
     Migration(19, "model_job_request_version_authority", MIGRATION_19),
+    Migration(20, "artifact_template_and_provenance_row_identity",
+              MIGRATION_20),
 )

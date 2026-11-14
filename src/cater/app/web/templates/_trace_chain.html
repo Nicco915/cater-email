@@ -1,0 +1,60 @@
+{# P4 trace：单个字段/单元格的标准值与来源证据（调用方提供 chain） #}
+{% set source = chain.source %}
+<h3 id="step-standard">2. 标准值与采用前后差异</h3>
+<dl class="facts">
+  <dt>字段</dt><dd class="mono">{{ chain.field }}</dd>
+  <dt>标准值</dt><dd class="pre">{{ chain.standard_value if chain.standard_value is not none else '（无处理期字段来源记录）' }}</dd>
+  <dt>期望输出</dt><dd class="pre">{{ chain.expected_value if chain.expected_value is not none else '-' }}</dd>
+  <dt>与输出比对</dt><dd>
+    {% if chain.matches_output is sameas true %}<span class="badge">一致</span>{% elif chain.matches_output is sameas false %}<span class="badge warn">不一致</span>{% else %}<span class="badge warn">无来源可比</span>{% endif %}
+    {{ chain.match_note }}
+  </dd>
+  {% if chain.normalization %}
+  <dt>规范化（采用前后）</dt><dd class="pre">before={{ chain.normalization.before }}<br>after={{ chain.normalization.after }}<br>{{ chain.normalization.summary }}</dd>
+  {% endif %}
+  {% if chain.ambiguous_provenance %}<dt>行身份</dt><dd><span class="badge warn">历史来源缺少 row_index，同键多行无法唯一确定</span></dd>{% endif %}
+</dl>
+{% if chain.provenance %}
+<details><summary>处理期 provenance 原始记录</summary><pre>{{ chain.provenance | jsonpretty }}</pre></details>
+{% endif %}
+
+<h3 id="step-source">3. 原始来源（原值 / 公式 / 缓存 / 哈希）</h3>
+{% if source %}
+<dl class="facts">
+  <dt>来源类型</dt><dd>{{ source.kind }}{% if source.detail %} · {{ source.detail }}{% endif %}</dd>
+  <dt>定位</dt><dd class="mono">{% if source.locator.filename %}{{ source.locator.filename }}{% endif %}
+    {% if source.locator.sheet %} · {{ source.locator.sheet }}{% endif %}
+    {% if source.locator.cell %}!{{ source.locator.cell }}{% endif %}
+    {% if source.locator.table_index %} · 表 {{ source.locator.table_index }} 行 {{ source.locator.row }}{% endif %}</dd>
+  {% if source.file %}
+  <dt>来源文件</dt><dd>
+    {% if source.file.available %}
+      {{ source.file.filename }} · {{ source.file.origin }}
+      <div class="muted mono">{{ source.file.sha256 }}</div>
+      {% if source.file.asset_id %}<a class="button" href="/batches/{{ source.file.batch_id }}/assets/{{ source.file.asset_id }}">下载来源原件</a>{% endif %}
+      {% if source.file.hash_verified %}<span class="badge">字节哈希与登记一致</span>
+      {% elif source.file.hash_verified is sameas false %}<span class="badge warn">字节哈希与登记不一致</span>{% endif %}
+    {% else %}<span class="badge warn">{{ source.file.reason }}</span>{% endif %}
+  </dd>
+  {% endif %}
+  {% if source.cell %}
+  <dt>原值</dt><dd class="pre">{{ source.cell.raw }}（{{ source.cell.raw_type }}）</dd>
+  <dt>公式</dt><dd class="mono">{{ source.cell.formula or '（非公式单元格）' }}</dd>
+  {% if source.cell.formula %}<dt>缓存值</dt><dd>{{ source.cell.cached_value if source.cell.cache_present else '不可用（不冒充已计算）' }}</dd>{% endif %}
+  {% if source.cell.note %}<dt>格式限制</dt><dd class="muted">{{ source.cell.note }}</dd>{% endif %}
+  {% endif %}
+  {% if source.reference %}
+  <dt>参考快照</dt><dd>版本 v{{ source.reference.recorded_version }} · <span class="mono">{{ source.reference.sha256 }}</span>
+    · 机型 {{ source.reference.machine_count }} · {{ source.reference.note }}</dd>
+  {% endif %}
+  {% if not source.available %}<dt>缺失原因</dt><dd class="badge warn">{{ source.reason }}</dd>{% endif %}
+</dl>
+{% else %}<p class="empty">没有处理期来源记录。</p>{% endif %}
+{% if chain.all_record_fields %}
+<details><summary>同记录处理期字段（{{ chain.all_record_fields | length }}）</summary>
+  <table class="grid">
+    <thead><tr><th>字段</th><th>值</th></tr></thead>
+    <tbody>{% for item in chain.all_record_fields %}<tr><td class="mono">{{ item.field }}</td><td class="pre">{{ item.value }}</td></tr>{% endfor %}</tbody>
+  </table>
+</details>
+{% endif %}

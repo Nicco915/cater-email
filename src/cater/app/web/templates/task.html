@@ -9,7 +9,10 @@
     <h1>{{ task.mail_subject or "(无主题)" }}</h1>
     <div class="muted mono">{{ task.id }}</div>
   </div>
-  <span class="badge status-{{ task.status|lower }}">{{ task.status }}</span>
+  <div class="actions">
+    <a class="button" href="/tasks/{{ task.id }}/trace">输出/字段追溯</a>
+    <span class="badge status-{{ task.status|lower }}">{{ task.status }}</span>
+  </div>
 </div>
 
 {% if version != task.version %}
@@ -169,7 +172,8 @@
         <td>{{ artifact.kind or "-" }}</td>
         <td>{{ artifact.size_bytes }}</td>
         <td class="mono">{{ artifact.sha256|shorten(24) }}</td>
-        <td><a class="button" href="/artifacts/{{ artifact.id }}">下载</a></td>
+        <td><a class="button" href="/artifacts/{{ artifact.id }}">下载</a>
+          <a class="button" href="/tasks/{{ task.id }}/trace?artifact_id={{ artifact.id }}">追溯</a></td>
       </tr>
       {% endfor %}
     </tbody>

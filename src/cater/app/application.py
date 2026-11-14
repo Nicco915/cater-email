@@ -324,6 +324,11 @@ class AppService:
         # 请求版本/执行代次复核（P3 二审§3）。
         self.batches.ai_mode_provider = ai_mode_provider
         self.batches.model_jobs = self.model_jobs
+        # P4：人工审核/追溯界面只读服务。stage 仍只调用既有
+        # MappingConfirmationService；采用仍只发生在确认建票事务内。
+        from .review_trace import ReviewTraceService
+
+        self.review_trace = ReviewTraceService(self)
         self._reference_importer = reference_importer
         self.recovery_report: dict[str, Any] = {}
         # Global, task-less poll failures (for example IMAP down) surface only
@@ -1039,6 +1044,8 @@ class AppService:
                 sha256=artifact["sha256"],
                 size_bytes=artifact["size_bytes"],
                 kind=artifact.get("kind"),
+                template_key=artifact.get("template"),
+                template_sha256=artifact.get("template_sha256"),
             )
 
         response_status = str(response["status"])

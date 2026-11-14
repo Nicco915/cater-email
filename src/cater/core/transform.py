@@ -158,6 +158,7 @@ def build_parts_rows(records, country_index, destination: Optional[dict],
             if invoice_no:
                 row["invoice_no"] = invoice_no
         rows.append(row)
+        prov_start = len(provenance)
         for key, col_field in (("part_code", "part_code"), ("qty", "qty"),
                                ("unit_price", "unit_price"), ("net_weight", "net_weight"),
                                ("coo", "coo"), ("hs_code", "hs_code"),
@@ -167,6 +168,11 @@ def build_parts_rows(records, country_index, destination: Optional[dict],
                 provenance.append(_prov(rec.part_code, col_field, fv.value, fv.source))
         provenance.append(_prov(rec.part_code, "currency", PARTS_CURRENCY,
                                 Source(type="fixed", detail="币制固定 USD")))
+        # 模板契约明确要求该列留空（不复制旧值）：作为可追溯的固定值
+        # 留痕，避免审计时把"空单元格"误判为漏写或来源丢失。
+        provenance.append(_prov(
+            rec.part_code, "order_no", "",
+            Source(type="fixed", detail="业务约定：订单号列本期留空，不复制旧值")))
         if dest_alpha3:
             provenance.append(_prov(rec.part_code, "destination", dest_alpha3,
                                     Source(type="user_input", detail="目的国←本次用户输入")))
@@ -177,6 +183,11 @@ def build_parts_rows(records, country_index, destination: Optional[dict],
                 provenance.append(_prov(rec.part_code, "packages", packages, packages_source))
             if invoice_no and invoice_source:
                 provenance.append(_prov(rec.part_code, "invoice_no", invoice_no, invoice_source))
+        # 输出行身份：同一料号重复出现时按稳定输出行号区分，绝不把两行
+        # 合并或让追溯按记录键任取一行。
+        out_row = len(rows) - 1
+        for item in provenance[prov_start:]:
+            item["row_index"] = out_row
         json_records.append({
             "record_key": rec.part_code,
             "fields": {k: (None if fv.value is None else str(fv.value)) for k, fv in f.items()},
@@ -279,6 +290,7 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
             "country": dest_name or "",
         }
         comm_rows.append(crow)
+        prov_start = len(provenance)
         for key in ("dealer_code", "dealer_order", "order", "material",
                     "serial_number", "total_sales_price", "net_weight", "pin", "engine"):
             fv = f.get(key)
@@ -288,8 +300,45 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
                                 Source(type="reference", detail="机型库 Sheet1")))
         provenance.append(_prov(rec.mso, "declaration", ref["declaration"],
                                 Source(type="reference", detail="机型库 Sheet1 原样提取")))
+        # 输出其余参考/固定/派生列的**真实**来源留痕（P4 追溯）：
+        # 参考机型库的值、固定业务常量、由订单号规范化的 SO、由净重
+        # 派生的单台净重等，全部可回溯到实际输入，不凭输出反推。
+        reference_source = Source(type="reference",
+                                  detail="机型库 Sheet1（含目的国变体/显式别名）")
+        for field_name in ("english_name", "product_name", "model"):
+            provenance.append(_prov(rec.mso, field_name,
+                                    mrow.get(field_name), reference_source))
+        for field_name, value, detail in (
+            ("decl_unit", MACHINE_FIXED["decl_unit"], "固定申报单位"),
+            ("goods_type", MACHINE_FIXED["goods_type"], "固定货物类型"),
+            ("enterprise_unit", MACHINE_FIXED["enterprise_unit"], "固定企业单位"),
+            ("legal_ratio", MACHINE_FIXED["legal_ratio"], "固定法定比例"),
+            ("currency", MACHINE_FIXED["currency"], "币制固定 USD"),
+            ("coo", MACHINE_FIXED["coo"], "原产国固定 CHN"),
+            ("material_col", rec.mso, "沟通表 Material 列取 MSO（已确认）"),
+        ):
+            provenance.append(_prov(rec.mso, field_name, value,
+                                    Source(type="fixed", detail=detail)))
+        order_fv = f.get("order")
+        if order_fv is not None:
+            provenance.append(_prov(rec.mso, "so", crow["so"], order_fv.source))
+        price_fv = f.get("total_sales_price")
+        if price_fv is not None:
+            provenance.append(_prov(rec.mso, "machine_price", price_text,
+                                    price_fv.source))
+        net_fv = f.get("net_weight")
+        if net_fv is not None:
+            # 单台净重由箱单净重组 ÷ 数量派生；来源沿用核对阶段记录的
+            # computed 来源（含箱单单元格与计算说明），不新增猜测来源。
+            provenance.append(_prov(rec.mso, "second_ratio", net_text,
+                                    net_fv.source))
+            provenance.append(_prov(rec.mso, "unit_net_weight", net_text,
+                                    net_fv.source))
         provenance.append(_prov(rec.mso, "country", dest_name,
                                 Source(type="user_input", detail="目的国←本次用户输入")))
+        out_row = len(material_rows) - 1
+        for item in provenance[prov_start:]:
+            item["row_index"] = out_row
         json_records.append({
             "record_key": rec.mso,
             "fields": {k: (None if fv.value is None else str(fv.value)) for k, fv in f.items()},

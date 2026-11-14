@@ -19,12 +19,13 @@
   </tbody>
 </table>
 
-{% if batch.status == 'materialized' %}
 <p class="actions">
+  <a class="button" href="/batches/{{ batch.id }}/review{% if plan %}?plan={{ plan.id }}{% endif %}">例外确认 / 模型建议 / 追溯</a>
+  {% if batch.status == 'materialized' %}
   <a class="button" href="/batches/{{ batch.id }}/destinations">确认目的国（逐票）</a>
   <span class="muted">每票独立确认，可勾选若干票统一同一国家；未选票不变，任务保持挂起。</span>
+  {% endif %}
 </p>
-{% endif %}
 
 <h2>方案版本</h2>
 <div class="chips">
@@ -40,6 +41,75 @@
   指纹 <span class="mono">{{ plan.source_fingerprint }}</span> ·
   {{ plan.created_at }}（{{ plan.created_by }}：{{ plan.reason or '识别' }}）·
   batch_ready = <strong>{{ 'true' if plan.batch_ready else 'false' }}</strong></p>
+
+{% if review_error %}
+<div class="notice warn">识别/模型建议预检失败（既有批次操作不受影响）：{{ review_error }}</div>
+{% elif review_overview %}
+<h3>识别状态、规则匹配与模型建议（只读）</h3>
+<table class="grid">
+  <thead><tr><th>候选</th><th>识别状态</th><th>匹配规则版本</th><th>最近模型作业</th><th>pending 建议/验证</th><th></th></tr></thead>
+  <tbody>
+    {% for item in review_overview.candidates %}
+    {% set cand = item.candidate %}
+    {% set latest_job = item.jobs[-1] if item.jobs else None %}
+    {% set pending = item.proposals | selectattr('status', 'equalto', 'pending') | list %}
+    <tr>
+      <td class="mono">{{ item.candidate_key }}
+        <div class="muted">
+          {% for name, values in (cand.identity or {}).items() %}{{ name }}={{ values | join(', ') }}{% if not loop.last %} · {% endif %}{% endfor %}
+        </div></td>
+      <td><span class="badge">{{ item.recognition.code }}</span> {{ item.recognition.label }}
+        <div class="muted">{{ item.recognition.reason }}</div></td>
+      <td>
+        {% if not item.rule_status.available %}<span class="muted">无法预检</span>
+        {% elif item.rule_status.matches %}
+          {% for match in item.rule_status.matches %}<span class="badge">{{ match.rule_key }}@{{ match.version }}</span> {% endfor %}
+        {% else %}<span class="muted">无 enabled 规则命中（不任取）</span>{% endif %}
+      </td>
+      <td>
+        {% if latest_job %}
+          <a href="/model-jobs/{{ latest_job.id }}" class="mono">{{ latest_job.id }}</a>
+          <div><span class="badge status-{{ latest_job.status }}">{{ latest_job.status }}</span> {{ latest_job.suggestion_status }}</div>
+          <div class="muted">{{ latest_job.provider_id }}/{{ latest_job.model_id or '-' }} · prompt v{{ latest_job.prompt_version }}</div>
+        {% else %}<span class="muted">-</span>{% endif %}
+      </td>
+      <td>
+        {% if pending %}
+          {% for proposal in pending %}
+            <div><span class="badge warn">pending</span> <span class="mono">{{ proposal.proposal_id[:18] }}…</span>
+              {% if proposal.stale_plan %}<span class="badge warn">旧方案 v{{ proposal.plan_version }}（不可 stage）</span>{% endif %}</div>
+            {% if proposal.validation_summary %}
+            <div class="muted">验证 pass {{ proposal.validation_summary.pass_count }} / fail {{ proposal.validation_summary.fail_count }}
+              {% if proposal.validation_summary.blocking %}<span class="badge warn">有阻断</span>{% endif %}</div>
+            {% endif %}
+          {% endfor %}
+        {% else %}0{% endif %}
+      </td>
+      <td><a class="button" href="/batches/{{ batch.id }}/review?candidate={{ item.candidate_key }}{% if plan %}&plan={{ plan.id }}{% endif %}">审阅本票</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">异步模型作业在后台运行，本页/批次详情都不等待 provider；失败/取消/拒绝/失效的完整事件在模型作业页。
+  模型建议只是建议，stage 只是准备，采用只能通过下方确认建票事务完成。</p>
+{% if review_overview.jobs %}
+<details><summary>该批次全部模型作业（{{ review_overview.jobs | length }}）</summary>
+  <table class="grid">
+    <thead><tr><th>作业</th><th>角色</th><th>状态</th><th>建议</th><th>提示版本</th><th>创建/更新</th></tr></thead>
+    <tbody>
+      {% for job in review_overview.jobs %}
+      <tr><td><a href="/model-jobs/{{ job.id }}" class="mono">{{ job.id }}</a></td>
+        <td>{{ job.role }}</td>
+        <td><span class="badge status-{{ job.status }}">{{ job.status }}</span></td>
+        <td>{{ job.suggestion_status }}</td>
+        <td>v{{ job.prompt_version }}</td>
+        <td class="nowrap">{{ job.created_at }}<div class="muted">{{ job.updated_at }}</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</details>
+{% endif %}
+{% endif %}
 
 {% set blocking = preview.issues | selectattr('blocking') | list %}
 {% if blocking %}

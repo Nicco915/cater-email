@@ -41,6 +41,15 @@
       <input type="checkbox" name="production_ack" value="on">
       我确认切换/使用 production 模式，并已核对生产允许名单（仅切换到 production 时需要）
     </label>
+    <label>模型辅助模式（ai.mode）
+      <select name="ai_mode">
+        <option value="off" {% if settings["ai.mode"] == "off" %}selected{% endif %}>off（默认：零 provider 调用）</option>
+        <option value="shadow" {% if settings["ai.mode"] == "shadow" %}selected{% endif %}>shadow（只记录建议，不可本票 stage/采用）</option>
+        <option value="assisted" {% if settings["ai.mode"] == "assisted" %}selected{% endif %}>assisted（可对 pending 提案做本票 staging；采用仍在确认建票事务）</option>
+      </select>
+    </label>
+    <p class="muted">模式切换会写入 <span class="mono">config_versions</span> 并推进作业授权代次；off/shadow 不会静默升级。
+      已确认快照/旧任务重放不依赖当前模式。</p>
     <label>变更原因（审计用）
       <input type="text" name="reason" value="web admin" maxlength="300">
     </label>

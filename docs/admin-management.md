@@ -107,8 +107,16 @@
 - 网页用中文业务表达，不显示 SQL 栈；异常仅给出安全摘要，详情落运行日志。
 
 ## 8. 数据库版本与已知限制
-- 最新 schema 版本为 **10**（migration 8 生命周期/权威/导入预览；migration 9 `auto_retry_hold`；migration 10 `reference_tombstones`）。迁移为追加式，旧非空库升级保留 tasks/outbox（含发送不确定记录）与既有参考资料。
+- 最新 schema 版本为 **20**（P2 migration 16–17 规则/提案/源审查；P3 migration 18–19 模型作业与请求版本绑定；P4 migration 20 产物模板绑定与 provenance 输出行号）。迁移为追加式，旧非空库升级保留 tasks/outbox（含发送不确定记录）、既有参考资料与旧审计行（新列为 NULL）。
 - **权威种子**：`SEED_VERSION=2`，老库升级只补缺失国家/别名并写 tombstone；停用国家不因重启或补种复活；core 不再 fallback 内置表。
 - **身份保护**：`runtime_meta.environment`（test/production/unknown）+`seen_production` 永久标记+`environment_runtime_dir` 目录绑定共同决定清空资格；曾用于生产或身份不明的库不可清空。
 - **已知清空限制**：清空仅限“身份为 test 且从未 production”的运行目录；它会清空该 runtime 的任务/邮件/游标（首轮水位重建），先备份，文件删除失败即中止且不改数据库。它不会、也不能清理其他 runtime 或生产数据。
 - **未在 Windows 实测**：本轮全部测试在 macOS 以临时库/假 SMTP/模拟网关完成；`tests/app/test_scripts.py` 的 PowerShell 测试因本机无 pwsh 跳过。真实 Windows 收发、凭证、计划任务与初始化脚本仍需在目标 Windows 机器验收，不以 macOS 结果替代。
+
+## 9. P4 审核准备与追溯页
+- `/batches/{id}/review`：按票显示识别状态、问题来源原值/公式/缓存、异步模型作业、建议与逐条 checks；分析/重新分析、本票 stage、拒绝、规则启用是彼此独立的显式动作。
+- **stage 只是准备，不是采用**：采用仍只在 `/batches/{id}/confirm` 的确认建票事务内发生；模型路径绝不自动启用通用规则，也不改写已确认快照/旧任务。
+- `/model-jobs`、`/model-jobs/{id}`：只读查看 provider/model、prompt/schema 版本、输入摘要、脱敏结果、tokens/latency、取消/失败/拒绝/晚到失效事件；不展示 lease token，不采集内部思考链。
+- `/rules`：独立规则审核（actor/role/理由/显式确认，append-only `rule_reviews`）。
+- `/tasks/{id}/trace`：artifact/sheet/cell 或 record/field → 标准值 → 原值/公式/缓存/来源哈希 → 映射/提案/规则版本 → checks → 审批/快照 → 固定模板契约与模板哈希。跨任务/跨票 404；文件只读数据库登记路径并校验 runtime 根目录与哈希。
+- 限制：哈希可检出改动，但不防数据库/文件系统管理员篡改；备份/保留期/清理对追溯的影响见 `docs/review-and-trace.md` §5–§6。

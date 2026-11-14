@@ -1244,12 +1244,25 @@ class TaskRepository:
                 (task_id, version),
             )
             for item in provenance:
+                # 核心 process_job 的 provenance 形状是
+                # ``{"field": ..., "value": ..., "source": {...}}``；旧调用方
+                # 可能传 ``source_kind``/``source_ref``。两者都接受，但绝不
+                # 因此丢来源（P4 追溯只承认真正落库的来源定位）。
+                source_kind = item.get("source_kind")
+                source_ref = item.get("source_ref")
+                source = item.get("source")
+                if isinstance(source, dict):
+                    if source_kind is None:
+                        source_kind = source.get("type")
+                    if source_ref is None:
+                        source_ref = source
                 conn.execute(
                     """
                     INSERT INTO field_provenance (
                         task_id, version, record_key, field, value_json,
-                        source_kind, source_ref_json, mail_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_kind, source_ref_json, mail_id, row_index,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         task_id,
@@ -1257,9 +1270,10 @@ class TaskRepository:
                         item.get("record_key"),
                         item.get("field"),
                         json.dumps(item.get("value"), ensure_ascii=False, default=str),
-                        item.get("source_kind"),
-                        json.dumps(item.get("source_ref"), ensure_ascii=False, default=str),
+                        source_kind,
+                        json.dumps(source_ref, ensure_ascii=False, default=str),
                         item.get("mail_id"),
+                        item.get("row_index"),
                         now,
                     ),
                 )
@@ -1276,19 +1290,25 @@ class TaskRepository:
         sha256: str,
         size_bytes: int,
         kind: str | None = None,
+        template_key: str | None = None,
+        template_sha256: str | None = None,
     ) -> None:
         self.db.insert(
             """
             INSERT INTO task_artifacts (
-                task_id, version, path, filename, sha256, size_bytes, kind, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                task_id, version, path, filename, sha256, size_bytes, kind,
+                template_key, template_sha256, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(task_id, version, path) DO UPDATE SET
                 filename = excluded.filename,
                 sha256 = excluded.sha256,
                 size_bytes = excluded.size_bytes,
-                kind = excluded.kind
+                kind = excluded.kind,
+                template_key = excluded.template_key,
+                template_sha256 = excluded.template_sha256
             """,
-            (task_id, version, path, filename, sha256, size_bytes, kind, utc_now()),
+            (task_id, version, path, filename, sha256, size_bytes, kind,
+             template_key, template_sha256, utc_now()),
         )
 
     def issues(self, task_id: str, version: int | None = None) -> list[dict[str, Any]]:
