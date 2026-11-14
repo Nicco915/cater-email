@@ -1,0 +1,181 @@
+{
+  "stage": "P3 offline interfaces and fake provider",
+  "accepted_on": "2026-11-14",
+  "business_source_end": "ba8088b",
+  "business_main_end": "7f9b22a",
+  "audit_source_end": "cb8db66",
+  "audit_main_end": "1e8473a",
+  "tested_main": "42a09e6",
+  "post_test_change": "1e8473a changes only historical audit report and baseline result metadata; no runtime/test/runner code change",
+  "commits": {
+    "business": [
+      {
+        "source": "a7371cb",
+        "main": "3c16df0"
+      },
+      {
+        "source": "82a17a4",
+        "main": "3bdf46a"
+      },
+      {
+        "source": "623d85e",
+        "main": "50a5a71"
+      },
+      {
+        "source": "acb42b2",
+        "main": "0c675ec"
+      },
+      {
+        "source": "9b8c576",
+        "main": "bc59f89"
+      },
+      {
+        "source": "c92613b",
+        "main": "78bf082"
+      },
+      {
+        "source": "e7c8121",
+        "main": "eb2e1b2"
+      },
+      {
+        "source": "1763ad0",
+        "main": "e45d02c"
+      },
+      {
+        "source": "7f49a1c",
+        "main": "b941a3d"
+      },
+      {
+        "source": "b75aede",
+        "main": "c0a81db"
+      },
+      {
+        "source": "e9384ee",
+        "main": "0badea6"
+      },
+      {
+        "source": "2925cef",
+        "main": "7573efc"
+      },
+      {
+        "source": "8af867b",
+        "main": "c28b9a6"
+      },
+      {
+        "source": "776a9ff",
+        "main": "b0d36c9"
+      },
+      {
+        "source": "ba8088b",
+        "main": "7f9b22a"
+      }
+    ],
+    "audit": [
+      {
+        "source": "eb02f9f",
+        "main": "731d122"
+      },
+      {
+        "source": "d2fe5e1",
+        "main": "d93f251"
+      },
+      {
+        "source": "34f82e0",
+        "main": "6c98783"
+      },
+      {
+        "source": "32d9348",
+        "main": "4fc8bff"
+      },
+      {
+        "source": "7ecf6a0",
+        "main": "0638b7c"
+      },
+      {
+        "source": "fc33ae9",
+        "main": "d304397"
+      },
+      {
+        "source": "252d903",
+        "main": "ff7e1fc"
+      },
+      {
+        "source": "a496ddd",
+        "main": "069afba"
+      },
+      {
+        "source": "bfa1a8a",
+        "main": "8e9455c"
+      },
+      {
+        "source": "4d0eb81",
+        "main": "72e6fbf"
+      },
+      {
+        "source": "c76c993",
+        "main": "34b5597"
+      },
+      {
+        "source": "fb3e5ed",
+        "main": "a845e8a"
+      },
+      {
+        "source": "8bbc512",
+        "main": "42a09e6"
+      },
+      {
+        "source": "cb8db66",
+        "main": "1e8473a"
+      }
+    ]
+  },
+  "validation": {
+    "full_tests": {
+      "passed": 1301,
+      "skipped": 3,
+      "skip_reason": "pwsh missing",
+      "exit": 0,
+      "seconds": 101.44,
+      "evidence": "runtime/ai-orchestration/p3-42a09e6-main-full-tests.log"
+    },
+    "p3_actual_main_gate": {
+      "business_cases": 11,
+      "matrix_cases": 117,
+      "all_pass": true,
+      "exit": 0,
+      "evidence": "runtime/ai-orchestration/p3-42a09e6-main-audit-v5-results.json"
+    },
+    "p2_post_p3_gate": {
+      "cases": 8,
+      "all_pass": true,
+      "exit": 0,
+      "evidence": "runtime/ai-orchestration/p2-post-p3-42a09e6-main-results.json"
+    },
+    "independent_latest_worker_gate": {
+      "head": "ba8088b",
+      "business_cases": 11,
+      "exit": 0,
+      "evidence": "runtime/ai-orchestration/p3-ba8088b-audit-v5-results.json"
+    }
+  },
+  "open_gates": [
+    "A real provider / endpoint / transmitted data scope / budget",
+    "B real shipment business decisions",
+    "C actual target-system upload"
+  ],
+  "real_provider_connected": false,
+  "pushed": false,
+  "closed_terminals": [
+    {
+      "handle": "term_5a59618d-6bf0-4454-9522-164a742ceac0",
+      "ptyKilled": true,
+      "receipt": "d853a194-5302-46d7-9736-7be1636be5f4"
+    },
+    {
+      "handle": "term_453b96f2-3c88-4e45-a613-34c4179b1558",
+      "ptyKilled": true,
+      "receipt": "c2ed2609-fc42-468f-8261-f9002527d70a"
+    }
+  ],
+  "real_business_mail_or_provider_calls": false
+}

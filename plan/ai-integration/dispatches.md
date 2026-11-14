@@ -1,5 +1,11 @@
 # 派发与依赖登记
 
+## P3离线验收与P4新协调交接（2026-11-14）
+
+P3最后Task task_33f485cceb49 / ctx_d61ec1f998df与独审task_e8f4d2223d80 / ctx_48d04318ebd8已完成并验收。业务15checkpoint到main7f9b22a，audit14checkpoint到main1e8473a；完整映射和回执p3-integration.json。实际main42a09e6完整1301 passed/3 skipped（pwsh）、P3业务11/11+117矩阵/环境自检、P2兼容8/8均exit0。最后1e8473a只更新历史证据元数据，无源码/测试/runner变化。
+
+两精确DSH终端idle后已关闭、ptyKilled=true；P2终端亦已关闭，树/commits保留。registered2925cef基线只作历史复现保留。无push/真实业务外联。P4 task_dd57d3f2ffa8当前ready，P5 task_f97cb6249b87 pending；旧Claude标签由最新全DSH授权覆盖，P4 canonical任务书已更新。按用户要求以next-session-p4.md和CURRENT-HANDOFF.md启动新协调session，旧协调成功launch后停止派发；新协调必须自己run-use接管并核对owner后再派发，禁止reset/双协调。
+
 ## 2925cef精确复核基线资源（2026-11-14）
 
 P3采用权威worker提交权限已按已有用户授权单次放行，产生8af867b，尚未正式交付/验收。审计worker因原P3树dirty请求raw git worktree add /tmp/p3-clean-2925cef；协调者拒绝未执行，按Orca工作树管理要求创建已登记子树cater-p3-audit-baseline-2925（parent=cater-ai-p3-audit，setup skip，无agent）。Orca worktree identity=wt2:local:39f13815-f244-440c-8a8e-0378b93e8b70，path=/Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925，HEAD2925cef1f8e7e2038e47c1fe14e4b912a054dddd，status干净。只给当前审计ctx_48d04318ebd8作只读--checkout基线，不编辑/提交/自行清理；后续由协调者通过Orca管理，原worker分工不变。

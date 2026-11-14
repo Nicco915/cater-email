@@ -1,5 +1,15 @@
 # P3 审核记录
 
+## 最新结论：2026-11-14 P3离线阶段验收通过并集成
+
+source ba8088b（15个业务checkpoint）→main 7f9b22a；审计source cb8db66（14个checkpoint）→main 1e8473a。完整源/main映射、验证与终端关闭回执见p3-integration.json，历史发现/未通过报告均保留。没有push。真实provider未接通，不冒称商业/生产外联验收。
+
+协调者代码复核与独立实际ba8088b门禁：11条业务全部PASS，117矩阵/环境/契约/工具自检PASS、exit0；采用旁路现在真实业务拒绝，正常stage→confirm仍采用且建票同事务。scope来源是明确合成持久plan seed，不以旧bundle参数TypeError代替业务拒绝。此前两个最终时间/授权窗口也已独立修好，保留全部负例和真正旧v2档。
+
+集成后主树42a09e6完整tests：**1301 passed、3 skipped、exit0、101.44s**；3跳过仅缺pwsh。运行自独立/tmp cwd，清理全部继承CATER_*，PYTHONPATH显式main/src；dotenv发现测试只用自己的临时env，未加载主树.env。P3实际main门禁11/11+117矩阵全部PASS、exit0；P2在P3集成后的公开CLI兼容门禁8/8 PASS、exit0，POS-1实际4.39/4.25、原吞行拒绝零写入均保持。证据分别ignored runtime/ai-orchestration/p3-42a09e6-main-full-tests.log、p3-42a09e6-main-audit-v5-results.json、p2-post-p3-42a09e6-main-results.json。随后1e8473a只更新历史审计报告/旧基线结果元数据，无业务或runner代码变更，未无意义重复整套测试。
+
+P3与审计worktree原commits保留，两精确owned DSH终端均在worker_done和idle证明后关闭、ptyKilled=true。registered2925cef审核基线保留用于追溯，不是实施分支。下一阶段P4可基于已验收离线接口推进；真实provider Gate A、实单业务Gate B与目标上传Gate C仍待用户，默认off/无真实模型或邮件外发。新协调session按CURRENT-HANDOFF.md接管，所有P4/P5实施与独审仍DeepSeek Harness。
+
 ## 2026-11-14：2925cef最终窗口修好，实际完整独审仍未通过
 
 协调者以真实AppService/SQLite和fake合成kit独立重放：构块后off现在MappingConfirmationError、context=False、stage成功事件0、任务0；第二次调用授权检查推进601s现在provider调用0/提案0。2925cef这些修复成立，P3仍未集成。

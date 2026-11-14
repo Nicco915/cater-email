@@ -1,5 +1,7 @@
 # 模型辅助文档处理完整实施计划
 
+最新阶段结论（2026-11-14）：P2后续修复及P3离线阶段/独立审计v5已验收集成，主树1301 passed/3 skipped，P3实际业务门禁11/11与P2兼容8/8通过。下一阶段P4由新协调session接管，实施/独审全部DeepSeek Harness；真实provider Gate A未开放。简明入口CURRENT-HANDOFF.md，接管指令next-session-p4.md，验证/commit映射p3-integration.json；下文早期标签/状态为历史计划，不能覆盖此结论与最新用户安排。
+
 状态：已获用户授权进入实施；2026-11-12制定。协调者Codex。当前分工以2026-11-14用户“续接任务，全部交给deepseek harness”为准：未完成开发、返工、独立审计及后续新任务均DeepSeek Harness，协调者负责派发与审核。历史比例、昼夜Claude安排均被覆盖；下文阶段中的旧提供者标签仅为最初计划。当前精简接管入口为[CURRENT-HANDOFF.md](CURRENT-HANDOFF.md)，完整历史保留。下一阶段在审核门禁通过后由新协调session接管，不同时运行两个协调者。
 
 本文件是完整主计划，必须版本化保留；contracts.md是实现公共契约；tasks/是可执行任务书；dispatches.md和progress.md记录派发、证据、审核及commit。任何范围变更都更新这些文件，不能仅留在聊天。每个阶段必须通过协调者审核方可集成和进入依赖阶段。
