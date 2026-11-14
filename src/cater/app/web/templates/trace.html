@@ -83,6 +83,50 @@
 </div>
 
 <div class="panel">
+  <h2>批次离线执行（挂起，未发布）</h2>
+  {% if overview.offline_runs %}
+  <p class="muted">这些产物来自显式 <span class="mono">run-batch-offline --register-trace</span>：
+    只读追溯元数据，<strong>不是已发布/已采用输出</strong>，任务仍保持 execution_hold，
+    不进入发件箱、不改变状态/版本。模板 key/hash 只有经服务端校验才显示为契约。</p>
+  <table class="grid">
+    <thead><tr><th>运行</th><th>状态/任务</th><th>结果</th><th>模板与产物</th><th>完整性</th><th></th></tr></thead>
+    <tbody>
+      {% for run in overview.offline_runs %}
+      <tr>
+        <td><span class="mono">{{ run.id }}</span> <span class="badge warn">未发布</span>
+          <div class="muted">{{ run.created_at }} · {{ run.created_by }}</div></td>
+        <td>{{ run.status }} · v{{ run.task_version }}
+          <div class="muted mono">{{ run.candidate_key }}</div>
+          <div class="muted">目的国 {{ (run.destination or {}).get('alpha3') or (run.destination or {}).get('name_zh') or '-' }}</div>
+          <div class="muted">reference v{{ run.reference_version }} · <span class="mono">{{ (run.reference_sha256 or '')[:16] }}…</span></div></td>
+        <td>{{ run.records_count }} 条 · kind {{ run.kind or '-' }}
+          <div class="muted mono">report {{ run.report_sha256[:16] }}…</div></td>
+        <td>
+          {% for artifact in run.artifacts %}
+          <div>{{ artifact.filename }} <span class="muted mono">{{ artifact.sha256[:16] }}…</span>
+            {% if artifact.template.available %}
+              <span class="badge">{{ artifact.template.key }}</span>
+              {% if artifact.template.verified %}<span class="badge">模板已校验</span>{% else %}<span class="badge warn">模板未验证</span>{% endif %}
+            {% else %}<span class="badge warn">模板未验证</span>{% endif %}
+          </div>
+          {% endfor %}
+        </td>
+        <td>在查询时复核 manifest/哈希；请从下方“离线运行”表单发起追溯。</td>
+        <td>
+          {% for artifact in run.artifacts %}
+          <a class="button" href="/tasks/{{ task.id }}/trace?version={{ run.task_version }}&run_id={{ run.id }}&artifact={{ artifact.key }}&cell={{ artifact.template.data_start_row if artifact.template.available else 6 }}">追溯 {{ artifact.key }}</a>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">当前版本没有显式登记的离线运行。已确认批次子任务保持挂起；默认的 <span class="mono">run-batch-offline</span> 不写本目录。</p>
+  {% endif %}
+</div>
+
+<div class="panel">
   <h2>查询</h2>
   <form class="filters" method="get" action="/tasks/{{ task.id }}/trace">
     <input type="hidden" name="version" value="{{ overview.version }}">
@@ -111,8 +155,46 @@
     <label>field（可选，留空列出全部）<input type="text" name="field" value="{{ query.field }}" placeholder="例如 unit_price" maxlength="100"></label>
     <button type="submit">从记录/字段追溯</button>
   </form>
-  <p class="muted">只允许本任务的 artifact / record_key；跨任务或不存在一律 404。
-    查询只读，不修改任何数据、不执行公式、不调用模型/网络。</p>
+  {% if overview.offline_runs %}
+  <form class="filters" method="get" action="/tasks/{{ task.id }}/trace">
+    <input type="hidden" name="version" value="{{ overview.version }}">
+    <label>离线运行
+      <select name="run_id">
+        {% for run in overview.offline_runs %}
+        <option value="{{ run.id }}" {% if query.run_id == run.id %}selected{% endif %}>{{ run.id }}（{{ run.status }}，未发布）</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>artifact key
+      <select name="artifact">
+        {% for run in overview.offline_runs %}
+          {% for artifact in run.artifacts %}
+          <option value="{{ artifact.key }}" {% if query.run_id == run.id and query.artifact == artifact.key %}selected{% endif %}>{{ run.id }} / {{ artifact.key }} / {{ artifact.filename }}</option>
+          {% endfor %}
+        {% endfor %}
+      </select>
+    </label>
+    <label>单元格<input type="text" name="cell" value="{{ query.cell }}" placeholder="例如 B6" maxlength="12"></label>
+    <label>sheet（可选）<input type="text" name="sheet" value="{{ query.sheet }}" maxlength="80"></label>
+    <button type="submit">从离线产物追溯</button>
+  </form>
+  <form class="filters" method="get" action="/tasks/{{ task.id }}/trace">
+    <input type="hidden" name="version" value="{{ overview.version }}">
+    <label>离线运行（record/field）
+      <select name="run_id">
+        {% for run in overview.offline_runs %}
+        <option value="{{ run.id }}" {% if query.run_id == run.id %}selected{% endif %}>{{ run.id }}（{{ run.status }}，未发布）</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>record_key<input type="text" name="record_key" value="{{ query.record_key }}" maxlength="200"></label>
+    <label>field（可选）<input type="text" name="field" value="{{ query.field }}" maxlength="100"></label>
+    <button type="submit">从离线 record/field 追溯</button>
+  </form>
+  {% endif %}
+  <p class="muted">只允许本任务的 artifact / record_key / 已登记离线运行；跨任务或不存在一律 404。
+    查询只读，不修改任何数据、不执行公式、不调用模型/网络。离线运行追溯会先复核 manifest
+    与所有保留字节哈希，失败则拒绝读取并显示校验失败原因。</p>
 </div>
 
 {% if trace_error %}<div class="notice warn">{{ trace_error }}</div>{% endif %}
@@ -120,6 +202,11 @@
 {% if trace %}
 {% set completeness = trace.completeness %}
 <div class="panel" id="trace-chain">
+  {% if trace.offline_run %}
+  <div class="notice warn">来源：<strong>批次离线执行（挂起，未发布）</strong> ·
+    运行 <span class="mono">{{ trace.offline_run.id }}</span> · 状态 {{ trace.offline_run.status }}。
+    这是审计追溯元数据，<strong>不是已发布/已采用输出</strong>，不改变任务状态/hold/outbox。</div>
+  {% endif %}
   <h2>追溯链 <span class="badge {% if completeness.status == 'untrusted' %}warn{% endif %}">{{ completeness.label }}</span></h2>
   {% if completeness.missing %}<p class="muted">未记录/不完整环节：{{ completeness.missing | join('、') }}</p>{% endif %}
   {% if completeness.not_applicable %}<p class="muted">不适用：{{ completeness.not_applicable | join('、') }}</p>{% endif %}
@@ -143,8 +230,13 @@
     {% set chain = trace.chain %}
     <h3 id="step-output">1. 输出 artifact / sheet / cell</h3>
     <dl class="facts">
-      <dt>artifact</dt><dd>{{ trace.artifact.filename }}（#{{ trace.artifact.id }}，v{{ trace.artifact.version }}）
-        <a class="button" href="/artifacts/{{ trace.artifact.id }}">下载</a></dd>
+      <dt>artifact</dt><dd>{{ trace.artifact.filename }}
+        {% if trace.artifact.scope == 'offline_run' %}
+          （离线运行 {{ trace.artifact.offline_run_id }} / {{ trace.artifact.artifact_key }}，v{{ trace.artifact.version }}，未发布）
+        {% else %}
+          （#{{ trace.artifact.id }}，v{{ trace.artifact.version }}）
+          <a class="button" href="/artifacts/{{ trace.artifact.id }}">下载</a>
+        {% endif %}</dd>
       <dt>位置</dt><dd class="mono">{{ trace.sheet }}!{{ trace.cell }} · 列 {{ trace.column }} → 字段 {{ trace.field }}</dd>
       <dt>输出值</dt><dd class="pre">{{ trace.output_value }}</dd>
       <dt>record_key</dt><dd class="mono">{{ trace.record_key }} · row_index={{ chain.row_index if chain.row_index is not none else '-' }}</dd>

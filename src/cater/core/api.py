@@ -473,10 +473,23 @@ def _consume_mapped_parts_records(parsed, mapping_verification, *,
             fv = mfields.get(name)
             if fv is None or fv.get("value") in (None, ""):
                 continue
-            fields[_ADAPTER_TO_PARSER_FIELD.get(name, name)] = FieldValue(
+            parser_name = _ADAPTER_TO_PARSER_FIELD.get(name, name)
+            parsed_field = rec.fields.get(parser_name)
+            # 已批准最终申报价策略：映射覆盖 unit_price 时保留解析器记录的
+            # 结构化 allocation inputs/operation（同一 O 列/同一策略）；
+            # 其他映射字段仍只保留映射来源，不继承无关 metadata。
+            extra = {}
+            if name == "unit_price" and parsed_field is not None \
+                    and parsed_field.operation:
+                extra = {
+                    "inputs": parsed_field.inputs,
+                    "operation": parsed_field.operation,
+                }
+            fields[parser_name] = FieldValue(
                 raw=fv.get("raw"), value=fv.get("value"),
                 source=_adapter_field_source(
-                    (fv.get("sources") or [None])[0], filename))
+                    (fv.get("sources") or [None])[0], filename),
+                **extra)
         merged.append(PartRecord(part_code=rec.part_code, fields=fields,
                                  row_index=rec.row_index))
     parsed.records = merged

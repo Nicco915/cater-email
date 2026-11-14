@@ -439,10 +439,20 @@ def parse_machine_workbook(path: str, filename: str, aliases=None) -> MachineWor
                     sources=[Source(type="workbook", filename=filename, sheet=name, cell=f"B{r}")],
                     required_action="请核对箱单组 MSO 与机器信息表一致性",
                 ))
+            columns = layout.get("columns") or {}
+            def _col_source(field_name):
+                letter = columns.get(field_name)
+                if not letter:
+                    return None
+                return Source(type="workbook", filename=filename,
+                              sheet=name, cell=f"{letter}{r}", row=r)
             result.weight_groups.append(WeightGroup(
                 msos=msos, qty=qty, net_weight=net, gross_weight=gross,
                 source=Source(type="workbook", filename=filename, sheet=name,
                               cell=f"B{r}", row=r),
+                qty_source=_col_source("qty"),
+                net_source=_col_source("net"),
+                gross_source=_col_source("gross"),
             ))
             total_net_sum += net
             total_qty_sum += qty

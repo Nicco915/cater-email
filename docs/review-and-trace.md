@@ -20,7 +20,9 @@
 | `GET /model-jobs`、`GET /model-jobs/{id}` | 作业列表/详情：provider/model、prompt/schema 版本、输入摘要、脱敏输出、tokens/latency、错误/取消/拒绝、append-only 事件 | 只读；不泵送；不展示 lease token；不采集内部思考链 |
 | `GET /rules`、`POST /rules/{key}/{version}/review` | 通用规则启用/停用（独立 actor/role/理由/确认） | 与模型提案、本票采用严格分离；模型路径绝不自动改规则 |
 | `POST /batches/{id}/confirm`（既有） | **唯一采用路径**：确认建票事务内复核并原子采用 staged 提案 | 未 staged/越权/旧 plan/fingerprint/资产漂移零采用 |
-| `GET /tasks/{id}/trace` | 输出 artifact/sheet/cell 或 record/field 的完整追溯 | 只读、按 task 限定；跨任务/不存在 404 |
+| `GET /tasks/{id}/trace` | 输出 artifact/sheet/cell 或 record/field 的完整追溯 | 只读、按 task **和显式 version** 限定；跨任务/不存在 404，版本不匹配 400 |
+| `run-batch-offline --register-trace`（CLI，可选） | 把一次验证通过的批次离线运行登记为**独立、未发布**的 trace 运行（产物/参考快照/报告/manifest 复制到 `runtime/offline-runs/<run_id>/`） | 默认命令行为不变；不改 task_artifacts/状态/版本/hold/outbox/mail；失败 zero catalog publication；重复同 run 幂等复用 |
+| `GET /tasks/{id}/trace`（离线运行表单） | 从已登记离线产物/记录追溯 | 先复核 manifest/报告/参考/产物字节哈希；失败明确拒绝，不把离线运行称为已发布/已采用 |
 
 三层权限动作保持分离：
 
@@ -48,10 +50,10 @@
 
 ## 3. 追溯链（实际读取的数据）
 
-从输出产物开始：
+从输出产物开始（正式 task_artifacts 或显式登记的离线运行产物）：
 
 ```
-task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
+task_artifacts / offline_trace_artifacts（路径 + sha256 + 模板 key/hash + 验证状态）
   → spec（固定模板 sheet/数据起始行/列→字段/数值列）
   → 读取输出单元格（openpyxl 只读、data_only；不执行宏/公式）
   → 行内记录键 → field_provenance（record_key + row_index + field + value）
@@ -68,19 +70,46 @@ task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
 
 要点：
 
-- `field_provenance.row_index` 是 P4 新增的稳定输出行身份；重复料号按
-  输出行号区分。历史行没有 `row_index` 时页面会显式标注“无法唯一定位”，
-  绝不任取一行。
+- `field_provenance.row_index` 是稳定输出行身份；重复料号按输出行号
+  区分。历史行没有 `row_index` 时：记录级查询列出多行并显式标注
+  “无法唯一定位/partial”，不按第一行冒充匹配，也不触发 500。
+- **版本绑定**：页面 `?version=N` 同时约束 overview、artifact、record、
+  checks 和文件读取。artifact 属于 vX 而请求 vY 时返回 400，绝不回落到
+  任务当前版本；首次使用/旧客户端省略 version 时 record 仍按当前版本、
+  cell 仍按 artifact 版本（兼容行为，显式错误优先）。
+- **结构化输入**：新机器/配件/冻结映射轨迹在 `source.inputs` 中逐项保存
+  `{name,value,unit,source}`，`source.operation` 保存版本化规则/表达式：
+  - 单台净重：箱单组净重单元格 + 数量单元格（真实单元格来源与哈希）；
+  - 订单号规范化：原始值 → 规范化 SO，并保留原订单单元格；
+  - 机器价格：Total Sales Price 原值 → 文本；
+  - allocated final：原 I/J、qty、行净重、总净重、费用行、分摊 M、修正 N、
+    最终 O/P 全部作为输入，`kit_allocated_final_v1@1` 作为 operation；
+  - 参考机型库：`source.reference` 记录 model/scope/field/value，页面在
+    `tasks/<task>/v<version>/references.json`（正确 v 前缀）或离线运行
+    保留的 reference snapshot 中定位**实际行/值**并显示快照哈希；找不到
+    匹配行唯一值即 partial，绝不猜测；
+  - 正文来源：从保留原始邮件解析实际表格/文本行和字段原值，message_id
+    单独不算证据；邮件被清理时 partial；
+  - 合并来源：`source.merged_sources` 结构化列出每个一致来源，不再靠
+    detail 字符串拼接。
+  历史记录没有这些结构化输入时显示 partial，detail 文本不升级为事实。
 - `P4` 之前的任务，`field_provenance.source_kind/source_ref_json` 可能为
   NULL（历史写入只保存了值）；追溯会显示“来源未记录”，不会用当前
   数据库值反推历史来源。
-- 来源文件按“确认快照不可变副本 → 批次原始资产 → 任务输入”的顺序
-  定位；同名多哈希时拒绝猜测。`.xls` 只能显示可读值与“无公式信息，
+- 来源文件按“确认快照不可变副本 → **本候选 source_refs 绑定的**批次
+  资产 → 任务输入”的顺序定位；同批次其他票的同名文件绝不作为本票证据，
+  同名多哈希时拒绝猜测。`.xls` 只能显示可读值与“无公式信息，
   不冒充缓存”；xlsx 公式只展示文本，绝不执行。
 - 输出字段没有直接 provenance 时（例如某些参考/固定/派生列），页面
   显示“未记录/不适用”，并保留同记录其他字段供人工核对；不创建
   虚构的审计列，也不向输出模板写任何追溯列。P4 对整机输出补充了真实
   参考/固定/派生列的 provenance（值不变，只增加来源留痕）。
+
+错误页/追溯结果中的模板输出仅为固定契约列；服务端收到 core 响应时先
+校验 `template key + template sha256 + 产物目标工作表`，不匹配则保留
+原始标签但 `template_verified=0`，页面拒绝把它展示为固定契约，也不会
+误报“当前模板字节已变化”。历史产物（无 verification 标记）明确降级为
+历史未验证/partial。
 
 追溯完整度标签：
 
@@ -89,8 +118,10 @@ task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
 - `完整（旧单票路径）`：旧路径不适用冻结映射/快照，但产物/来源/模板
   哈希链完整；
 - `部分`：明确列出缺失环节（如历史产物未登记模板哈希、来源被清理）；
-- `不可信`：产物/来源/快照哈希不一致、输出值与标准值不一致，或当前
-  模板字节与产物登记模板哈希不一致。
+- `不可信`：产物/来源/快照/离线 manifest 哈希不一致、输出值与标准值
+  不一致，或已验证模板的当前字节与产物登记哈希不一致。
+- 离线运行结果额外标记 `publication_status=offline_unreleased`；追溯
+  完整度只描述来源链，不表示任务已交付、outbox 已发送或用户已验收。
 
 ## 4. 安全边界
 
@@ -106,6 +137,10 @@ task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
   重算 sha256 与登记值比对。
 - 页面不展示 `.env`、凭据、lease token；作业输入/结果在入库前已做
   服务端脱敏，展示层再做一次有界/脱敏处理。
+- 离线运行目录以 manifest 绑定报告/参考快照/产物哈希；查询时重新计算
+  字节哈希，manifest 或任一文件被改动即拒绝读取（不可信），不提供
+  任意文件路径；运行目录固定在 `runtime/offline-runs/` 且 task/version/
+  batch/plan/candidate/snapshot/destination/reference 在发布前复核。
 - 不新增真实网络调用：P4 全部 fake/offline；真实 provider 仍需 Gate A。
 
 ## 5. 可检出篡改 vs “防管理员篡改”
@@ -128,6 +163,7 @@ task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
 |---|---|
 | `runtime/backups/cater-*.sqlite3`（数据库备份） | 备份包含任务/版本/来源/问题/产物登记/作业/提案/规则/事件等 DB 行；**不包含** runtime 下的附件、输出文件、快照 JSON、批次资产。仅恢复 DB 备份会得到“登记存在但文件缺失”的部分追溯。备份按 `backup_retention` 轮转，旧备份被删除。 |
 | 任务文件保留期 `task_file_retention_days` | 只清理终态（COMPLETED/CANCELLED）且早于保留期的 `runtime/tasks/<task>` 目录，DB 行保留；之后 artifact 文件/来源副本/`references.json` 可能不可读，追溯显示“文件缺失/部分”，但字段来源与登记哈希仍可核对。 |
+| `runtime/offline-runs/<run_id>/` | 显式 `--register-trace` 的独立离线运行目录（产物、references.json、offline_report.json、manifest.json）。删除/改动任一文件会使该运行不可信/拒绝读取；DB 目录行仍保留登记哈希。目录不由默认离线命令创建。 |
 | 永久清理任务文件（回收站、显式确认） | 删除该任务所有 runtime 文件（含输出、输入副本、reference/request 快照），DB 摘要（task/versions/events/provenance/artifacts 行）保留；追溯仍能显示登记值与哈希，但无法再打开产物/来源字节。 |
 | 测试数据清空（仅测试身份、二次确认、先备份） | 删除 tasks/versions/inputs/overrides/issues/provenance/artifacts/events/outbox/mail 及对应 runtime 任务/邮件文件。**当前实现不删除 batch/`mapping_*`/`model_*`/`source_reviews`/`rule_*` 表**，因此清空后这些历史行可能引用已不存在的任务/批次，相关追溯会显示缺失；生产 runtime 不应依赖该操作做归档。 |
 | 日志保留期 `retention_days` | 仅删除 JSONL 日志文件；不影响 DB/快照追溯。日志中也不保存完整正文/凭据。 |
@@ -138,13 +174,19 @@ task_artifacts（artifact 路径 + sha256 + 模板 key/模板 sha256）
 ## 7. 已知限制与后续阶段
 
 - P4 的 trace 覆盖已登记 `task_artifacts` 的输出；已确认批次子任务当前
-  仍处于 `execution_hold=1`，`run-batch-offline` 的离线报告产物不会写入
-  `task_artifacts`。批次执行/产物登记与真实输出验收属于 P5；P4 不把
-  离线报告冒充已登记追溯。
-- P4 之前写入的 `field_provenance` 缺 `row_index`/来源列；这些历史任务
-  只能显示值并标注缺失，需要重新处理/重新确认才能获得完整新链。
+  仍处于 `execution_hold=1`，默认 `run-batch-offline` 的离线报告产物不会
+  写入 `task_artifacts`。显式 `--register-trace` 只写独立、未发布的
+  `offline_trace_*` 目录，仍不写 `task_artifacts`、不改变任务状态/hold、
+  不建 outbox。批次真实输出登记/验收/释放属于 P5；P4 不把离线报告冒充
+  已发布输出。
+- P4 rework 之前写入的 `field_provenance` 缺 `row_index`/结构化 inputs/
+  reference/mail 定位；这些历史任务只能显示值并标注 partial/ambiguous，
+  需要重新处理/重新确认才能获得完整新链。新增 source union 字段对旧
+  consumer 为可选扩展，不改变旧 process_job 既有字段/业务值。
 - 真实 provider、真实邮件、真实用户复核与目标系统上传仍未验收；
   `evals/ai_mapping` 与 `docs/ai-mapping-evaluation.md` 是独立 DeepSeek
   资产，本阶段未修改。
-- 固定模板表头/列位/保护行/样式不变；本阶段只增加数据库侧的模板绑定
-  与追溯展示，**没有给输出文件增加任何审计列**。
+- 固定模板表头/列位/保护行/样式不变；本阶段只增加数据库侧的模板绑定/
+  验证与追溯展示，**没有给输出文件增加任何审计列**。
+- 离线运行登记是显式 CLI 选项；未使用该选项的运行完全保持原有报告/
+  产物行为（不写 trace 表、不复制到 offline-runs）。

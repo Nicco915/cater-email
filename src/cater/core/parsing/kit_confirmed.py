@@ -1531,19 +1531,93 @@ def _parse_invoice_sheet(wb_values, wb_formula, filename: str, sheet: str,
                 fee = values["fee_allocated"]
                 amended = values["amended_line_total"]
                 original_price = record.fields["unit_price"]
+                original_total = record.fields["total_price"]
+                qty_fv = record.fields.get("qty")
+                net_fv = record.fields.get("net_weight")
+                fee_inputs = []
+                for index, fee_row in enumerate(info.fee_rows or [], 1):
+                    fee_inputs.append({
+                        "name": f"fee_line_{index}",
+                        "value": fee_row.get("amount"),
+                        "unit": "CURRENCY",
+                        "source": fee_row.get("source"),
+                    })
+                total_net_source = None
+                if info.total_row and "net_weight" in info.columns:
+                    total_net_source = _source(
+                        filename, sheet,
+                        f"{column_letter(info.columns['net_weight'])}"
+                        f"{info.total_row}", info.total_row).to_dict()
+                allocation_inputs = [
+                    {"name": "original_unit_price",
+                     "value": str(original_price.value),
+                     "source": original_price.source.to_dict()},
+                    {"name": "original_line_total",
+                     "value": str(original_total.value),
+                     "source": original_total.source.to_dict()},
+                    {"name": "qty", "value": str(qty_fv.value)
+                     if qty_fv is not None else None,
+                     "source": qty_fv.source.to_dict()
+                     if qty_fv is not None else None},
+                    {"name": "net_weight", "value": str(net_fv.value)
+                     if net_fv is not None else None,
+                     "source": net_fv.source.to_dict()
+                     if net_fv is not None else None},
+                    {"name": "total_net",
+                     "value": _weight_text(info.total_net),
+                     "source": total_net_source},
+                    {"name": "fee_allocated", "value": str(fee),
+                     "source": cell_src(fee_col,
+                                        record.row_index).to_dict()},
+                    {"name": "amended_line_total", "value": str(amended),
+                     "source": cell_src(n_col,
+                                        record.row_index).to_dict()},
+                    *fee_inputs,
+                ]
+                allocation_operation = {
+                    "rule": ALLOCATED_FINAL_POLICY,
+                    "version": ALLOCATED_FINAL_POLICY_VERSION,
+                    "expression": ("fee_allocated = fee_total * net_weight / "
+                                   "total_net; amended = original_line_total "
+                                   "+ fee_allocated; final_unit_price = "
+                                   "ROUND(amended / qty, 2); final_line_total "
+                                   "= qty * final_unit_price"),
+                    "rounding": "ROUND_HALF_UP(2)",
+                    "qty_semantics": "total_qty",
+                    "fee_once": True,
+                }
                 record.fields["original_unit_price"] = original_price
-                record.fields["unit_price"] = FieldValue(
-                    fu, fu, cell_src(fu_col, record.row_index))
-                record.fields["original_line_total"] = \
-                    record.fields["total_price"]
-                record.fields["final_unit_price"] = FieldValue(
-                    fu, fu, cell_src(fu_col, record.row_index))
+                record.fields["original_line_total"] = original_total
+                final_price_fv = FieldValue(
+                    fu, fu, cell_src(fu_col, record.row_index),
+                    inputs=allocation_inputs,
+                    operation=allocation_operation)
+                record.fields["unit_price"] = final_price_fv
+                record.fields["final_unit_price"] = final_price_fv
                 record.fields["final_line_total"] = FieldValue(
-                    fl, fl, cell_src(fl_col, record.row_index))
+                    fl, fl, cell_src(fl_col, record.row_index),
+                    inputs=allocation_inputs,
+                    operation={
+                        **allocation_operation,
+                        "expression": "final_line_total = qty * "
+                                      "final_unit_price",
+                    })
                 record.fields["fee_allocated"] = FieldValue(
-                    fee, fee, cell_src(fee_col, record.row_index))
+                    fee, fee, cell_src(fee_col, record.row_index),
+                    inputs=allocation_inputs,
+                    operation={
+                        **allocation_operation,
+                        "expression": "fee_allocated = fee_total * "
+                                      "net_weight / total_net",
+                    })
                 record.fields["amended_line_total"] = FieldValue(
-                    amended, amended, cell_src(n_col, record.row_index))
+                    amended, amended, cell_src(n_col, record.row_index),
+                    inputs=allocation_inputs,
+                    operation={
+                        **allocation_operation,
+                        "expression": "amended = original_line_total + "
+                                      "fee_allocated",
+                    })
 
     info.valid = bool(
         info.structure_ok and info.identity_ok and info.region_ok

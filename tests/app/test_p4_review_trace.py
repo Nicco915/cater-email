@@ -889,6 +889,9 @@ def test_full_chain_with_confirmed_mapping_and_real_output(service_factory,
         output_dir=output_dir)
     response = process_job(request)
     assert response["status"] == "ready", response.get("issues")
+    from cater.app.response import validate_core_response
+
+    response = validate_core_response(response, output_dir=output_dir)
     # 按应用正常持久化字段原样登记（不改变值/来源/摘要）。
     service.tasks.update_result(
         task_id, 1, content_hash=response.get("content_hash"),
@@ -905,7 +908,9 @@ def test_full_chain_with_confirmed_mapping_and_real_output(service_factory,
             size_bytes=Path(artifact["path"]).stat().st_size,
             kind=artifact.get("kind"),
             template_key=artifact.get("template"),
-            template_sha256=artifact.get("template_sha256"))
+            template_sha256=artifact.get("template_sha256"),
+            template_verified=artifact.get("template_verified"),
+            template_error=artifact.get("template_error"))
 
     overview = service.review_trace.task_overview(task_id)
     assert overview["snapshot"]["ok"] is True

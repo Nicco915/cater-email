@@ -326,8 +326,11 @@ class AppService:
         self.batches.model_jobs = self.model_jobs
         # P4：人工审核/追溯界面只读服务。stage 仍只调用既有
         # MappingConfirmationService；采用仍只发生在确认建票事务内。
+        from .offline_trace import OfflineTraceRegistry
         from .review_trace import ReviewTraceService
 
+        self.offline_trace = OfflineTraceRegistry(
+            self.db, self.config, self.batches, self.tasks, self.logger)
         self.review_trace = ReviewTraceService(self)
         self._reference_importer = reference_importer
         self.recovery_report: dict[str, Any] = {}
@@ -1046,6 +1049,8 @@ class AppService:
                 kind=artifact.get("kind"),
                 template_key=artifact.get("template"),
                 template_sha256=artifact.get("template_sha256"),
+                template_verified=artifact.get("template_verified"),
+                template_error=artifact.get("template_error"),
             )
 
         response_status = str(response["status"])

@@ -515,7 +515,7 @@ def test_migration_18_19_model_jobs_and_proposal_staging(
 
     database = Database(path)
     try:
-        assert database.schema_version() == 20
+        assert database.schema_version() == 22
         for table in ("model_jobs", "model_job_events",
                       "mapping_stage_events"):
             assert database.scalar(
@@ -548,7 +548,7 @@ def test_migration_18_19_model_jobs_and_proposal_staging(
         backup = database.backup_to(tmp_path / "backup.sqlite3")
         assert database.quick_check() == "ok"
         database.restore_from(backup)
-        assert database.schema_version() == 20
+        assert database.schema_version() == 22
         assert database.scalar(
             "SELECT COUNT(*) FROM mapping_proposals") == 1
         artifact_columns = {row[1] for row in database.fetchall(
@@ -557,5 +557,12 @@ def test_migration_18_19_model_jobs_and_proposal_staging(
         provenance_columns = {row[1] for row in database.fetchall(
             "PRAGMA table_info(field_provenance)")}
         assert "row_index" in provenance_columns
+        for table in ("offline_trace_runs", "offline_trace_artifacts",
+                      "offline_trace_provenance"):
+            assert database.scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
+                f" AND name = '{table}'") == 1
+        assert "template_verified" in artifact_columns
+        assert "template_error" in artifact_columns
     finally:
         database.close()

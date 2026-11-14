@@ -15,6 +15,53 @@ VALID_STATUSES = {"ready", "waiting_input", "unsupported"}
 VALID_KINDS = {"parts", "machine", "auto", "unsupported"}
 
 
+def _verify_template_binding(raw: dict[str, Any], path: Path) -> tuple[
+        str | None, str | None, int | None, str | None]:
+    """校验 core 返回的固定模板 key/hash 与实际模板契约/产物工作表。
+
+    返回 ``(key, sha256, verified, error)``。标签缺失 = 历史/第三方产物
+    （verified=None，不伪造）。标签存在但 key 未知、哈希不匹配当前固定
+    模板字节、或产物不含该契约工作表 = verified=0 + error；调用方保留
+    原始标签供审计，但追溯界面绝不把它展示为可信契约。
+    """
+    template = raw.get("template")
+    template_sha = raw.get("template_sha256")
+    if not isinstance(template, str) or not isinstance(template_sha, str):
+        return (template if isinstance(template, str) else None,
+                template_sha if isinstance(template_sha, str) else None,
+                None, None)
+    try:
+        from cater.core.template_writer import ALL_SPECS
+        from .engine import ensure_core_templates
+        from .util import sha256_file
+    except Exception as exc:  # pragma: no cover - import environment
+        return template, template_sha, 0, f"模板校验组件不可用：{exc}"
+    spec = ALL_SPECS.get(template)
+    if spec is None:
+        return template, template_sha, 0, f"未知模板契约 key {template!r}"
+    try:
+        directory = ensure_core_templates()
+        actual = sha256_file(Path(directory) / spec.template_filename)
+    except Exception as exc:
+        return template, template_sha, 0, f"固定模板不可读：{exc}"
+    if actual != template_sha.strip().lower():
+        return (template, template_sha, 0,
+                "模板哈希与当前固定模板字节不一致")
+    try:
+        import openpyxl
+        workbook = openpyxl.load_workbook(str(path), data_only=True)
+        try:
+            sheets = set(workbook.sheetnames)
+        finally:
+            workbook.close()
+    except Exception as exc:
+        return template, template_sha, 0, f"产物工作簿不可读：{exc}"
+    if spec.sheet_name not in sheets:
+        return (template, template_sha, 0,
+                f"产物缺少模板契约工作表 {spec.sheet_name!r}")
+    return template, template_sha, 1, None
+
+
 def validate_core_response(response: Any, *, output_dir: Path) -> dict[str, Any]:
     if not isinstance(response, dict):
         raise ValidationError("core process_job must return a dict")
@@ -88,6 +135,8 @@ def validate_core_response(response: Any, *, output_dir: Path) -> dict[str, Any]
         if not expected or expected != actual:
             raise ValidationError(f"core artifact hash mismatch: {path.name}")
         filename = safe_filename(str(raw.get("filename") or path.name))
+        template, template_sha, template_verified, template_error = \
+            _verify_template_binding(raw, path)
         artifacts.append(
             {
                 "path": str(path),
@@ -95,13 +144,13 @@ def validate_core_response(response: Any, *, output_dir: Path) -> dict[str, Any]
                 "sha256": actual,
                 "size_bytes": path.stat().st_size,
                 "kind": raw.get("kind"),
-                # P4：把"实际用于写入的固定模板契约/模板字节哈希"随产物
-                # 登记；只接受字符串，缺失保持 None（历史/第三方产物不
-                # 伪造模板信息）。输出文件本身不变。
-                "template": raw.get("template")
-                if isinstance(raw.get("template"), str) else None,
-                "template_sha256": raw.get("template_sha256")
-                if isinstance(raw.get("template_sha256"), str) else None,
+                # P4 rework F7：模板 key/hash 只有经服务端校验（固定模板
+                # 当前字节 + 产物工作表）后才是可信契约；历史/未验证标签
+                # 保留但界面必须降级为 partial/未验证。
+                "template": template,
+                "template_sha256": template_sha,
+                "template_verified": template_verified,
+                "template_error": template_error,
             }
         )
     if status == "ready" and not artifacts:

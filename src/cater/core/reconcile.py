@@ -98,12 +98,16 @@ def _same(name: str, a, b, machine_index=None) -> bool:
 
 
 def _merge_equal(existing: FieldValue, raw, source: Source) -> None:
-    """双来源判定一致：保留两个来源定位。"""
+    """双来源判定一致：保留两个来源定位（结构化，不靠 detail 字符串）。"""
+    if not existing.merged_sources:
+        existing.merged_sources = [dict(existing.source.to_dict())]
+    existing.merged_sources.append(dict(source.to_dict()))
     if not isinstance(existing.raw, list):
         existing.raw = [existing.raw]
     existing.raw.append(raw)
-    existing.source = Source(type="merged",
-                             detail=f"{existing.source.to_dict()} + {source.to_dict()}")
+    existing.source = Source(
+        type="merged",
+        detail=f"{len(existing.merged_sources)} 个一致来源（结构化列表见 merged_sources）")
 
 
 def _add_field(rec: MachineRecord, name: str, raw, source: Source, issues: list,
@@ -267,11 +271,33 @@ def reconcile_machines(mail_rows: list, invoice_rows: list, packing_rows: list,
                 required_action="请确认单台净重的取值精度",
             ))
             continue
+        computed_inputs = [
+            {
+                "name": "net_weight_total",
+                "value": str(group.net_weight),
+                "unit": "KG",
+                "source": (group.net_source or group.source).to_dict(),
+            },
+            {
+                "name": "qty",
+                "value": str(group.qty),
+                "unit": "UNITS",
+                "source": (group.qty_source or group.source).to_dict(),
+            },
+        ]
         rec.fields["net_weight"] = FieldValue(
             f"{group.net_weight}/{group.qty}", _plain_decimal(per),
             Source(type="computed", filename=group.source.filename,
                    sheet=group.source.sheet, cell=group.source.cell,
-                   detail=f"箱单组净重{group.net_weight}÷数量{group.qty}"))
+                   detail=f"箱单组净重{group.net_weight}÷数量{group.qty}"),
+            inputs=computed_inputs,
+            operation={
+                "rule": "per_unit_net_weight",
+                "version": 1,
+                "expression": "net_weight_total / qty",
+                "rounding": "template MAX_DP_WEIGHT quantization",
+                "qty_semantics": "weight_group_qty",
+            })
 
     # 必需字段汇总检查（合并后仍缺才报；来源互补不算缺失）
     for mso, rec in records.items():

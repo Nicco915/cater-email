@@ -599,11 +599,18 @@ def cmd_run_batch_offline(args: argparse.Namespace) -> int:
     try:
         try:
             report = runner.run_task(
-                args.task_id, args.output_dir, actor="cli-offline")
+                args.task_id, args.output_dir, actor="cli-offline",
+                register_trace=bool(getattr(args, "register_trace", False)))
         except KeyError:
             print(f"任务不存在或不属于已确认批次任务: {args.task_id}",
                   file=sys.stderr)
             return 1
+        except Exception as exc:
+            if getattr(args, "register_trace", False):
+                print(f"离线 trace 注册失败（零 catalog 发布）: "
+                      f"{type(exc).__name__}: {exc}", file=sys.stderr)
+                return 1
+            raise
     finally:
         runner.close()
     if args.json:
@@ -620,6 +627,11 @@ def cmd_run_batch_offline(args: argparse.Namespace) -> int:
         for artifact in report.get("artifacts", []):
             print(f"- 产物: {artifact['filename']}  "
                   f"{artifact['size_bytes']} bytes  {artifact['sha256'][:16]}…")
+        registration = report.get("trace_registration")
+        if registration:
+            print(f"离线 trace 登记: {registration['run_id']} "
+                  f"({registration['label']}, "
+                  f"{registration['artifact_count']} 个产物；未发布，不改任务/outbox)")
         blocking = [i for i in report.get("issues", []) if i.get("blocking")]
         if blocking:
             print(f"\n阻断问题 ({len(blocking)}):")
@@ -1737,6 +1749,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("task_id")
     p.add_argument("--output-dir", required=True,
                    help="New empty directory for the isolated outputs (never overwritten)")
+    p.add_argument(
+        "--register-trace", action="store_true",
+        help="Opt-in: publish the validated offline run as a read-only, "
+             "explicitly UNRELEASED trace run (separate catalog; task status, "
+             "hold, outbox, mail and production outputs unchanged)")
 
     p = command("retry", cmd_retry, "Retry a RETRY_PENDING or FAILED task")
     p.add_argument("task_id")

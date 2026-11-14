@@ -48,6 +48,7 @@ from .engine import CoreProcessEngine
 from .errors import ConfigurationError, ValidationError
 from .logging import JsonlLogger
 from .mail_store import MailStore
+from .offline_trace import OfflineTraceRegistry
 from .reference import ReferenceService
 from .response import validate_core_response
 from .tasks import TaskRepository
@@ -155,6 +156,8 @@ class BatchOfflineRunner:
         self.batches = BatchService(
             self.db, config, self.logger, self.tasks, self.mail_store
         )
+        self.trace_registry = OfflineTraceRegistry(
+            self.db, config, self.batches, self.tasks, self.logger)
         self._process_job = process_job
 
     def close(self) -> None:
@@ -282,6 +285,7 @@ class BatchOfflineRunner:
         output_dir: str | Path,
         *,
         actor: str = "cli-offline",
+        register_trace: bool = False,
     ) -> dict[str, Any]:
         """对一个已确认批次子任务执行离线转换并返回报告（同时落盘）。
 
@@ -294,6 +298,8 @@ class BatchOfflineRunner:
         if not task_id:
             raise ValidationError("task_id 缺失")
         task = self.tasks.require(task_id)  # KeyError：任务不存在
+        boundary_before = (
+            self.trace_registry.boundary(task_id) if register_trace else None)
 
         # 1) 可信边界：必须属于已确认 batch_tasks 且快照复核 ok。
         link_row = self.db.fetchone(
@@ -367,8 +373,9 @@ class BatchOfflineRunner:
                 "alpha3": destination_confirmation["alpha3"],
             }
         references = self.references.core_references()
+        reference_version = self.references.reference_version()
         report["references"] = {
-            "version": self.references.reference_version(),
+            "version": reference_version,
             "sha256": hashlib.sha256(json.dumps(
                 references, ensure_ascii=False, sort_keys=True, default=str
             ).encode("utf-8")).hexdigest(),
@@ -402,6 +409,7 @@ class BatchOfflineRunner:
             return report
 
         # 4) 核心转换（仅此一步会写业务产物，且只写本次独占目录）。
+        response: dict[str, Any] | None = None
         try:
             response_raw = self._engine_process_job()(request)
             response = validate_core_response(response_raw, output_dir=out_dir)
@@ -440,7 +448,29 @@ class BatchOfflineRunner:
         report["state_unchanged"] = (
             report["task_state_after"] == report["task_state_before"])
         report["finished_at"] = utc_now()
-        self._write_report(out_dir, report)
+        report_path = self._write_report(out_dir, report)
+        if register_trace:
+            # Explicit opt-in: publish a separate, immutable offline-run trace
+            # catalog. Not task_artifacts; no status/hold/outbox/mail changes.
+            boundary_after = self.trace_registry.boundary(task_id)
+            report_bytes = report_path.read_bytes()
+            registered = self.trace_registry.register(
+                task_id=task_id, task_version=int(task["version"]),
+                report=report, report_bytes=report_bytes,
+                response=response, output_dir=out_dir,
+                reference_payload=references,
+                reference_version=int(reference_version),
+                destination=destination_confirmation,
+                boundary_before=boundary_before,
+                boundary_after=boundary_after, actor=actor)
+            # Returned to the CLI only; the canonical report file stays as
+            # the run-bound bytes (never rewritten after publication).
+            report["trace_registration"] = {
+                "run_id": registered["id"],
+                "status": registered["status"],
+                "label": registered["label"],
+                "artifact_count": len(registered.get("artifacts") or []),
+            }
         self.logger.info(
             "batch_offline_completed", task_id=task_id, actor=actor,
             status=report["status"],

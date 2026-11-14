@@ -237,6 +237,57 @@
         validator={{ mapping_conf.validator_version }} extractor={{ mapping_conf.extractor_version }} adapter={{ mapping_conf.adapter_version }}</p>
       {% endif %}
 
+      {% set preview = review.adoption_previews.get(proposal.proposal_id) %}
+      {% if preview %}
+      <h4>采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）</h4>
+      {% if preview.error %}<div class="notice warn">{{ preview.error }}</div>{% endif %}
+      {% if preview.blocking_checks %}
+      <table class="grid">
+        <thead><tr><th>阻断 check</th><th>理由</th><th>动作</th></tr></thead>
+        <tbody>{% for check in preview.blocking_checks %}<tr>
+          <td class="mono">{{ check.rule_id }}</td><td class="pre">{{ check.reason }}</td><td class="pre">{{ check.action }}</td>
+        </tr>{% endfor %}</tbody>
+      </table>
+      {% endif %}
+      <p class="muted">前值：{{ preview.current.label }}。后值：{{ preview.after.label if preview.after else '未生成投影' }}。
+        “变化”只表示 raw→标准值差异（如规范化/数值量化），不代表已批准。</p>
+      {% if preview.current.facts %}
+      <details><summary>当前候选事实（未采用映射；仅展示）</summary>
+        <dl class="facts">
+          {% for name, fact in preview.current.facts.items() %}
+          <dt>{{ name }}</dt><dd>{% if fact is mapping %}{{ fact | jsonpretty }}{% else %}{{ fact }}{% endif %}</dd>
+          {% endfor %}
+        </dl>
+      </details>
+      {% endif %}
+      {% if preview.after %}
+      <p class="muted">投影 {{ preview.after.record_count }} 条记录，{{ preview.after.changed_field_count }} 个字段有 raw→标准值变化；
+        未知/空值字段：{{ preview.after.unknown_fields | join(', ') or '无' }}。</p>
+      {% endif %}
+      {% if preview.records %}
+      <table class="grid">
+        <thead><tr><th>记录</th><th>字段</th><th>当前/原始值</th><th>采用后标准值</th><th>变化</th><th>来源定位</th></tr></thead>
+        <tbody>
+          {% for record in preview.records %}
+            {% for item in record.fields %}
+            <tr>
+              <td class="mono">{{ record.record_key }}</td>
+              <td class="mono">{{ item.field }}</td>
+              <td class="pre">{{ item.raw_value if item.raw_value is not none else '（空/未知）' }}</td>
+              <td class="pre">{{ item.proposed_value if item.proposed_value is not none else '（未解析，不能采用）' }}</td>
+              <td>{% if item.changed %}<span class="badge warn">raw→标准值</span>{% else %}<span class="badge">无差异</span>{% endif %}</td>
+              <td>{% if item.sources %}<details><summary>查看</summary><pre>{{ item.sources | jsonpretty }}</pre></details>{% else %}<span class="muted">无来源</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+      {% if preview.after and preview.after.fee_rows %}
+      <details><summary>受控费用行（只读）</summary><pre>{{ preview.after.fee_rows | jsonpretty }}</pre></details>
+      {% endif %}
+      {% endif %}
+
       {% if payload.unresolved_questions %}
       <h4>业务问题（模型提出，仅供人工核对）</h4>
       <ul>

@@ -398,6 +398,9 @@ class _WeightRow:
     net: Optional[Decimal]
     gross: Optional[Decimal]
     source: Source
+    qty_source: Optional[Source] = None
+    net_source: Optional[Source] = None
+    gross_source: Optional[Source] = None
 
 
 @dataclass
@@ -1558,9 +1561,19 @@ def _parse_weight_region(ws, region: _Region, ref: _ConfirmedRef,
                         sheet=region.sheet,
                         cell=_cell_coord(ws, row, cols["description"]),
                         row=row)
+        def _cell_source(field_name):
+            col = cols.get(field_name)
+            if col is None:
+                return None
+            return Source(type="workbook", filename=ref.filename,
+                          sheet=region.sheet,
+                          cell=_cell_coord(ws, row, col), row=row)
         table.rows.append(_WeightRow(
             msos=[normalize_identifier(m) for m in msos],
-            label=description, qty=qty, net=net, gross=gross, source=source))
+            label=description, qty=qty, net=net, gross=gross, source=source,
+            qty_source=_cell_source("qty"),
+            net_source=_cell_source("net"),
+            gross_source=_cell_source("gross")))
         if qty is None or net is None:
             table.complete = False
             missing_sources = [source]
@@ -1789,7 +1802,9 @@ def _build_weight_groups(tables: list, machines: list, candidate: dict,
                        f"组内 MSO 数{len(unique_msos)}")
                 group = WeightGroup(
                     msos=unique_msos, qty=row.qty, net_weight=row.net,
-                    gross_weight=row.gross, source=row.source)
+                    gross_weight=row.gross, source=row.source,
+                    qty_source=row.qty_source, net_source=row.net_source,
+                    gross_source=row.gross_source)
             else:
                 machine, reason = _unique_weight_machine(row, pool)
                 if machine is None:
@@ -1833,7 +1848,9 @@ def _build_weight_groups(tables: list, machines: list, candidate: dict,
                        f"组 {row.label!r} 唯一机器数量1")
                 group = WeightGroup(
                     msos=[machine.mso], qty=1, net_weight=row.net,
-                    gross_weight=row.gross, source=row.source)
+                    gross_weight=row.gross, source=row.source,
+                    qty_source=row.qty_source, net_source=row.net_source,
+                    gross_source=row.gross_source)
 
             overlap = [value for value in group.msos
                        if _fold(value) in assigned]

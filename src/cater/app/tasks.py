@@ -1292,23 +1292,29 @@ class TaskRepository:
         kind: str | None = None,
         template_key: str | None = None,
         template_sha256: str | None = None,
+        template_verified: int | None = None,
+        template_error: str | None = None,
     ) -> None:
         self.db.insert(
             """
             INSERT INTO task_artifacts (
                 task_id, version, path, filename, sha256, size_bytes, kind,
-                template_key, template_sha256, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                template_key, template_sha256, template_verified,
+                template_error, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(task_id, version, path) DO UPDATE SET
                 filename = excluded.filename,
                 sha256 = excluded.sha256,
                 size_bytes = excluded.size_bytes,
                 kind = excluded.kind,
                 template_key = excluded.template_key,
-                template_sha256 = excluded.template_sha256
+                template_sha256 = excluded.template_sha256,
+                template_verified = excluded.template_verified,
+                template_error = excluded.template_error
             """,
             (task_id, version, path, filename, sha256, size_bytes, kind,
-             template_key, template_sha256, utc_now()),
+             template_key, template_sha256, template_verified,
+             template_error, utc_now()),
         )
 
     def issues(self, task_id: str, version: int | None = None) -> list[dict[str, Any]]:

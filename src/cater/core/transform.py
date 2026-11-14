@@ -37,10 +37,22 @@ MACHINE_FIXED = {
 PARTS_CURRENCY = "USD"
 
 
-def _prov(record_key, field, value, source) -> dict:
+def _prov(record_key, field, value, source, *, inputs=None,
+          operation=None, reference=None, merged_sources=None) -> dict:
+    source_dict = source.to_dict()
+    # P4 rework：结构化输入/操作/参考选择作为 source 的可选扩展；缺失时
+    # 输出形状与旧 schema 完全一致，绝不把 detail 字符串升级为事实。
+    if inputs:
+        source_dict["inputs"] = list(inputs)
+    if operation:
+        source_dict["operation"] = dict(operation)
+    if reference:
+        source_dict["reference"] = dict(reference)
+    if merged_sources:
+        source_dict["merged_sources"] = list(merged_sources)
     return {"record_key": record_key, "field": field,
             "value": None if value is None else str(value),
-            "source": source.to_dict()}
+            "source": source_dict}
 
 
 def build_parts_rows(records, country_index, destination: Optional[dict],
@@ -165,7 +177,22 @@ def build_parts_rows(records, country_index, destination: Optional[dict],
                                ("product_name", "product_name"), ("spec", "spec")):
             fv = f.get(key)
             if fv is not None:
-                provenance.append(_prov(rec.part_code, col_field, fv.value, fv.source))
+                provenance.append(_prov(
+                    rec.part_code, col_field, fv.value, fv.source,
+                    inputs=fv.inputs, operation=fv.operation,
+                    reference=fv.reference,
+                    merged_sources=fv.merged_sources))
+        for extra_field in ("original_unit_price", "original_line_total",
+                            "final_unit_price", "final_line_total",
+                            "fee_allocated", "amended_line_total"):
+            extra_fv = f.get(extra_field)
+            if extra_fv is not None:
+                provenance.append(_prov(
+                    rec.part_code, extra_field, extra_fv.value,
+                    extra_fv.source, inputs=extra_fv.inputs,
+                    operation=extra_fv.operation,
+                    reference=extra_fv.reference,
+                    merged_sources=extra_fv.merged_sources))
         provenance.append(_prov(rec.part_code, "currency", PARTS_CURRENCY,
                                 Source(type="fixed", detail="币制固定 USD")))
         # 模板契约明确要求该列留空（不复制旧值）：作为可追溯的固定值
@@ -295,20 +322,40 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
                     "serial_number", "total_sales_price", "net_weight", "pin", "engine"):
             fv = f.get(key)
             if fv is not None:
-                provenance.append(_prov(rec.mso, key, fv.value, fv.source))
-        provenance.append(_prov(rec.mso, "hs_code", ref["hs_code"],
-                                Source(type="reference", detail="机型库 Sheet1")))
-        provenance.append(_prov(rec.mso, "declaration", ref["declaration"],
-                                Source(type="reference", detail="机型库 Sheet1 原样提取")))
+                provenance.append(_prov(
+                    rec.mso, key, fv.value, fv.source,
+                    inputs=fv.inputs, operation=fv.operation,
+                    reference=fv.reference,
+                    merged_sources=fv.merged_sources))
+        reference_base = {
+            "kind": "machine_library",
+            "model": ref.get("model"),
+            "destination_scope": ref.get("destination_scope"),
+        }
+        provenance.append(_prov(
+            rec.mso, "hs_code", ref["hs_code"],
+            Source(type="reference", detail="机型库 Sheet1"),
+            reference={**reference_base, "field": "hs_code",
+                       "value": ref["hs_code"]}))
+        provenance.append(_prov(
+            rec.mso, "declaration", ref["declaration"],
+            Source(type="reference", detail="机型库 Sheet1 原样提取"),
+            reference={**reference_base, "field": "declaration",
+                       "value": ref["declaration"]}))
         # 输出其余参考/固定/派生列的**真实**来源留痕（P4 追溯）：
         # 参考机型库的值、固定业务常量、由订单号规范化的 SO、由净重
         # 派生的单台净重等，全部可回溯到实际输入，不凭输出反推。
         reference_source = Source(type="reference",
                                   detail="机型库 Sheet1（含目的国变体/显式别名）")
         for field_name in ("english_name", "product_name", "model"):
-            provenance.append(_prov(rec.mso, field_name,
-                                    mrow.get(field_name), reference_source))
+            provenance.append(_prov(
+                rec.mso, field_name, mrow.get(field_name), reference_source,
+                reference={**reference_base, "field": field_name,
+                           "value": mrow.get(field_name),
+                           "output_value": mrow.get(field_name)}))
         for field_name, value, detail in (
+            ("part_code", rec.mso, "物料/沟通表身份列取 MSO（已确认）"),
+            ("mso", rec.mso, "沟通表 MSO 列取记录身份（已确认）"),
             ("decl_unit", MACHINE_FIXED["decl_unit"], "固定申报单位"),
             ("goods_type", MACHINE_FIXED["goods_type"], "固定货物类型"),
             ("enterprise_unit", MACHINE_FIXED["enterprise_unit"], "固定企业单位"),
@@ -321,19 +368,32 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
                                     Source(type="fixed", detail=detail)))
         order_fv = f.get("order")
         if order_fv is not None:
-            provenance.append(_prov(rec.mso, "so", crow["so"], order_fv.source))
+            order_raw = order_fv.raw
+            provenance.append(_prov(
+                rec.mso, "so", crow["so"], order_fv.source,
+                inputs=[{"name": "order_raw", "value": str(order_raw),
+                         "source": order_fv.source.to_dict()}],
+                operation={
+                    "rule": "normalize_so", "version": 1,
+                    "expression": "normalize order identifier (leading zero)",
+                    "before": str(order_raw), "after": crow["so"]}))
         price_fv = f.get("total_sales_price")
         if price_fv is not None:
-            provenance.append(_prov(rec.mso, "machine_price", price_text,
-                                    price_fv.source))
+            provenance.append(_prov(
+                rec.mso, "machine_price", price_text, price_fv.source,
+                inputs=[{"name": "total_sales_price",
+                         "value": str(price_fv.raw),
+                         "source": price_fv.source.to_dict()}],
+                operation={"rule": "machine_price_decimal_text", "version": 1,
+                           "expression": "Decimal -> text (MAX_DP_PRICE)"}))
         net_fv = f.get("net_weight")
         if net_fv is not None:
-            # 单台净重由箱单净重组 ÷ 数量派生；来源沿用核对阶段记录的
-            # computed 来源（含箱单单元格与计算说明），不新增猜测来源。
-            provenance.append(_prov(rec.mso, "second_ratio", net_text,
-                                    net_fv.source))
-            provenance.append(_prov(rec.mso, "unit_net_weight", net_text,
-                                    net_fv.source))
+            # 单台净重由箱单净重组 ÷ 数量派生；结构化 inputs/operation
+            # 来自核对阶段，不再用 detail 字符串冒充可追溯输入。
+            for field_name in ("second_ratio", "unit_net_weight"):
+                provenance.append(_prov(
+                    rec.mso, field_name, net_text, net_fv.source,
+                    inputs=net_fv.inputs, operation=net_fv.operation))
         provenance.append(_prov(rec.mso, "country", dest_name,
                                 Source(type="user_input", detail="目的国←本次用户输入")))
         out_row = len(material_rows) - 1

@@ -898,6 +898,95 @@ ALTER TABLE field_provenance ADD COLUMN row_index INTEGER;
 """
 
 
+MIGRATION_21 = """
+-- P4 rework F7：模板标签/哈希必须经服务端校验后才可作为固定模板契约
+-- 展示。template_verified=1 表示 key/hash 与当前固定模板字节及产物
+-- 目标工作表匹配；0 表示显式校验失败（保留原始标签但拒绝展示为契约）；
+-- NULL 表示 P4 rework 之前的历史产物（按历史未验证/partial 处理）。
+ALTER TABLE task_artifacts ADD COLUMN template_verified INTEGER;
+ALTER TABLE task_artifacts ADD COLUMN template_error TEXT;
+"""
+
+
+MIGRATION_22 = """
+-- P4 rework F2：已确认批次子任务的**显式离线运行**只读追溯目录。
+-- 这些数据不是 task_artifacts/production output，不参与发送/下载/交付；
+-- 仅用于证明“确认映射→离线输出→来源/快照/模板”的可审计链。运行记录
+-- 只追加、不覆盖；每次运行有独立不可变目录与 manifest，查询时复核。
+CREATE TABLE IF NOT EXISTS offline_trace_runs (
+    id                  TEXT PRIMARY KEY,
+    run_key             TEXT NOT NULL UNIQUE,
+    task_id             TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    task_version        INTEGER NOT NULL,
+    batch_id            TEXT NOT NULL,
+    plan_id             TEXT NOT NULL,
+    candidate_key       TEXT NOT NULL,
+    source_fingerprint  TEXT,
+    snapshot_hash       TEXT NOT NULL,
+    snapshot_path       TEXT,
+    destination_json    TEXT,
+    reference_version   INTEGER,
+    reference_sha256    TEXT,
+    reference_relative_path TEXT,
+    status              TEXT NOT NULL,
+    kind                TEXT,
+    content_hash        TEXT,
+    business_identity   TEXT,
+    records_count       INTEGER NOT NULL DEFAULT 0,
+    report_sha256       TEXT NOT NULL,
+    report_relative_path TEXT NOT NULL,
+    manifest_sha256     TEXT NOT NULL,
+    directory_relative_path TEXT NOT NULL,
+    issues_json         TEXT,
+    layout_json         TEXT,
+    boundary_before_json TEXT,
+    boundary_after_json TEXT,
+    state_unchanged     INTEGER NOT NULL,
+    task_status_before  TEXT,
+    task_status_after   TEXT,
+    execution_hold_before INTEGER,
+    execution_hold_after INTEGER,
+    error               TEXT,
+    created_by          TEXT NOT NULL,
+    created_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_offline_runs_task
+    ON offline_trace_runs(task_id, task_version, created_at);
+
+CREATE TABLE IF NOT EXISTS offline_trace_artifacts (
+    run_id              TEXT NOT NULL REFERENCES offline_trace_runs(id)
+                        ON DELETE CASCADE,
+    artifact_key        TEXT NOT NULL,
+    filename            TEXT NOT NULL,
+    relative_path       TEXT NOT NULL,
+    sha256              TEXT NOT NULL,
+    size_bytes          INTEGER NOT NULL,
+    template_key        TEXT,
+    template_sha256     TEXT,
+    template_verified   INTEGER,
+    template_error      TEXT,
+    PRIMARY KEY (run_id, artifact_key),
+    UNIQUE (run_id, relative_path)
+);
+
+CREATE TABLE IF NOT EXISTS offline_trace_provenance (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      TEXT NOT NULL REFERENCES offline_trace_runs(id)
+                ON DELETE CASCADE,
+    record_key  TEXT,
+    field       TEXT,
+    value_json  TEXT,
+    source_kind TEXT,
+    source_ref_json TEXT,
+    mail_id     TEXT,
+    row_index   INTEGER,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_offline_provenance_run
+    ON offline_trace_provenance(run_id, id);
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -920,4 +1009,6 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(19, "model_job_request_version_authority", MIGRATION_19),
     Migration(20, "artifact_template_and_provenance_row_identity",
               MIGRATION_20),
+    Migration(21, "artifact_template_verification", MIGRATION_21),
+    Migration(22, "offline_trace_runs", MIGRATION_22),
 )

@@ -1656,6 +1656,8 @@ def create_app(
 
     @app.get("/tasks/{task_id}/trace", response_class=HTMLResponse)
     def task_trace_page(request: Request, task_id: str):
+        from ..review_trace import TraceVersionError
+
         version_raw = (request.query_params.get("version") or "").strip()
         version = None
         if version_raw:
@@ -1666,24 +1668,49 @@ def create_app(
             overview = service.review_trace.task_overview(task_id, version)
         except KeyError:
             raise HTTPException(status_code=404, detail="Task not found")
+        except CaterError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         artifact_id = (request.query_params.get("artifact_id") or "").strip()
         cell = (request.query_params.get("cell") or "").strip()
         record_key = (request.query_params.get("record_key") or "").strip()
         field = (request.query_params.get("field") or "").strip()
         sheet = (request.query_params.get("sheet") or "").strip()
-        if artifact_id and cell and record_key:
+        offline_run_id = (request.query_params.get("run_id") or "").strip()
+        offline_artifact = (request.query_params.get("artifact") or "").strip()
+        if artifact_id and offline_run_id:
+            raise HTTPException(
+                status_code=400,
+                detail="artifact_id（正式输出）与 run_id（离线未发布）不能混用")
+        if offline_run_id and not (offline_artifact or record_key):
+            raise HTTPException(
+                status_code=400,
+                detail="离线运行追溯需要 artifact key 或 record_key")
+        if (artifact_id or offline_run_id) and cell and record_key:
             raise HTTPException(
                 status_code=400,
                 detail="一次只查询一种追溯对象（artifact/cell 或 record/field）")
+        if offline_artifact and not cell:
+            raise HTTPException(
+                status_code=400,
+                detail="离线 artifact 追溯需要 cell")
         trace = None
         trace_error = None
         try:
-            if artifact_id and cell:
+            if offline_run_id and offline_artifact and cell:
                 trace = service.review_trace.trace_cell(
-                    task_id, artifact_id, cell, sheet or None)
+                    task_id, None, cell, sheet or None, version=version,
+                    offline_run_id=offline_run_id,
+                    artifact_key=offline_artifact)
+            elif artifact_id and cell:
+                trace = service.review_trace.trace_cell(
+                    task_id, artifact_id, cell, sheet or None,
+                    version=version)
             elif record_key:
                 trace = service.review_trace.trace_record(
-                    task_id, record_key, field or None)
+                    task_id, record_key, field or None, version=version,
+                    offline_run_id=offline_run_id or None)
+        except TraceVersionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         except KeyError:
             # 跨票/不存在一律 404：不泄露别票是否存在的细节。
             raise HTTPException(
@@ -1696,6 +1723,7 @@ def create_app(
                 "version": version or overview["version"],
                 "artifact_id": artifact_id, "cell": cell,
                 "record_key": record_key, "field": field, "sheet": sheet,
+                "run_id": offline_run_id, "artifact": offline_artifact,
             },
         )
 

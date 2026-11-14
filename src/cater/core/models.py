@@ -61,11 +61,24 @@ class Issue:
 
 @dataclass
 class FieldValue:
-    """某记录某字段的原值、规范值与来源。"""
+    """某记录某字段的原值、规范值与来源。
+
+    P4 rework：``inputs``/``operation``/``reference`` 是**结构化**溯源扩展
+    （仅在真实计算/参考选择时填写；缺失保持空，历史语义不变）：
+    - inputs: [{name, value, unit?, source: {...}}]，逐个真实输入；
+    - operation: {rule, version, expression/before/after...}；
+    - reference: {kind, model, destination_scope, field, value, ...}，
+      由追溯层在不可变 reference snapshot 中重新定位行/值。
+    这些字段不参与 content_hash / 冻结快照业务字段，旧消费者忽略即可。
+    """
 
     raw: Any
     value: Any
     source: Source
+    inputs: list = dc_field(default_factory=list)
+    operation: Optional[dict] = None
+    reference: Optional[dict] = None
+    merged_sources: list = dc_field(default_factory=list)
 
 
 @dataclass
@@ -95,3 +108,6 @@ class WeightGroup:
     net_weight: Decimal
     gross_weight: Optional[Decimal]
     source: Source
+    qty_source: Optional[Source] = None
+    net_source: Optional[Source] = None
+    gross_source: Optional[Source] = None

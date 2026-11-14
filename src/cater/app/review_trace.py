@@ -35,6 +35,7 @@ import openpyxl
 from cater.core.template_writer import ALL_SPECS
 
 from .errors import ValidationError
+from .offline_trace import OFFLINE_LABEL
 from .util import is_within, sha256_file, sha256_text, utc_now
 
 TRACE_MAX_ROWS = 10_000
@@ -78,6 +79,10 @@ _KEY_COLUMN = {
 
 class TraceError(ValidationError):
     """追溯/审核准备请求非法（页面显示为明确业务错误，不 500）。"""
+
+
+class TraceVersionError(TraceError):
+    """请求的历史版本与 artifact/记录不匹配：明确拒绝，不回落最新版本。"""
 
 
 def _col_index(letter: str) -> int:
@@ -140,6 +145,11 @@ def _bounded(value: Any, *, depth: int = 0) -> Any:
     return value
 
 
+def _clip_text(value: Any, limit: int = 2000) -> str:
+    text = "" if value is None else str(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _numeric_equal(left: Any, right: Any) -> Optional[bool]:
     try:
         return Decimal(str(left)) == Decimal(str(right))
@@ -179,6 +189,7 @@ class ReviewTraceService:
         self.settings = service.settings
         self.config = service.config
         self.logger = service.logger
+        self.offline_trace = getattr(service, "offline_trace", None)
 
     # ------------------------------------------------------------------
     # 基础读取（严格按 task/batch 边界）
@@ -191,6 +202,10 @@ class ReviewTraceService:
 
     @staticmethod
     def _spec(artifact: dict) -> Optional[Any]:
+        verified = artifact.get("template_verified")
+        if verified is not None and int(verified) == 0:
+            # 显式校验失败：不得把未验证标签当作模板契约或推断列映射。
+            return None
         key = str(artifact.get("template_key") or "").strip()
         if key not in ALL_SPECS:
             key = _ARTIFACT_FILENAME_SPEC.get(
@@ -217,6 +232,59 @@ class ReviewTraceService:
         link["batch"] = dict(batch) if batch is not None else {}
         link["plan"] = dict(plan) if plan is not None else {}
         return link
+
+    def _candidate_assets(self, batch_id: str, plan_id: str,
+                          candidate_key: str) -> list[dict]:
+        """只返回本候选 source_refs 授权的批次资产（按 hash 绑定）。
+
+        文件名不是身份；同批次其他票的同名文件绝不能成为本票证据。
+        """
+        plan = self.db.fetchone(
+            "SELECT preview_json FROM batch_plan_versions WHERE id = ?"
+            " AND batch_id = ?", (plan_id, batch_id))
+        if plan is None:
+            return []
+        try:
+            preview = json.loads(str(plan["preview_json"]))
+        except (TypeError, ValueError):
+            return []
+        candidate = next(
+            (item for item in preview.get("candidates") or []
+             if str(item.get("candidate_id")) == candidate_key), None)
+        if candidate is None:
+            return []
+        shas = sorted({
+            str(ref.get("sha256") or "").strip().lower()
+            for ref in candidate.get("source_refs") or []
+            if str(ref.get("sha256") or "").strip()
+        })
+        if not shas:
+            return []
+        placeholders = ",".join("?" for _ in shas)
+        rows = self.db.fetchall(
+            f"SELECT * FROM batch_assets WHERE batch_id = ?"
+            f" AND sha256 IN ({placeholders})", [batch_id, *shas])
+        return [dict(row) for row in rows]
+
+    def _resolve_candidate_asset(self, batch_id: str, plan_id: str,
+                                 candidate_key: str, filename: str) -> dict:
+        wanted = str(filename or "").strip()
+        if not wanted:
+            return {"available": False, "reason": "来源未记录文件名"}
+        rows = [
+            row for row in self._candidate_assets(
+                batch_id, plan_id, candidate_key)
+            if str(row.get("filename") or "") == wanted
+        ]
+        if not rows:
+            return {"available": False, "reason":
+                    "来源文件不属于本候选授权资产（跨票/同名文件已拒绝）"}
+        hashes = {str(row.get("sha256") or "").lower() for row in rows}
+        if len(hashes) > 1:
+            return {"available": False, "reason":
+                    "本候选存在多个同名不同哈希来源，无法唯一定位",
+                    "candidates": sorted(hashes)}
+        return {"available": True, "asset": rows[0]}
 
     def _snapshot_info(self, task_id: str, link: Optional[dict]) -> dict:
         if not link:
@@ -341,16 +409,33 @@ class ReviewTraceService:
             return None
 
     def _template_info(self, artifact: dict) -> dict:
+        recorded_key = artifact.get("template_key")
+        recorded_sha = artifact.get("template_sha256")
+        verified = artifact.get("template_verified")
+        error = artifact.get("template_error")
+        if verified is not None and int(verified) == 0:
+            return {
+                "available": False,
+                "verified": False,
+                "reason": ("模板标签未通过服务端校验，拒绝展示为固定契约"
+                           + (f"：{error}" if error else "")),
+                "recorded_key": recorded_key,
+                "recorded_sha256": recorded_sha,
+                "template_error": error,
+                "hash_match": None,
+            }
         spec = self._spec(artifact)
         if spec is None:
             return {
                 "available": False,
+                "verified": False,
                 "reason": "无法识别该产物的固定模板契约（历史产物或非模板产物）",
-                "recorded_key": artifact.get("template_key"),
-                "recorded_sha256": artifact.get("template_sha256"),
+                "recorded_key": recorded_key,
+                "recorded_sha256": recorded_sha,
+                "template_error": error,
+                "hash_match": None,
             }
         current_sha = None
-        template_path = None
         directory = self._template_dir()
         if directory is not None:
             template_path = Path(directory) / spec.template_filename
@@ -359,9 +444,12 @@ class ReviewTraceService:
                     current_sha = sha256_file(template_path)
                 except OSError:
                     current_sha = None
-        recorded_sha = artifact.get("template_sha256")
+        # NULL = P4 rework 之前的历史产物：保留标签/文件名推断供追溯，
+        # 但明确标记未验证，绝不冒充已校验契约或指控模板被改。
+        trusted = verified is not None and int(verified) == 1
         return {
             "available": True,
+            "verified": trusted,
             "key": spec.key,
             "filename": spec.template_filename,
             "sheet_name": spec.sheet_name,
@@ -372,12 +460,18 @@ class ReviewTraceService:
                  "numeric": field in spec.numeric_columns}
                 for letter, field in spec.columns
             ],
-            "recorded_key": artifact.get("template_key"),
+            "recorded_key": recorded_key,
             "recorded_sha256": recorded_sha,
             "current_sha256": current_sha,
-            "hash_match": (recorded_sha == current_sha)
-            if recorded_sha and current_sha else None,
-            "note": "历史产物未登记模板哈希时不做反推" if not recorded_sha else "",
+            "hash_match": ((recorded_sha == current_sha)
+                           if trusted and recorded_sha and current_sha
+                           else None),
+            "template_error": error,
+            "note": (
+                "历史产物模板标签未验证（partial）" if not trusted
+                else ("历史产物未登记模板哈希时不做反推"
+                      if not recorded_sha else "")
+            ),
         }
 
     def _artifact_path(self, artifact: dict) -> tuple[Path, dict]:
@@ -385,18 +479,26 @@ class ReviewTraceService:
             path = Path(str(artifact.get("path") or "")).resolve()
         except OSError:
             return Path("."), {"ok": False, "error": "产物路径不可解析"}
-        tasks_root = Path(self.config.tasks_dir).resolve()
-        if not is_within(path, tasks_root):
-            return path, {"ok": False, "error": "产物路径越界，拒绝读取"}
+        if artifact.get("scope") == "offline_run":
+            root = (Path(self.config.paths.runtime_dir)
+                    / "offline-runs").resolve()
+        else:
+            root = Path(self.config.tasks_dir).resolve()
+        if not is_within(path, root):
+            return path, {"ok": False, "safe": False,
+                          "error": "产物路径越界，拒绝读取"}
         if not path.is_file():
-            return path, {"ok": False, "error": "产物文件缺失"}
+            return path, {"ok": False, "safe": False,
+                          "error": "产物文件缺失"}
         try:
             actual = sha256_file(path)
         except OSError as exc:
-            return path, {"ok": False, "error": f"产物哈希不可读：{exc}"}
+            return path, {"ok": False, "safe": False,
+                          "error": f"产物哈希不可读：{exc}"}
         recorded = str(artifact.get("sha256") or "")
         return path, {
             "ok": actual == recorded,
+            "safe": True,
             "recorded_sha256": recorded,
             "actual_sha256": actual,
             "error": None if actual == recorded else
@@ -424,6 +526,8 @@ class ReviewTraceService:
             raise TraceError(
                 "无法识别该产物的模板契约（没有模板列映射），不能按 cell 追溯")
         path, integrity = self._artifact_path(artifact)
+        if integrity.get("safe") is False:
+            raise TraceError(integrity.get("error") or "产物路径不可读")
         if not path.is_file():
             raise TraceError(integrity.get("error") or "产物文件缺失")
         columns = {letter: field for letter, field in spec.columns}
@@ -576,17 +680,26 @@ class ReviewTraceService:
                     "origin": "确认快照资产（不可变副本）",
                 })
         if link:
-            for row in self.db.fetchall(
-                    "SELECT id, filename, sha256, path FROM batch_assets"
-                    " WHERE batch_id = ? AND filename = ?",
-                    (link["batch_id"], wanted)):
+            # 只用本候选 source_refs 绑定的资产；绝不再按 filename 跨票
+            # 取批次第一条同名文件。
+            try:
+                resolved = self._resolve_candidate_asset(
+                    str(link["batch_id"]), str(link["plan_id"]),
+                    str(link["candidate_key"]), wanted)
+            except Exception:
+                resolved = {"available": False}
+            if resolved.get("available"):
+                row = resolved["asset"]
                 candidates.append({
                     "filename": wanted,
                     "sha256": row["sha256"],
                     "path": row["path"],
                     "asset_id": row["id"],
-                    "origin": "批次原始资产",
+                    "origin": "本候选批次资产",
                 })
+            elif resolved.get("reason"):
+                return {"available": False,
+                        "reason": resolved["reason"]}
         for row in self.db.fetchall(
                 "SELECT filename, file_hash, path FROM task_inputs"
                 " WHERE task_id = ? AND version = ? AND filename = ?",
@@ -647,8 +760,280 @@ class ReviewTraceService:
             "path": resolved,
         }
 
+    def _cell_evidence(self, task: dict, version: int,
+                       link: Optional[dict], snapshot: dict,
+                       source: dict) -> dict:
+        """读取一个结构化 input source 的文件/单元格证据（不递归 inputs）。"""
+        filename = str(source.get("filename") or "").strip()
+        sheet = str(source.get("sheet") or "").strip()
+        cell = str(source.get("cell") or "").strip()
+        result = {"available": False, "file": None, "cell": None,
+                  "reason": None}
+        if filename:
+            located = self._locate_source_file(
+                task, version, link, snapshot, filename)
+            result["file"] = {
+                key: value for key, value in located.items() if key != "path"
+            }
+            if not located.get("available"):
+                result["reason"] = located.get("reason")
+                return result
+            if not (sheet and cell):
+                result["reason"] = "来源记录到文件但未记录精确 sheet/cell"
+                return result
+            try:
+                result["cell"] = self._read_workbook_cell(
+                    located["path"], sheet, cell)
+            except TraceError as exc:
+                result["reason"] = str(exc)
+                return result
+            result["available"] = True
+            return result
+        kind = str(source.get("type") or "")
+        if kind in {"fixed", "user_input", "reference", "computed"}:
+            result["available"] = bool(source.get("detail"))
+            if not result["available"]:
+                result["reason"] = "来源未记录说明"
+            return result
+        result["reason"] = "来源没有文件/单元格定位"
+        return result
+
+    def _mail_evidence(self, task: dict, version: int,
+                       source: dict) -> dict:
+        """从保留的原始邮件 + 实际表格/文本行重建可见证据。
+
+        message_id 单独不构成证据：必须解析出对应表格行/文本行，否则
+        返回 partial 原因，供 completeness 降级。
+        """
+        message_id = str(source.get("message_id") or "").strip()
+        if not message_id:
+            return {"available": False, "reason": "来源未记录 message_id"}
+        mail_ids = {str(task.get("origin_mail_id") or "")}
+        mail_ids.discard("")
+        for row in self.db.fetchall(
+                "SELECT mail_id FROM task_version_mails"
+                " WHERE task_id = ? AND version = ?",
+                (str(task["id"]), version)):
+            mail_ids.add(str(row["mail_id"]))
+        if not mail_ids:
+            return {"available": False,
+                    "reason": "任务没有可核对的来源邮件"}
+        id_placeholders = ",".join("?" for _ in mail_ids)
+        variants = [message_id, f"<{message_id}>", message_id.strip("<>")]
+        variants = [value for value in dict.fromkeys(variants) if value]
+        message_placeholders = ",".join("?" for _ in variants)
+        rows = self.db.fetchall(
+            f"SELECT * FROM mail_messages WHERE message_id IN"
+            f" ({message_placeholders}) AND id IN ({id_placeholders})",
+            [*variants, *sorted(mail_ids)])
+        if len(rows) != 1:
+            return {"available": False,
+                    "reason": ("来源邮件不在本任务保留邮件中"
+                               if not rows else "message_id 命中多封邮件，拒绝猜测")}
+        mail = dict(rows[0])
+        raw_path = str(mail.get("raw_path") or "")
+        root = Path(self.config.paths.runtime_dir).resolve()
+        if not raw_path:
+            return {"available": False, "reason": "来源邮件未保留原始字节"}
+        try:
+            resolved = Path(raw_path).resolve()
+        except OSError:
+            return {"available": False, "reason": "来源邮件路径不可解析"}
+        if not is_within(resolved, root):
+            return {"available": False, "reason": "来源邮件路径越界，拒绝读取"}
+        if not resolved.is_file():
+            return {"available": False, "reason": "来源邮件文件缺失（被清理）"}
+        try:
+            data = resolved.read_bytes()
+            digest = sha256_file(resolved)
+        except OSError as exc:
+            return {"available": False, "reason": f"来源邮件不可读：{exc}"}
+        if mail.get("raw_hash") and str(mail["raw_hash"]) != digest:
+            return {"available": False, "hash_verified": False,
+                    "reason": "来源邮件哈希与登记不符"}
+        try:
+            from cater.app.mail.message import parse_mail
+
+            parsed = parse_mail(data)
+        except Exception as exc:
+            return {"available": False,
+                    "reason": f"来源邮件解析失败：{type(exc).__name__}: {exc}"}
+        table_index = source.get("table_index")
+        row_index = source.get("row")
+        kind = str(source.get("type") or "")
+        if row_index is None:
+            return {"available": False,
+                    "message_id": message_id,
+                    "reason": ("来源只记录 message_id/表级定位，没有可核对的"
+                               "表格行/文本行；不足以宣称完整来源证据")}
+        parsed_rows = []
+        excerpt = ""
+        try:
+            if kind == "mail_html":
+                from cater.core.parsing.mail_html import parse_mail_html
+
+                result = parse_mail_html(
+                    parsed.html_body, message_id, require_mso=False)
+                parsed_rows = list(result.rows or [])
+                excerpt = _clip_text(parsed.text_body or "")
+            elif kind == "mail_text":
+                from cater.core.parsing.mail_html import parse_mail_text
+
+                result = parse_mail_text(
+                    parsed.text_body, message_id, require_mso=False)
+                parsed_rows = list(result.rows or [])
+                excerpt = _clip_text(parsed.text_body or "")
+            else:
+                excerpt = _clip_text(parsed.text_body or "")
+        except Exception as exc:
+            return {"available": False,
+                    "reason": f"邮件表格解析失败：{type(exc).__name__}: {exc}"}
+        matched = None
+        for item in parsed_rows:
+            src = item.source
+            if table_index is not None and (
+                    src.table_index is None
+                    or int(src.table_index) != int(table_index)):
+                continue
+            if row_index is not None and (
+                    src.row is None or int(src.row) != int(row_index)):
+                continue
+            matched = item
+            break
+        if matched is None:
+            if row_index is not None and excerpt:
+                lines = [line for line in excerpt.splitlines() if line.strip()]
+                offset = int(row_index) - 1
+                raw_line = lines[offset] if 0 <= offset < len(lines) else ""
+                if raw_line:
+                    return {
+                        "available": True,
+                        "message_id": message_id,
+                        "subject": mail.get("subject"),
+                        "sender": mail.get("sender"),
+                        "table_index": table_index,
+                        "row": row_index,
+                        "fields": {},
+                        "raw_line": _clip_text(raw_line),
+                        "raw_sha256": digest,
+                        "hash_verified": True,
+                        "reason": "已解析出原始文本行；未建立结构化字段映射",
+                    }
+            return {"available": False,
+                    "reason": "邮件表格/文本行未保留或无法定位（partial）"}
+        fields = {
+            str(name): _clip_text(value, 500)
+            for name, value in (matched.fields or {}).items()
+            if value not in (None, "")
+        }
+        if not fields:
+            return {"available": False,
+                    "reason": "邮件行没有可展示的原始字段值（partial）"}
+        return {
+            "available": True,
+            "message_id": message_id,
+            "subject": mail.get("subject"),
+            "sender": mail.get("sender"),
+            "table_index": table_index if table_index is not None
+            else matched.source.table_index,
+            "row": row_index if row_index is not None else matched.source.row,
+            "fields": fields,
+            "raw_sha256": digest,
+            "hash_verified": True,
+            "excerpt": excerpt,
+            "reason": None,
+        }
+
+    def _reference_lookup(self, task: dict, version: int,
+                          reference: Any,
+                          *, run: Optional[dict] = None) -> dict:
+        """在不可变 reference snapshot 中定位实际 model/scope 行与值。"""
+        if not isinstance(reference, dict):
+            return {"available": False,
+                    "reason": "参考选择未结构登记（历史产物 partial）"}
+        if run is not None:
+            raw_path = str(run.get("reference_path") or "")
+            recorded_sha = str(run.get("reference_sha256") or "")
+            version_label = run.get("reference_version")
+        else:
+            raw_path = str(
+                Path(self.config.tasks_dir) / str(task["id"])
+                / f"v{version}" / "references.json")
+            recorded_sha = ""
+            version_label = task.get("config_version")
+        root = Path(self.config.paths.runtime_dir).resolve()
+        try:
+            resolved = Path(raw_path).resolve()
+        except OSError:
+            return {"available": False, "reason": "参考快照路径不可解析"}
+        if not is_within(resolved, root):
+            return {"available": False, "reason": "参考快照路径越界"}
+        if not resolved.is_file():
+            return {"available": False,
+                    "reason": "该版本未保存参考快照（历史/旧格式）"}
+        try:
+            digest = sha256_file(resolved)
+        except OSError as exc:
+            return {"available": False, "reason": f"参考快照不可读：{exc}"}
+        if recorded_sha and digest != recorded_sha:
+            return {"available": False,
+                    "reason": "参考快照字节哈希与运行登记不符（tampered）"}
+        try:
+            data = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {"available": False, "reason": f"参考快照不可读：{exc}"}
+        machines = data.get("machines") if isinstance(data, dict) else None
+        if not isinstance(machines, list):
+            return {"available": False, "reason": "参考快照不含 machines 列表"}
+        model = str(reference.get("model") or "").strip().casefold()
+        scope = str(reference.get("destination_scope") or "").strip().casefold()
+        field = str(reference.get("field") or "").strip()
+        if not model or not field:
+            return {"available": False,
+                    "reason": "参考选择缺少 model/field 标识"}
+        matches = []
+        for index, row in enumerate(machines):
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("model") or "").strip().casefold() != model:
+                continue
+            row_scope = str(row.get("destination_scope") or "").strip().casefold()
+            if scope and row_scope and row_scope != scope:
+                continue
+            matches.append((index, row))
+        if len(matches) != 1:
+            return {"available": False,
+                    "reason": ("参考快照中匹配行不唯一，拒绝任取"
+                               if matches else "参考快照中没有匹配的模型行")}
+        row_index, row = matches[0]
+        actual = row.get(field)
+        recorded_value = reference.get("value")
+        matches_value = (actual is not None
+                         and str(actual) == str(recorded_value))
+        return {
+            "available": True,
+            "sha256": digest,
+            "recorded_sha256": recorded_sha or None,
+            "hash_verified": (digest == recorded_sha) if recorded_sha else None,
+            "snapshot_version": version_label,
+            "row_index": row_index,
+            "record_key": row.get("model"),
+            "model": row.get("model"),
+            "destination_scope": row.get("destination_scope"),
+            "field": field,
+            "value": _display_value(actual),
+            "recorded_value": _display_value(recorded_value),
+            "value_matches": matches_value,
+            "row": _bounded(row),
+            "note": ("参考机型库逐版本不可变快照；当前数据库后续编辑不改变"
+                     "本版本" if run is None else
+                     "离线运行保留的参考快照字节，按登记哈希复核"),
+        }
+
     def _source_chain(self, task: dict, version: int, link: Optional[dict],
-                      snapshot: dict, source: Any) -> dict:
+                      snapshot: dict, source: Any,
+                      *, expected_value: Any = None,
+                      run: Optional[dict] = None) -> dict:
         if not isinstance(source, dict):
             return {"available": False, "reason": "字段来源未记录"}
         kind = str(source.get("type") or "unknown")
@@ -670,67 +1055,143 @@ class ReviewTraceService:
             "file": None,
             "cell": None,
             "reference": None,
+            "mail": None,
+            "inputs": [],
+            "operation": source.get("operation")
+            if isinstance(source.get("operation"), dict) else None,
+            "structured": False,
             "reason": None,
         }
+        raw_inputs = source.get("inputs") or []
+        for entry in raw_inputs[:32]:
+            if not isinstance(entry, dict):
+                continue
+            item = {
+                "name": entry.get("name"),
+                "value": _display_value(entry.get("value")),
+                "unit": entry.get("unit"),
+                "source": _bounded(entry.get("source")),
+            }
+            src = entry.get("source")
+            if isinstance(src, dict):
+                item.update(self._cell_evidence(
+                    task, version, link, snapshot, src))
+            else:
+                item["available"] = False
+                item["reason"] = "structured input 缺少 source"
+            result["inputs"].append(item)
+
         filename = str(source.get("filename") or "").strip()
         sheet = str(source.get("sheet") or "").strip()
         cell = str(source.get("cell") or "").strip()
-        if filename:
-            located = self._locate_source_file(
-                task, version, link, snapshot, filename)
-            file_info = {
-                key: value for key, value in located.items()
-                if key != "path"
-            }
-            result["file"] = file_info
-            if located.get("available"):
-                if sheet and cell:
+        if result["operation"] and not result["inputs"]:
+            result["reason"] = "操作/计算登记缺少结构化 inputs（partial）"
+            return result
+        if kind == "computed":
+            if not result["inputs"] or not result["operation"]:
+                result["reason"] = ("计算输入/操作未结构登记（历史产物 "
+                                    "partial；detail 文本不是事实证据）")
+                return result
+            missing = [
+                item.get("name") for item in result["inputs"]
+                if not item.get("available")
+            ]
+            if missing:
+                result["reason"] = (
+                    "结构化计算输入证据缺失：" + "、".join(
+                        str(item) for item in missing))
+                return result
+            # anchor cell 可选：仅作为附加证据，不要求它非空。
+            if filename and sheet and cell:
+                located = self._locate_source_file(
+                    task, version, link, snapshot, filename)
+                result["file"] = {
+                    key: value for key, value in located.items()
+                    if key != "path"
+                }
+                if located.get("available"):
                     try:
                         result["cell"] = self._read_workbook_cell(
                             located["path"], sheet, cell)
-                        result["available"] = True
                     except TraceError as exc:
                         result["reason"] = str(exc)
-                else:
-                    result["available"] = True
-                    result["reason"] = "来源记录到文件但未记录精确 sheet/cell"
-            else:
-                result["reason"] = located.get("reason")
-        elif kind in {"fixed", "user_input", "reference", "computed"}:
-            # 这些来源没有单一原始单元格可读：如实展示处理期记录的业务
-            # 说明/计算式，并标记为"非单元格来源"（不猜测定位）。
-            result["available"] = bool(locator.get("detail"))
-            result["reason"] = None if result["available"] else "来源未记录说明"
-            if kind == "reference":
-                result["reference"] = self._reference_context(task, version)
-        elif kind in {"mail_html", "mail_text"}:
+                        return result
+            result["structured"] = True
             result["available"] = True
-            result["reason"] = "正文来源：记录表格/行定位，原始邮件未在本页展开"
-        else:
-            result["reason"] = "未知来源类型，无可靠定位"
-        return result
+            return result
 
-    def _reference_context(self, task: dict, version: int) -> dict:
-        version_dir = Path(self.config.tasks_dir) / str(task["id"]) / str(version)
-        references_path = version_dir / "references.json"
-        if not is_within(references_path, Path(self.config.tasks_dir).resolve()):
-            return {"available": False, "reason": "参考快照路径越界"}
-        if not references_path.is_file():
-            return {"available": False,
-                    "reason": "该版本未保存参考快照（历史/旧格式）"}
-        try:
-            digest = sha256_file(references_path)
-            data = json.loads(references_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            return {"available": False, "reason": f"参考快照不可读：{exc}"}
-        machines = data.get("machines") if isinstance(data, dict) else None
-        return {
-            "available": True,
-            "sha256": digest,
-            "machine_count": len(machines) if isinstance(machines, list) else None,
-            "recorded_version": task.get("config_version"),
-            "note": "参考机型库逐版本快照；当前数据库后续编辑不改变本版本",
-        }
+        if kind == "merged":
+            merged = source.get("merged_sources") or []
+            if not merged:
+                result["reason"] = ("合并来源未结构化登记（历史产物 "
+                                    "partial；detail 文本不是来源事实）")
+                return result
+            subchains = []
+            for item in merged[:32]:
+                subchains.append(self._source_chain(
+                    task, version, link, snapshot, item,
+                    expected_value=expected_value, run=run))
+            result["merged"] = subchains
+            result["available"] = all(
+                item.get("available") for item in subchains)
+            if not result["available"]:
+                result["reason"] = "合并来源中有证据不可用"
+            return result
+
+        if kind == "reference":
+            lookup = self._reference_lookup(
+                task, version, source.get("reference"), run=run)
+            result["reference"] = lookup
+            result["available"] = bool(
+                lookup.get("available") and lookup.get("value_matches"))
+            if not lookup.get("available"):
+                result["reason"] = lookup.get("reason")
+            elif not lookup.get("value_matches"):
+                result["reason"] = "参考快照中的实际值与 provenance 登记不一致"
+            return result
+
+        if kind in {"mail_html", "mail_text"}:
+            mail = self._mail_evidence(task, version, source)
+            result["mail"] = mail
+            result["available"] = bool(mail.get("available"))
+            if not result["available"]:
+                result["reason"] = mail.get("reason")
+            return result
+
+        if filename:
+            located = self._locate_source_file(
+                task, version, link, snapshot, filename)
+            result["file"] = {
+                key: value for key, value in located.items()
+                if key != "path"
+            }
+            if not located.get("available"):
+                result["reason"] = located.get("reason")
+                return result
+            if not (sheet and cell):
+                result["reason"] = "来源记录到文件但未记录精确 sheet/cell"
+                return result
+            try:
+                result["cell"] = self._read_workbook_cell(
+                    located["path"], sheet, cell)
+            except TraceError as exc:
+                result["reason"] = str(exc)
+                return result
+            raw = result["cell"].get("raw")
+            if raw in (None, "") and expected_value not in (None, ""):
+                result["reason"] = ("原始单元格为空，与登记的字段值不一致"
+                                    "（不把空锚点当来源证据）")
+                return result
+            result["available"] = True
+            return result
+
+        if kind in {"fixed", "user_input"}:
+            result["available"] = bool(locator.get("detail"))
+            if not result["available"]:
+                result["reason"] = "固定/用户来源未记录业务说明"
+            return result
+        result["reason"] = "未知来源类型，无可靠定位"
+        return result
 
     # ------------------------------------------------------------------
     # checks / approvals
@@ -868,33 +1329,36 @@ class ReviewTraceService:
                 return _bounded(item)
         return None
 
-    @staticmethod
-    def _field_provenance(rows: list[dict], spec: Any,
-                          field: str) -> Optional[dict]:
-        alias = _FIELD_ALIASES.get(spec.key, {}).get(field, field) \
-            if spec is not None else field
-        for row in rows:
-            if str(row.get("field") or "") == alias:
-                return row
-        for row in rows:
-            if str(row.get("field") or "") == field:
-                return row
-        return None
-
     def _field_chain(self, task: dict, version: int, link: Optional[dict],
                      snapshot: dict, artifact: Optional[dict],
                      record_key: str, field: str,
                      output_value: Any, output_cell: Optional[str],
                      grid: Optional[dict], normalization: Optional[dict],
                      row_index: Optional[int] = None,
-                     include_record_fields: bool = True) -> dict:
-        rows = self._provenance_rows(task, version, record_key, row_index)
+                     include_record_fields: bool = True,
+                     compare_output: bool = True,
+                     run: Optional[dict] = None,
+                     provenance_rows: Optional[list] = None) -> dict:
+        if provenance_rows is None:
+            rows = self._provenance_rows(task, version, record_key, row_index)
+        else:
+            rows = [
+                row for row in provenance_rows
+                if str(row.get("record_key") or "") == record_key
+            ]
+            if row_index is not None:
+                exact = [row for row in rows
+                         if row.get("row_index") == row_index]
+                if exact:
+                    rows = exact
         spec = grid["spec"] if grid else None
         alias = _FIELD_ALIASES.get(spec.key, {}).get(field, field) \
             if spec is not None else field
-        matching = [
+        exact = [row for row in rows
+                 if str(row.get("field") or "") == field]
+        matching = exact or [
             row for row in rows
-            if str(row.get("field") or "") in {alias, field}
+            if str(row.get("field") or "") == alias
         ]
         ambiguous = len(matching) > 1
         provenance = matching[0] if matching else None
@@ -903,13 +1367,21 @@ class ReviewTraceService:
         if provenance is not None:
             standard_value = provenance.get("value")
             source = self._source_chain(
-                task, version, link, snapshot, provenance.get("source_ref"))
+                task, version, link, snapshot, provenance.get("source_ref"),
+                expected_value=provenance.get("value"), run=run)
         expected_value = standard_value
         normalized = False
         if normalization is not None and normalization.get("after") is not None:
             expected_value = normalization.get("after")
             normalized = True
-        if provenance is None:
+        if ambiguous:
+            matches = None
+            match_note = ("同一记录键在历史来源中有多行且缺 row_index："
+                          "无法在不猜测的前提下做值比对（partial）")
+        elif not compare_output:
+            matches = None
+            match_note = "该字段没有出现在所查询产物的模板列中（N/A，不构成值比对）"
+        elif provenance is None:
             matches = None
             match_note = "该输出字段没有处理期字段来源记录"
         elif output_value in (None, "") and expected_value in (None, ""):
@@ -931,6 +1403,7 @@ class ReviewTraceService:
             "standard_value": _display_value(standard_value),
             "expected_value": _display_value(expected_value),
             "matches_output": matches,
+            "output_not_applicable": not compare_output,
             "match_note": match_note,
             "normalization": normalization,
             "ambiguous_provenance": ambiguous,
@@ -960,6 +1433,11 @@ class ReviewTraceService:
                     f"字段 {chain.get('field')} 存在多个同键来源行："
                     "历史数据缺行号，无法在不猜测的前提下唯一定位")
             source = chain.get("source") or {}
+            if source and not source.get("available") \
+                    and source.get("reason"):
+                warnings.append(
+                    f"字段 {chain.get('field')} 来源不完整："
+                    f"{source.get('reason')}")
             file_info = source.get("file") or {}
             if file_info and file_info.get("available") is False:
                 warnings.append(
@@ -978,7 +1456,8 @@ class ReviewTraceService:
     def _completeness(self, snapshot: dict, mapping: Optional[dict],
                       chains: list[dict], template: Optional[dict],
                       artifact: Optional[dict],
-                      batch_bound: bool, *, grid: Optional[dict] = None) -> dict:
+                      batch_bound: bool, *, grid: Optional[dict] = None,
+                      grids: Optional[list] = None) -> dict:
         missing: list[str] = []
         not_applicable: list[str] = []
         if batch_bound:
@@ -998,23 +1477,34 @@ class ReviewTraceService:
             missing.append("标准值来源记录")
         for chain in chains:
             if chain.get("ambiguous_provenance"):
-                warnings.append(
-                    f"字段 {chain.get('field')} 存在多个同键来源行："
-                    "历史数据缺行号，无法在不猜测的前提下唯一定位")
+                missing.append(
+                    f"同键来源行唯一性（{chain.get('field')}，历史缺 row_index）")
             source = chain.get("source") or {}
             if not source.get("available"):
                 missing.append(f"来源证据（{chain.get('field')}）")
                 break
         if template is None:
             missing.append("模板契约")
+        elif not template.get("available"):
+            missing.append("模板契约（标签未验证/不可用）")
+        elif template.get("verified") is not True:
+            missing.append("模板可信校验（历史未验证）")
         elif not template.get("recorded_sha256"):
             missing.append("模板哈希（历史产物未登记）")
+        output_na = sorted({
+            str(chain.get("field")) for chain in chains
+            if chain.get("output_not_applicable")
+        })
+        if output_na:
+            not_applicable.append("输出列（" + "、".join(output_na) + "）")
         warnings = self._warnings(grid, snapshot, chains, template)
+        effective_grids = list(grids or ([] if grid is None else [grid]))
         # 区分“完整性被破坏/值不一致”（untrusted）与“历史数据本来没记录
         # 或被清理”（partial）。缺文件不等于被篡改，不能夸大成不可信。
         untrusted = False
-        if grid is not None and not grid["integrity"].get("ok"):
-            untrusted = True
+        for candidate_grid in effective_grids:
+            if not candidate_grid["integrity"].get("ok"):
+                untrusted = True
         if snapshot.get("applicable") and not snapshot.get("ok"):
             untrusted = True
         if template is not None and template.get("hash_match") is False:
@@ -1022,9 +1512,22 @@ class ReviewTraceService:
         for chain in chains:
             if chain.get("matches_output") is False:
                 untrusted = True
-            file_info = (chain.get("source") or {}).get("file") or {}
+            source = chain.get("source") or {}
+            file_info = source.get("file") or {}
             if file_info.get("hash_verified") is False:
                 untrusted = True
+            reference = source.get("reference") or {}
+            if reference.get("hash_verified") is False \
+                    or reference.get("available") and \
+                    reference.get("value_matches") is False:
+                untrusted = True
+            mail = source.get("mail") or {}
+            if mail.get("hash_verified") is False:
+                untrusted = True
+            for merged in source.get("merged") or []:
+                merged_file = (merged.get("file") or {})
+                if merged_file and merged_file.get("hash_verified") is False:
+                    untrusted = True
         if untrusted:
             status = "untrusted"
         elif missing:
@@ -1046,11 +1549,139 @@ class ReviewTraceService:
         }
 
     # ------------------------------------------------------------------
+    # 离线运行（未发布）查询
+    # ------------------------------------------------------------------
+    def _offline_run_summaries(self, task_id: str, version: int) -> list[dict]:
+        if self.offline_trace is None:
+            return []
+        summaries = []
+        for run in self.offline_trace.list_runs(task_id, version):
+            artifacts = []
+            for artifact in self.offline_trace.artifacts(str(run["id"])):
+                info = self._template_info({
+                    "template_key": artifact.get("template_key"),
+                    "template_sha256": artifact.get("template_sha256"),
+                    "template_verified": artifact.get("template_verified"),
+                    "template_error": artifact.get("template_error"),
+                    "filename": artifact.get("filename"),
+                })
+                artifacts.append({
+                    "key": artifact.get("artifact_key"),
+                    "filename": artifact.get("filename"),
+                    "sha256": artifact.get("sha256"),
+                    "size_bytes": artifact.get("size_bytes"),
+                    "template": info,
+                })
+            item = dict(run)
+            item["artifacts"] = artifacts
+            item["integrity_ok"] = None
+            item["integrity_error"] = None
+            item["publication_status"] = "offline_unreleased"
+            item["publication_label"] = OFFLINE_LABEL
+            summaries.append(item)
+        return summaries
+
+    def _offline_run(self, task_id: str, version: int,
+                     run_id: str) -> dict:
+        if self.offline_trace is None:
+            raise KeyError(run_id)
+        run = self.offline_trace.get_run(
+            run_id, task_id=str(task_id), version=int(version))
+        if not run.get("integrity_ok"):
+            raise TraceError(
+                "离线运行 manifest/文件复核失败："
+                + str(run.get("integrity_error") or "不可信"))
+        if run.get("_verified"):
+            run["reference_path"] = str(
+                run["_verified"].get("reference_path") or "")
+        run["publication_status"] = "offline_unreleased"
+        run["publication_label"] = OFFLINE_LABEL
+        return run
+
+    def _offline_artifact(self, run: dict, artifact_key: str) -> dict:
+        return self.offline_trace.artifact_for_trace(run, artifact_key)
+
+    @staticmethod
+    def _offline_checks(run: dict, *, record_key: Optional[str] = None,
+                        field: Optional[str] = None) -> dict:
+        issues = []
+        for issue in (run.get("issues") or []):
+            if not isinstance(issue, dict):
+                continue
+            if record_key and str(issue.get("record_key") or "") not in {
+                    "", record_key}:
+                continue
+            if field and issue.get("field"):
+                fields = {
+                    part.strip() for part in str(issue["field"]).split(",")
+                    if part.strip()
+                }
+                if field not in fields:
+                    continue
+            issues.append(_bounded(issue))
+            if len(issues) >= TRACE_MAX_CHECKS:
+                break
+        layout = run.get("layout") if isinstance(run.get("layout"), dict) else {}
+        confirmation = layout.get("mapping_confirmation") or {}
+        return {
+            "issues": issues,
+            "issue_count": len(issues),
+            "blocking_count": sum(1 for item in issues if item.get("blocking")),
+            "layout_checks": _bounded(layout.get("checks") or []),
+            "execution_checks": _bounded(
+                confirmation.get("effective_checks") or []),
+            "mapping_confirmation": _bounded(confirmation),
+            "layout_fingerprint": layout.get("fingerprint"),
+            "source": "offline_run",
+        }
+
+    @staticmethod
+    def _offline_run_public(run: dict) -> dict:
+        return {
+            "id": run.get("id"),
+            "task_id": run.get("task_id"),
+            "task_version": run.get("task_version"),
+            "batch_id": run.get("batch_id"),
+            "plan_id": run.get("plan_id"),
+            "candidate_key": run.get("candidate_key"),
+            "status": run.get("status"),
+            "kind": run.get("kind"),
+            "created_by": run.get("created_by"),
+            "created_at": run.get("created_at"),
+            "snapshot_hash": run.get("snapshot_hash"),
+            "destination": _bounded(run.get("destination")),
+            "reference_version": run.get("reference_version"),
+            "reference_sha256": run.get("reference_sha256"),
+            "state_unchanged": run.get("state_unchanged"),
+            "integrity_ok": run.get("integrity_ok"),
+            "integrity_error": run.get("integrity_error"),
+            "publication_status": "offline_unreleased",
+            "publication_label": OFFLINE_LABEL,
+            "artifacts": [
+                {"key": item.get("artifact_key"),
+                 "filename": item.get("filename"),
+                 "sha256": item.get("sha256"),
+                 "size_bytes": item.get("size_bytes"),
+                 "template_key": item.get("template_key"),
+                 "template_sha256": item.get("template_sha256"),
+                 "template_verified": item.get("template_verified")}
+                for item in (run.get("artifacts") or [])
+            ],
+        }
+
+    # ------------------------------------------------------------------
     # 公开追溯查询
     # ------------------------------------------------------------------
     def task_overview(self, task_id: str, version: Any = None) -> dict:
         task = self._task(task_id)
         selected = self._version(task, version)
+        known_versions = {
+            int(row["version"]) for row in self.db.fetchall(
+                "SELECT version FROM task_versions WHERE task_id = ?",
+                (str(task["id"]),))
+        }
+        if selected not in known_versions:
+            raise TraceVersionError(f"任务没有 v{selected} 历史版本")
         link = self._batch_link(str(task["id"]))
         snapshot = self._snapshot_info(str(task["id"]), link)
         mapping = self._snapshot_mapping(str(task["id"]), snapshot)
@@ -1064,10 +1695,17 @@ class ReviewTraceService:
                 "template": self._template_info(artifact),
             })
         provenance = self.tasks.provenance(str(task["id"]), selected)
+        offline_runs = self._offline_run_summaries(str(task["id"]), selected)
         record_keys = sorted({
             str(item.get("record_key")) for item in provenance
             if item.get("record_key")
         })
+        if not record_keys:
+            for run in offline_runs:
+                for item in self.offline_trace.provenance(str(run["id"])):
+                    key = str(item.get("record_key") or "")
+                    if key and key not in record_keys:
+                        record_keys.append(key)
         jobs = self.model_jobs.list_jobs(task_id=str(task["id"]), limit=100)
         if link:
             jobs += [
@@ -1090,8 +1728,9 @@ class ReviewTraceService:
                          if key != "payload"},
             "mapping": mapping,
             "artifacts": artifacts,
-            "record_keys": record_keys[:TRACE_MAX_RECORD_FIELDS],
+            "record_keys": sorted(record_keys)[:TRACE_MAX_RECORD_FIELDS],
             "provenance_count": len(provenance),
+            "offline_runs": offline_runs,
             "jobs": [self._job_public(job)
                      for job in sorted(deduped_jobs.values(),
                                        key=lambda item: item["created_at"])],
@@ -1100,10 +1739,33 @@ class ReviewTraceService:
         }
 
     def trace_cell(self, task_id: str, artifact_id: Any, cell: str,
-                   sheet: Optional[str] = None) -> dict:
+                   sheet: Optional[str] = None,
+                   version: Optional[int] = None,
+                   *, offline_run_id: Optional[str] = None,
+                   artifact_key: Optional[str] = None) -> dict:
         task = self._task(task_id)
-        artifact = self._artifact(str(task["id"]), artifact_id)
-        version = int(artifact["version"])
+        offline_run = None
+        provenance_rows = None
+        if offline_run_id:
+            if not artifact_key:
+                raise TraceError("离线运行追溯必须同时指定 artifact key")
+            selected_version = int(
+                version if version is not None else task["version"])
+            offline_run = self._offline_run(
+                str(task["id"]), selected_version, str(offline_run_id))
+            artifact = self._offline_artifact(offline_run, str(artifact_key))
+            version = int(offline_run["task_version"])
+            provenance_rows = offline_run.get("provenance") or []
+        else:
+            if artifact_id is None:
+                raise KeyError(artifact_id)
+            artifact = self._artifact(str(task["id"]), artifact_id)
+        artifact_version = int(artifact["version"])
+        if version is not None and int(version) != artifact_version:
+            raise TraceVersionError(
+                f"artifact 属于 v{artifact_version}，与请求的 v{int(version)} "
+                "不匹配：历史追溯不会回落或展示其他版本")
+        version = artifact_version
         grid = self._output_grid(artifact)
         spec = grid["spec"]
         if sheet and str(sheet).strip() != spec.sheet_name:
@@ -1137,12 +1799,17 @@ class ReviewTraceService:
         chain = self._field_chain(
             task, version, link, snapshot, artifact, record_key, field,
             output_value, f"{column}{row_number}", grid, normalization,
-            row_index=row_index)
+            row_index=row_index, run=offline_run,
+            provenance_rows=provenance_rows)
         template = self._template_info(artifact)
         completeness = self._completeness(
             snapshot, mapping, [chain], template, artifact, bool(link),
             grid=grid)
-        return {
+        checks = (self._offline_checks(
+            offline_run, record_key=record_key, field=field)
+            if offline_run is not None else
+            self._checks(task, version, record_key=record_key, field=field))
+        result = {
             "kind": "cell",
             "task": task,
             "version": version,
@@ -1156,8 +1823,7 @@ class ReviewTraceService:
             "output_value": _display_value(output_value),
             "chain": chain,
             "mapping": mapping,
-            "checks": self._checks(task, version,
-                                   record_key=record_key, field=field),
+            "checks": checks,
             "approvals": self._approvals(task, link, snapshot),
             "snapshot": {key: value for key, value in snapshot.items()
                          if key != "payload"},
@@ -1165,10 +1831,19 @@ class ReviewTraceService:
             "completeness": completeness,
             "warnings": self._warnings(grid, snapshot, [chain], template),
             "ai_mode": self._mode(),
+            "offline_run": self._offline_run_public(offline_run)
+            if offline_run is not None else None,
+            "publication_status": ("offline_unreleased"
+                                   if offline_run is not None else "task"),
         }
+        if offline_run is not None:
+            result["offline_artifact_key"] = artifact.get("artifact_key")
+        return result
 
     def trace_record(self, task_id: str, record_key: str,
-                     field: Optional[str] = None) -> dict:
+                     field: Optional[str] = None,
+                     version: Optional[int] = None,
+                     *, offline_run_id: Optional[str] = None) -> dict:
         task = self._task(task_id)
         key_text = str(record_key or "").strip()
         if not key_text or len(key_text) > 200:
@@ -1176,12 +1851,43 @@ class ReviewTraceService:
         field_text = str(field or "").strip()
         if len(field_text) > 100:
             raise TraceError("field 过长")
-        version = int(task["version"])
+        version = int(version if version is not None else task["version"])
+        known_versions = {
+            int(row["version"]) for row in self.db.fetchall(
+                "SELECT version FROM task_versions WHERE task_id = ?",
+                (str(task["id"]),))
+        }
+        if version not in known_versions:
+            raise TraceVersionError(f"任务没有 v{version} 历史版本")
+
+        offline_run = None
         provenance_rows = self._provenance_rows(task, version, key_text)
-        link = self._batch_link(str(task["id"]))
-        snapshot = self._snapshot_info(str(task["id"]), link)
-        mapping = self._snapshot_mapping(str(task["id"]), snapshot)
         artifacts = self.tasks.artifacts(str(task["id"]), version)
+        if offline_run_id:
+            offline_run = self._offline_run(
+                str(task["id"]), version, str(offline_run_id))
+            if int(offline_run["task_version"]) != version:
+                raise TraceVersionError("离线运行版本与请求版本不匹配")
+            provenance_rows = offline_run.get("provenance") or []
+            artifacts = [
+                self._offline_artifact(offline_run, str(item["artifact_key"]))
+                for item in (offline_run.get("artifacts") or [])
+            ]
+        elif not artifacts and not provenance_rows:
+            # 已确认批次子任务没有 task_artifacts；只有显式登记的离线运行
+            # 才提供输出追溯。默认取该版本最新一次离线运行（仍是未发布）。
+            runs = (self.offline_trace.list_runs(str(task["id"]), version)
+                    if self.offline_trace is not None else [])
+            if runs:
+                offline_run = self._offline_run(
+                    str(task["id"]), version, str(runs[0]["id"]))
+                provenance_rows = offline_run.get("provenance") or []
+                artifacts = [
+                    self._offline_artifact(offline_run,
+                                           str(item["artifact_key"]))
+                    for item in (offline_run.get("artifacts") or [])
+                ]
+
         grids: list[dict] = []
         for artifact in artifacts:
             if self._spec(artifact) is None:
@@ -1195,14 +1901,13 @@ class ReviewTraceService:
         if not provenance_rows and not grids:
             raise KeyError(record_key)
 
-        # 输出行身份：优先使用 provenance.row_index（P4 起）；历史行
-        # 没有 row_index 时退化为按记录键展示并显式标注歧义。
         targets: list[dict] = []
         seen_rows: set[tuple] = set()
         for grid in grids:
             for row_number in grid["row_by_key"].get(key_text, []):
                 row_index = row_number - int(grid["spec"].data_start_row)
-                marker = (grid["artifact"]["id"], row_number)
+                marker = (grid["artifact"].get("id"),
+                          grid["artifact"].get("artifact_key"), row_number)
                 if marker in seen_rows:
                     continue
                 seen_rows.add(marker)
@@ -1217,6 +1922,13 @@ class ReviewTraceService:
                 targets.append({"grid": None, "row": None,
                                 "row_index": row_index})
 
+        grid_fields: dict[int, dict[str, str]] = {}
+        for grid in grids:
+            grid_fields[id(grid)] = {
+                field_name: letter
+                for letter, field_name in grid["spec"].columns
+            }
+
         fields: list[str] = []
         seen_fields: set[str] = set()
         if field_text:
@@ -1227,51 +1939,85 @@ class ReviewTraceService:
                 if name and name not in seen_fields:
                     seen_fields.add(name)
                     fields.append(name)
-            for target in targets:
-                grid = target["grid"]
-                if grid is None:
-                    continue
+            for grid in grids:
                 for _, field_name in grid["spec"].columns:
                     if field_name not in seen_fields:
                         seen_fields.add(field_name)
                         fields.append(field_name)
             fields = fields[:TRACE_MAX_RECORD_FIELDS]
 
-        task_layout = self.tasks.layout(str(task["id"]), version) or {}
+        if offline_run is not None:
+            task_layout = offline_run.get("layout") or {}
+        else:
+            task_layout = self.tasks.layout(str(task["id"]), version) or {}
         task_for_norm = {**task, "_layout": task_layout}
+        link = self._batch_link(str(task["id"]))
+        snapshot = self._snapshot_info(str(task["id"]), link)
         chains: list[dict] = []
-        for target in targets:
-            grid = target["grid"]
-            row_number = target["row"]
-            row_index = target["row_index"]
-            for field_name in fields:
-                normalization = self._normalization(
-                    task_for_norm, version, key_text, field_name)
-                output_value = None
-                output_cell = None
-                letter = None
-                if grid is not None:
-                    letter = next(
-                        (column for column, column_field
-                         in grid["spec"].columns
-                         if column_field == field_name), None)
-                    if row_number is not None and letter is not None:
-                        output_value = grid["rows"][row_number].get(field_name)
-                        output_cell = f"{letter}{row_number}"
+        for field_name in fields:
+            normalization = self._normalization(
+                task_for_norm, version, key_text, field_name)
+            matched = False
+            for target in targets:
+                grid = target["grid"]
+                row_number = target["row"]
+                row_index = target["row_index"]
+                if grid is None:
+                    continue
+                letter = grid_fields.get(id(grid), {}).get(field_name)
+                if letter is None:
+                    continue
+                matched = True
+                output_value = grid["rows"][row_number].get(field_name)
+                output_cell = f"{letter}{row_number}"
                 chain = self._field_chain(
-                    task, version, link, snapshot,
-                    grid["artifact"] if grid else None, key_text, field_name,
-                    output_value, output_cell, grid, normalization,
-                    row_index=row_index,
-                    include_record_fields=bool(field_text))
+                    task, version, link, snapshot, grid["artifact"],
+                    key_text, field_name, output_value, output_cell,
+                    grid, normalization, row_index=row_index,
+                    include_record_fields=bool(field_text),
+                    compare_output=True, run=offline_run,
+                    provenance_rows=provenance_rows)
                 chain["row_index"] = row_index
+                chain["artifact_id"] = grid["artifact"].get("id")
+                chain["offline_artifact_key"] = grid["artifact"].get(
+                    "artifact_key")
+                chains.append(chain)
+            if not matched:
+                row_index = targets[0]["row_index"] if targets else None
+                chain = self._field_chain(
+                    task, version, link, snapshot, None, key_text,
+                    field_name, None, None, None, normalization,
+                    row_index=row_index,
+                    include_record_fields=bool(field_text),
+                    compare_output=False, run=offline_run,
+                    provenance_rows=provenance_rows)
+                chain["row_index"] = row_index
+                chain["artifact_id"] = None
                 chains.append(chain)
 
-        template = self._template_info(grids[0]["artifact"]) if grids else None
+        mapping = self._snapshot_mapping(str(task["id"]), snapshot)
+        template_infos = [
+            self._template_info(grid["artifact"]) for grid in grids
+        ]
+        template = template_infos[0] if template_infos else None
+        warnings = self._warnings(None, snapshot, chains, template)
+        for grid in grids:
+            if not grid["integrity"].get("ok"):
+                warnings.append(grid["integrity"].get("error")
+                                or "产物哈希不一致")
+        for info in template_infos:
+            if info.get("hash_match") is False:
+                warnings.append(
+                    "当前模板字节与产物登记模板哈希不一致（模板已变更）")
+        checks = (self._offline_checks(
+            offline_run, record_key=key_text, field=field_text or None)
+            if offline_run is not None else
+            self._checks(task, version, record_key=key_text,
+                         field=field_text or None))
         completeness = self._completeness(
             snapshot, mapping, chains, template,
             grids[0]["artifact"] if grids else None, bool(link),
-            grid=grids[0] if grids else None)
+            grids=grids)
         return {
             "kind": "record",
             "task": task,
@@ -1286,18 +2032,20 @@ class ReviewTraceService:
                  "rows": grid["row_by_key"].get(key_text, [])}
                 for grid in grids
             ],
+            "templates": template_infos,
             "mapping": mapping,
-            "checks": self._checks(task, version,
-                                   record_key=key_text,
-                                   field=field_text or None),
+            "checks": checks,
             "approvals": self._approvals(task, link, snapshot),
             "snapshot": {key: value for key, value in snapshot.items()
                          if key != "payload"},
             "template": template,
             "completeness": completeness,
-            "warnings": self._warnings(
-                grids[0] if grids else None, snapshot, chains, template),
+            "warnings": warnings,
             "ai_mode": self._mode(),
+            "offline_run": self._offline_run_public(offline_run)
+            if offline_run is not None else None,
+            "publication_status": ("offline_unreleased"
+                                   if offline_run is not None else "task"),
         }
 
     # ------------------------------------------------------------------
@@ -1494,7 +2242,8 @@ class ReviewTraceService:
                 if str(job.get("candidate_key") or "") == candidate_key]
         proposals = [item for item in overview["proposals"]
                      if str(item.get("candidate_key") or "") == candidate_key]
-        issue_evidence = self._issue_evidence(batch_id, candidate)
+        issue_evidence = self._issue_evidence(
+            batch_id, candidate, str(plan["id"]))
         proposal_evidence: dict[str, list] = {}
         if resolved is not None:
             for proposal in proposals:
@@ -1503,6 +2252,12 @@ class ReviewTraceService:
                     continue
                 proposal_evidence[str(proposal["proposal_id"])] = \
                     self._proposal_evidence(proposal, resolved["bundle"])
+        adoption_previews: dict[str, dict] = {}
+        for proposal in proposals:
+            if proposal.get("status") == "pending":
+                adoption_previews[str(proposal["proposal_id"])] = \
+                    self._adoption_preview(
+                        batch_id, plan, candidate, proposal, resolved)
         return {
             "batch": overview["batch"],
             "plan": plan,
@@ -1515,17 +2270,142 @@ class ReviewTraceService:
                 plan, candidate, rule_status, jobs, proposals),
             "issue_evidence": issue_evidence,
             "proposal_evidence": proposal_evidence,
+            "adoption_previews": adoption_previews,
             "ai_mode": overview["ai_mode"],
             "bundle_error": error,
         }
 
-    def _batch_asset(self, batch_id: str, filename: str) -> Optional[dict]:
-        row = self.db.fetchone(
-            "SELECT * FROM batch_assets WHERE batch_id = ? AND filename = ?"
-            " ORDER BY id LIMIT 1", (batch_id, filename))
-        return dict(row) if row is not None else None
+    def _adoption_preview(self, batch_id: str, plan: dict,
+                          candidate: dict, proposal: dict,
+                          resolved: Optional[dict]) -> dict:
+        """用真实受限映射执行器/验证器投影“采用后”标准记录（只读）。
 
-    def _issue_evidence(self, batch_id: str, candidate: dict) -> list[dict]:
+        - 不 stage、不写 proposal、不建票、不改任务；
+        - trusted_scope 来自服务端当前候选授权，不接受调用方声明；
+        - 无效/旧方案/验证失败时只返回错误与 checks，绝不把投影值
+          展示成已批准/当前值；
+        - raw→value 与 source 逐字段列出，供人工看 adopt 前后差异。
+        """
+        base = {
+            "available": False,
+            "error": None,
+            "blocking_checks": [],
+            "validation": None,
+            "records": [],
+            "current": {
+                "label": "当前未采用映射：没有本票标准记录（仅候选原始证据）",
+                "facts": _bounded(candidate.get("facts") or {}),
+            },
+            "after": None,
+        }
+        if proposal.get("status") != "pending":
+            base["error"] = f"提案状态为 {proposal.get('status')}，不提供采用预览"
+            return base
+        if proposal.get("stale_plan"):
+            base["error"] = "提案绑定旧方案版本：不能预览为当前采用结果，请重新分析"
+            return base
+        if str(proposal.get("plan_id") or "") != str(plan.get("id") or ""):
+            base["error"] = "提案与当前查看方案不匹配：不提供采用预览"
+            return base
+        if resolved is None:
+            base["error"] = "当前候选证据不可用，无法执行受限映射预览"
+            return base
+        payload = proposal.get("payload") or {}
+        bundle = resolved["bundle"]
+        scope = resolved["scope"]
+        try:
+            from cater.core.mapping import (MappingRejectedError,
+                                            build_standard_records,
+                                            validate_mapping)
+
+            validation = validate_mapping(
+                bundle, payload, trusted_scope=scope).to_dict()
+            blocking = [
+                check for check in validation.get("checks") or []
+                if check.get("status") == "fail" and check.get("blocking")
+            ]
+            base["validation"] = {
+                "result_id": validation.get("result_id"),
+                "blocking": bool(validation.get("blocking")),
+                "checks": _bounded(validation.get("checks") or []),
+            }
+            base["blocking_checks"] = [
+                {"rule_id": check.get("rule_id"),
+                 "reason": check.get("reason"),
+                 "action": check.get("action")}
+                for check in blocking[:20]
+            ]
+            if blocking:
+                base["error"] = ("提案当前验证存在 blocking：不能显示为可"
+                                 "采用值（仅显示验证失败项）")
+                base["available"] = True
+                return base
+            adapter = build_standard_records(
+                bundle, payload, trusted_scope=scope)
+        except Exception as exc:
+            base["available"] = True
+            base["error"] = f"{type(exc).__name__}: {str(exc)[:400]}"
+            return base
+
+        records = []
+        unknown_fields: set[str] = set()
+        changed_total = 0
+        for record in (adapter.get("records") or [])[:50]:
+            fields = []
+            for name, item in sorted((record.get("fields") or {}).items()):
+                if not isinstance(item, dict):
+                    continue
+                raw = item.get("raw")
+                value = item.get("value")
+                sources = []
+                for source in item.get("sources") or []:
+                    if isinstance(source, dict):
+                        sources.append(_bounded(source))
+                changed = str(raw) != str(value) if raw is not None else False
+                if changed:
+                    changed_total += 1
+                if value in (None, ""):
+                    unknown_fields.add(name)
+                fields.append({
+                    "field": name,
+                    "raw_value": _display_value(raw),
+                    "proposed_value": _display_value(value),
+                    "changed": changed,
+                    "sources": sources,
+                })
+            records.append({
+                "record_key": record.get("record_key"),
+                "row_id": record.get("row_id"),
+                "fields": fields[:100],
+            })
+        derived = _bounded(adapter.get("fee_rows") or [])
+        base.update({
+            "available": True,
+            "error": None,
+            "validation": base["validation"],
+            "records": records,
+            "after": {
+                "label": (f"采用后预览（profile {adapter.get('adapter')}"
+                          f"@{adapter.get('adapter_version')}；仅预览，未写入）"),
+                "record_count": len(adapter.get("records") or []),
+                "changed_field_count": changed_total,
+                "unknown_fields": sorted(unknown_fields),
+                "fee_rows": derived,
+                "adapter_result_digest": None,
+                "mapping_digest": proposal.get("proposal_digest"),
+            },
+            "diff": {
+                "changed": changed_total,
+                "unknown_fields": sorted(unknown_fields),
+                "records": len(records),
+                "note": ("当前本票尚未采用映射，故“前值”为原始证据 raw；"
+                         "“后值”为受限适配器投影的标准值。未写入/未批准。"),
+            },
+        })
+        return base
+
+    def _issue_evidence(self, batch_id: str, candidate: dict,
+                        plan_id: str) -> list[dict]:
         seen: set[tuple] = set()
         result: list[dict] = []
         for issue in candidate.get("issues") or []:
@@ -1549,9 +2429,14 @@ class ReviewTraceService:
                     "error": None,
                 }
                 if filename:
-                    asset = self._batch_asset(batch_id, filename)
+                    resolved = self._resolve_candidate_asset(
+                        batch_id, plan_id, str(candidate.get("candidate_id")),
+                        filename)
+                    asset = resolved.get("asset") if resolved.get(
+                        "available") else None
                     if asset is None:
-                        item["error"] = "附件不在本批次资产中"
+                        item["error"] = resolved.get(
+                            "reason", "附件不属于本候选授权资产")
                     else:
                         item["file"] = {
                             "filename": asset.get("filename"),

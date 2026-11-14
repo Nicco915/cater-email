@@ -43,12 +43,90 @@
   {% if source.cell.formula %}<dt>缓存值</dt><dd>{{ source.cell.cached_value if source.cell.cache_present else '不可用（不冒充已计算）' }}</dd>{% endif %}
   {% if source.cell.note %}<dt>格式限制</dt><dd class="muted">{{ source.cell.note }}</dd>{% endif %}
   {% endif %}
-  {% if source.reference %}
+  {% if source.merged %}
+<h4>合并来源（逐项结构化定位）</h4>
+<table class="grid">
+  <thead><tr><th>#</th><th>类型</th><th>文件/行</th><th>原值/公式</th><th>状态</th></tr></thead>
+  <tbody>
+    {% for sub in source.merged %}
+    <tr>
+      <td>{{ loop.index }}</td><td>{{ sub.kind }}</td>
+      <td>{% if sub.locator.filename %}{{ sub.locator.filename }}{% endif %}
+        {% if sub.locator.sheet %} {{ sub.locator.sheet }}{% endif %}
+        {% if sub.locator.cell %}!{{ sub.locator.cell }}{% endif %}
+        {% if sub.locator.table_index %} 表{{ sub.locator.table_index }}行{{ sub.locator.row }}{% endif %}
+        {% if sub.locator.message_id %}<div class="muted mono">{{ sub.locator.message_id }}</div>{% endif %}</td>
+      <td>{% if sub.cell %}{{ sub.cell.raw }}{% if sub.cell.formula %} <span class="mono">{{ sub.cell.formula }}</span>{% endif %}
+        {% elif sub.mail and sub.mail.fields %}<pre>{{ sub.mail.fields | jsonpretty }}</pre>{% else %}-{% endif %}</td>
+      <td>{% if sub.available %}<span class="badge">ok</span>{% else %}<span class="badge warn">{{ sub.reason or '缺失' }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if source.reference %}
   <dt>参考快照</dt><dd>版本 v{{ source.reference.recorded_version }} · <span class="mono">{{ source.reference.sha256 }}</span>
     · 机型 {{ source.reference.machine_count }} · {{ source.reference.note }}</dd>
   {% endif %}
   {% if not source.available %}<dt>缺失原因</dt><dd class="badge warn">{{ source.reason }}</dd>{% endif %}
 </dl>
+{% if chain.output_not_applicable %}
+<div class="notice">该字段没有出现在所查询产物的模板列中：显示为 N/A，不进行 null/标准值比较，也不构成篡改。</div>
+{% endif %}
+{% if source.operation %}
+<h4>计算/规范化操作（版本化规则）</h4>
+<pre>{{ source.operation | jsonpretty }}</pre>
+{% endif %}
+{% if source.inputs %}
+<h4>结构化计算输入（逐项真实来源）</h4>
+<table class="grid">
+  <thead><tr><th>输入</th><th>值/单位</th><th>来源文件/哈希</th><th>单元格原值/公式/缓存</th><th>状态</th></tr></thead>
+  <tbody>
+    {% for item in source.inputs %}
+    <tr>
+      <td class="mono">{{ item.name }}</td>
+      <td class="pre">{{ item.value }}{% if item.unit %} {{ item.unit }}{% endif %}</td>
+      <td>{% if item.file %}{{ item.file.filename }}
+        <div class="muted mono">{{ (item.file.sha256 or '')[:20] }}…</div>
+        {% if item.file.hash_verified %}<span class="badge">哈希一致</span>{% elif item.file.hash_verified is sameas false %}<span class="badge warn">哈希不符</span>{% endif %}
+        {% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>{% if item.cell %}原值 {{ item.cell.raw }}（{{ item.cell.raw_type }}）
+          {% if item.cell.formula %}<div class="mono">公式 {{ item.cell.formula }}</div>
+          <div>缓存 {{ item.cell.cached_value if item.cell.cache_present else '不可用' }}</div>{% endif %}
+        {% else %}<span class="muted">-</span>{% endif %}</td>
+      <td>{% if item.available %}<span class="badge">ok</span>{% else %}<span class="badge warn">{{ item.reason or '缺失' }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if source.reference %}
+<h4>参考机型库选择（逐版本不可变快照）</h4>
+{% set ref = source.reference %}
+<dl class="facts">
+  <dt>快照</dt><dd>版本 {{ ref.snapshot_version or '-' }} · <span class="mono">{{ ref.sha256 or '-' }}</span>
+    {% if ref.recorded_sha256 %} · 运行登记 <span class="mono">{{ ref.recorded_sha256 }}</span>{% endif %}
+    {% if ref.hash_verified %}<span class="badge">哈希一致</span>{% elif ref.hash_verified is sameas false %}<span class="badge warn">哈希不符</span>{% endif %}</dd>
+  <dt>匹配行</dt><dd>row_index={{ ref.row_index if ref.row_index is not none else '-' }} · model={{ ref.model or '-' }} · scope={{ ref.destination_scope or '-' }}</dd>
+  <dt>字段/值</dt><dd>{{ ref.field or '-' }} = {{ ref.value }}{% if ref.value_matches %}<span class="badge">与 provenance 一致</span>{% else %}<span class="badge warn">与 provenance 不一致</span>{% endif %}</dd>
+  {% if not ref.available %}<dt>失败原因</dt><dd class="badge warn">{{ ref.reason }}</dd>{% endif %}
+  <dt>说明</dt><dd class="muted">{{ ref.note or '-' }}</dd>
+</dl>
+{% if ref.row %}<details><summary>参考行原值</summary><pre>{{ ref.row | jsonpretty }}</pre></details>{% endif %}
+{% endif %}
+{% if source.mail %}
+<h4>保留的原始邮件证据</h4>
+{% set mail = source.mail %}
+<dl class="facts">
+  <dt>邮件</dt><dd>{{ mail.subject or '(无主题)' }} · {{ mail.sender or '-' }} · <span class="mono">{{ mail.message_id }}</span></dd>
+  <dt>定位</dt><dd>表 {{ mail.table_index if mail.table_index is not none else '-' }} / 行 {{ mail.row if mail.row is not none else '-' }}</dd>
+  <dt>原始字节</dt><dd class="mono">{{ mail.raw_sha256 or '-' }}</dd>
+  {% if mail.fields %}<dt>行字段</dt><dd><pre>{{ mail.fields | jsonpretty }}</pre></dd>{% endif %}
+  {% if mail.raw_line %}<dt>原始文本行</dt><dd class="pre">{{ mail.raw_line }}</dd>{% endif %}
+  {% if not mail.available %}<dt>缺失原因</dt><dd class="badge warn">{{ mail.reason }}</dd>{% endif %}
+</dl>
+{% if mail.excerpt %}<details><summary>邮件正文摘要</summary><pre>{{ mail.excerpt }}</pre></details>{% endif %}
+{% endif %}
 {% else %}<p class="empty">没有处理期来源记录。</p>{% endif %}
 {% if chain.all_record_fields %}
 <details><summary>同记录处理期字段（{{ chain.all_record_fields | length }}）</summary>
