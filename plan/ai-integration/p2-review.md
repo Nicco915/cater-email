@@ -1,5 +1,15 @@
 # P2 审核记录（已验收集成）
 
+## 最新结论：2026-11-14 E.4后续修复验收通过
+
+最终source6704871，五个未集成checkpoint依序cherry-pick到main：2c3f27e→a82ac1b，4179a04→186a4e2，5b3b3ed→d063059，0a66d5b→da34d56，6704871→2e51699。独立复核三种冒号商品身份均保留并阻断；bare TOTAL:及已支持words合计仍通过；两套旧v2源/块共四文件与修复前主树归档逐字节一致。保留原校验器版本2及合法旧档重放，未知/歧义格式继续阻断。
+
+主树2e51699完整tests：**1190 passed、3 skipped、exit0，97.53s**；3跳过均缺pwsh。运行从独立/tmp cwd、移除所有继承CATER_*、显式PYTHONPATH=main/src，不加载主树.env；dotenv发现测试仅在自己的临时cwd建合成env。先前worker缺商业fixture的51项在主树未出现，没有删测试/跳过新失败。证据ignored runtime/ai-orchestration/p2-2e51699-main-full-tests.log。
+
+主树公开CLI合成8例独立门禁也**8/8 PASS、exit0**：含环境哨兵、POS-1实际单价4.39/4.25、原NEG-2 staging拒绝零写入、金额差/费用/跨候选/hold/并发反例；证据ignored runtime/ai-orchestration/p2-2e51699-main-results.json及main-audit.log。原0a66d5b的8PASS与后续冒号反例历史均保留，不改写原报告。
+
+P2 Task task_41529181a99d / ctx_46fee4c0f357已交付且验收；精确owned DSH终端term_90a696ff-3be2-4014-b93c-f74ad3a3bcb1已关闭，CLI回执ptyKilled=true（37b0256b-b94c-4752-a50b-0968f65e7adb）。worktree及commits保留，uv.lock仍未跟踪，未自动提交/删除。无push、无真实provider/邮件外发。本结论只验收P2修复；P3及真实四票/上传验收仍未完成。
+
 ## 2026-11-14 E.4后续复核：0a66d5b仍未验收
 
 协调者在0a66d5b工作树独立运行已验收公开CLI审计，8/8 PASS、exit0，源/环境/结果证据保存于主树ignored runtime/ai-orchestration/p2-0a66d5b-independent-results.json。不是主树集成验收。代码复核另发现 _TOTAL_LABEL_RE 对冒号后任意文本授予合计身份；独立合成普通四列表：SYN-A/2/4/8，SYN-B/3/5/15，Total: Seal Kit/5/空/23，无真实合计，仍3→2且validation全pass。TOTAL AMOUNT: SEAL KIT也复现。缺单价商品不能因冒号而改成合计；不集成，原DeepSeek树继续 tasks/p2-total-label-review.md。此前P2已验收基线与末端防线历史保持，下文原结论不代表后续补丁已验收。
