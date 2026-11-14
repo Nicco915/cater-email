@@ -26,6 +26,8 @@ Run: `run_44a2168ffbe2`。当前协调终端 `term_1ae216ab-fb52-4262-9db4-48052
 
 ## 可信基线和待审核集成
 
+P2正式交付0a66d5b，协调者对该树独立跑公开合成8例全部PASS/exit0（ignored runtime/ai-orchestration/p2-0a66d5b-independent-results.json）。但另独立复现 Part Code=Total: Seal Kit、qty=5、price空、amount=23，在前两行qty2/3、amount8/15后被吞，3→2且全pass；TOTAL AMOUNT: SEAL KIT同形。尚未验收，续修任务书 tasks/p2-total-label-review.md，需以最新follow-up回执为准，旧ctx_8131d4af9a6d已worker_done。P3 checkpoint7f49a1c+b75aede已提交，测试/完整交付仍待完成。
+
 审计树交付工具修正34f82e0、报告/证据32d9348，后续 hardening 仍在提交。协调者独立证明 ADV-2 实际观察器的 submit 正确拒绝无 packet 形状被 judge 误判 FAIL，而自检伪有 packet 得 PASS；ADV-4 还缺正确锁串行化路径。完整续修要求见 tasks/p3-audit-review2.md，审计资产仍未验收集成。
 
 主树已验收 P1/E 与 P2至55dc5f0；完整主树隔离测试1138 passed/3 skipped（缺pwsh），证据 ignored runtime/ai-orchestration/p2-main-full-tests.txt。P2 独审工具至bda6e4c，环境哨兵+16矩阵通过。**P2 后续漏洞修复、全部 P3、P3 审计资产均尚未验收集成。** 不把 worker 自报或 Task completed 当验收。

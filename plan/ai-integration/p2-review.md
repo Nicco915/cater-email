@@ -1,5 +1,9 @@
 # P2 审核记录（已验收集成）
 
+## 2026-11-14 E.4后续复核：0a66d5b仍未验收
+
+协调者在0a66d5b工作树独立运行已验收公开CLI审计，8/8 PASS、exit0，源/环境/结果证据保存于主树ignored runtime/ai-orchestration/p2-0a66d5b-independent-results.json。不是主树集成验收。代码复核另发现 _TOTAL_LABEL_RE 对冒号后任意文本授予合计身份；独立合成普通四列表：SYN-A/2/4/8，SYN-B/3/5/15，Total: Seal Kit/5/空/23，无真实合计，仍3→2且validation全pass。TOTAL AMOUNT: SEAL KIT也复现。缺单价商品不能因冒号而改成合计；不集成，原DeepSeek树继续 tasks/p2-total-label-review.md。此前P2已验收基线与末端防线历史保持，下文原结论不代表后续补丁已验收。
+
 ## 当前结论：2026-11-13 通过
 
 source 1cdea1c（代码479eb2c），主树集成终点55dc5f0；15个源checkpoint依序cherry-pick，保留全部返工历史。协调者独立定向77 passed/2.73s；另公开合成链复现override=999现为waiting_input、0 artifacts且无Excel，allocated公开链ready、H6=11.50/H7=5.58、I6/I7留空、fee=10、舍入差−0.01、effective_checks全pass，原AST实际零分母现被阻断。
