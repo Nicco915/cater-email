@@ -142,6 +142,27 @@ def test_model_origin_detected_by_real_lineage_not_created_by_string(
     assert svc.proposal_store.get_proposal(proposal_id)["status"] == "pending"
 
 
+def test_model_origin_frozen_proposal_block_survives_lineage_tampering(
+        service_factory, config):
+    """v3 origin=proposal 冻结块本身即模型来源证据：即使 created_by 被改
+    写且 model_jobs 行被删除，公开 adopt 仍 fail-closed 拒绝。"""
+    svc, batch_id, plan, key, done = _setup(service_factory, config)
+    proposal_id = done["proposal_id"]
+    svc.mapping_confirm.stage_proposal(
+        proposal_id, batch_id=batch_id, plan_id=str(plan["id"]),
+        candidate_key=key, actor="operator-1", reason="正常 stage")
+    svc.db.execute(
+        "UPDATE mapping_proposals SET created_by = 'operator-manual'"
+        " WHERE proposal_id = ?", (proposal_id,))
+    svc.db.execute("DELETE FROM model_jobs WHERE id = ?", (done["id"],))
+    with pytest.raises(ValidationError, match="confirm|模型|封闭"):
+        _adopt(svc, proposal_id)
+    proposal = svc.proposal_store.get_proposal(proposal_id)
+    assert proposal["status"] == "pending"
+    assert proposal.get("decided_by") is None
+    assert svc.db.scalar("SELECT COUNT(*) FROM batch_tasks") == 0
+
+
 def test_spoofed_model_created_by_without_lineage_fails_closed(
         service_factory, config):
     svc, _batch, _plan, _key, done = _setup(service_factory, config)

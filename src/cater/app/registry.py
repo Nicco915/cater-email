@@ -785,6 +785,14 @@ class ProposalStore:
         created_by = str(proposal.get("created_by") or "")
         if created_by.startswith("model:"):
             return True
+        block = proposal.get("frozen_block")
+        if isinstance(block, dict):
+            origin = block.get("origin")
+            if isinstance(origin, dict) \
+                    and str(origin.get("kind") or "") == "proposal":
+                # v3 冻结块的 proposal 来源本身就是模型来源证据，不因
+                # created_by/lineage 被改写而失去 fail-closed 判定。
+                return True
         proposal_id = str(proposal.get("proposal_id") or "")
         if not proposal_id:
             return False
