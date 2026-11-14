@@ -505,8 +505,9 @@ class MappingConfirmationService:
         未提供 proposal_store 时本方法不可用。
 
         ADV-3：本方法**不再提供公开采用旁路**——adopted=True 一律拒绝
-        （唯一采用路径是 confirm 事务内的 decide_proposal，带票域/mode/
-        lineage 全量复核）；adopted=False（显式拒绝）保留并审计。
+        （唯一采用路径是 confirm 事务内的受控内部采用，带票域/mode/
+        lineage/版本全量复核并与建票同事务）；adopted=False（显式拒绝）
+        保留并审计。
         """
         if adopted:
             raise MappingConfirmationError(

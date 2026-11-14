@@ -775,6 +775,29 @@ class ProposalStore:
         return [self._decode(dict(row))
                 for row in self.db.fetchall(sql, params)]
 
+    def is_model_origin(self, proposal: dict, conn=None) -> bool:
+        """提案是否模型来源（不单凭可伪造的 created_by 字符串）。
+
+        只要存在真实 ``model_jobs`` lineage 行，或 created_by 以
+        ``model:`` 开头（无 lineage 的声明也要 fail-closed），即视为
+        模型来源；P2 人工规则登记的 created_by 不含该前缀且无作业行。
+        """
+        created_by = str(proposal.get("created_by") or "")
+        if created_by.startswith("model:"):
+            return True
+        proposal_id = str(proposal.get("proposal_id") or "")
+        if not proposal_id:
+            return False
+        sql = "SELECT 1 FROM model_jobs WHERE proposal_id = ?"
+        try:
+            row = conn.execute(sql, (proposal_id,)).fetchone() \
+                if conn is not None else self.db.fetchone(sql, (proposal_id,))
+        except Exception:
+            # 无法核验真实 lineage（非本库连接/表缺失等）→ fail-closed：
+            # 按模型来源拒绝独立 adopt，绝不因查询失败而放行。
+            return True
+        return row is not None
+
     def decide_proposal(self, *, proposal_id: str, adopt: bool,
                         actor: str, reason: str,
                         conn=None) -> dict:
@@ -785,6 +808,13 @@ class ProposalStore:
         可审计理由。单事务内以 ``UPDATE ... WHERE status='pending'`` 的
         rowcount 复核并发：已被他人决定的提案绝不二次决定。
         ``conn`` 由确认建票事务传入时，采用与建票在同一事务内原子完成。
+
+        **模型来源提案的 adopt 旁路已封闭**：只有 batch confirm 事务内
+        受控内部采用（复核 stage/job lineage/mode 代次/原始版本/plan+
+        fingerprint/源 hash 后与建票同事务）可以 adopted。此处 adopt=True
+        一律在写任何状态/决定字段前拒绝；传入 conn、调用方自开事务、
+        caller bool/role/伪造 checks 都不能取得模型采用权。adopt=False
+        （拒绝提案）仍按原权限流程允许并审计。
         """
         if not isinstance(actor, str) or not actor.strip():
             raise ValidationError("必须提供真实 actor")
@@ -797,6 +827,13 @@ class ProposalStore:
                 raise KeyError(proposal_id)
             status = "adopted" if adopt else "rejected"
             if adopt:
+                if self.is_model_origin(proposal, connection):
+                    raise ValidationError(
+                        f"模型来源提案 {proposal_id} 只能由 batch confirm "
+                        "确认建票事务采用（stage/job lineage/模式代次/原始"
+                        "版本/plan+指纹/源 hash 复核后与建票同事务原子提交）"
+                        "：独立 decide(adopt=True) 旁路已封闭，零状态/零"
+                        "决定事件/零任务")
                 reject_reason = validation_is_adoptable(
                     proposal.get("validation"))
                 if reject_reason is not None:

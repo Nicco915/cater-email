@@ -192,6 +192,20 @@ rowcount 必须为 1）→ 事件，整体提交或整体回滚。`rowcount=0`
 - **唯一采用路径是 confirm 事务**：`finalize_proposal(adopted=True)`
   公开旁路已封闭（显式拒绝并提示走 `batch-confirm --staged`）；
   `adopted=False`（显式拒绝）保留可审计；
+- **模型来源提案的 adopted 权限（P3 adoption authority）**：
+  `ProposalStore.decide_proposal(adopt=True)` 对模型来源提案一律
+  真实业务拒绝且零状态/零决定字段/零任务，无论是否传入真实 conn、
+  调用方是否自开事务、当前 mode/epoch 或有没有 stage 上下文；模型
+  来源按真实 `model_jobs` lineage 行或 `created_by` 前缀 `model:`
+  判定（不单凭可伪造字符串，声明 model 但无 lineage 也 fail-closed）。
+  唯一 adopted 写入点是 `BatchService.confirm_and_create` 内的受控
+  `_ConfirmedAdoption` 能力 + 私有 `_adopt_confirmed_proposal`：在
+  确认事务内复核 pending/绑定/job lineage/当前 mode 代次/原始版本/
+  plan+fingerprint/源 hash/冻结块 origin/validation 证据后，与建票/
+  事件同一事务提交；conn 非 None、caller bool/role、伪造 checks 都
+  不构成授权。`adopt=False` 拒绝动作仍走原权限流程；P2 非模型规则
+  提案的公开 decide 行为不变。此修复无 schema 迁移，不回填/升级旧
+  job 或 shadow 结果；
 - confirm 建票前复核冻结块记录的 profile definition digest /
   validator / extractor / adapter 版本 pin：stage 后代码/受控定义
   漂移显式拒绝（零建票），不拖到 core 重放才失败；

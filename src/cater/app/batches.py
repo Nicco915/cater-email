@@ -66,6 +66,26 @@ class _AlreadyMaterialized(Exception):
     """确认事务内发现批次已物化：由调用方做幂等比较。"""
 
 
+class _ConfirmedAdoption:
+    """仅由 confirm_and_create 本地创建的一次性采用能力（非公开 API）。
+
+    模型来源提案的 adopted 只能经持有本对象的受控内部确认调用完成；
+    对象内含真实确认事务连接/批次/方案/提案集合，不能由 conn 非 None、
+    caller bool/role 或伪造 checks 替代。
+    """
+
+    __slots__ = ("conn", "batch_id", "plan_id", "proposal_ids",
+                 "capability")
+
+    def __init__(self, *, conn, batch_id: str, plan_id: str,
+                 proposal_ids: set[str], capability: object) -> None:
+        self.conn = conn
+        self.batch_id = str(batch_id)
+        self.plan_id = str(plan_id)
+        self.proposal_ids = set(proposal_ids)
+        self.capability = capability
+
+
 _STAGING_LOCK = threading.Lock()
 _STAGING_TMP_RE = re.compile(r"^[0-9a-f]{24}\.[0-9a-f]{6}\..*\.tmp$")
 
@@ -186,6 +206,10 @@ class BatchService:
         # 提案做服务端绑定复核与原子采用）。
         self.rule_registry = None
         self.proposal_store = None
+        # 确认事务的线程本地采用能力：只有 confirm_and_create 在本地
+        # 生成 capability 期间，私有 _adopt_confirmed_proposal 才能写
+        # adopted；外部伪造 _ConfirmedAdoption/conn 均失败。
+        self._adoption_context = threading.local()
 
     # ------------------------------------------------------------------
     # paths
@@ -1463,13 +1487,28 @@ class BatchService:
                             batch_id, plan=plan, candidates=candidates,
                             staged_proposals=staged_proposals)
                     adopted_blocks: dict[str, dict[str, Any]] = {}
-                    for key, proposal in staged.items():
-                        adopted = self.proposal_store.decide_proposal(
-                            proposal_id=str(proposal["proposal_id"]),
-                            adopt=True, actor=actor,
-                            reason="随确认建票采用（staging 服务端验证证据"
-                                   "已绑定）", conn=conn)
-                        adopted_blocks[key] = adopted["frozen_block"]
+                    capability = object()
+                    previous_capability = getattr(
+                        self._adoption_context, "capability", None)
+                    self._adoption_context.capability = capability
+                    try:
+                        adoption_context = _ConfirmedAdoption(
+                            conn=conn, batch_id=batch_id,
+                            plan_id=str(plan["id"]),
+                            proposal_ids={
+                                str(p["proposal_id"])
+                                for p in staged.values()},
+                            capability=capability)
+                        for key, proposal in staged.items():
+                            adopted = self._adopt_confirmed_proposal(
+                                proposal, actor=actor,
+                                reason="随确认建票采用（staging 服务端"
+                                       "验证证据已绑定）",
+                                context=adoption_context)
+                            adopted_blocks[key] = adopted["frozen_block"]
+                    finally:
+                        self._adoption_context.capability = \
+                            previous_capability
                     published = self._publish_snapshot_dirs(
                         conn, batch_id, plan, selected_cands,
                         mapping_blocks=adopted_blocks or None)
@@ -1567,6 +1606,101 @@ class BatchService:
             "batch_materialized", batch_id=batch_id, plan_id=plan_id,
             task_count=len(task_ids), actor=actor)
         return {**self._materialized_result(batch_id), "idempotent": False}
+
+    def _adopt_confirmed_proposal(self, proposal: dict, *, actor: str,
+                                  reason: str,
+                                  context: "_ConfirmedAdoption") -> dict:
+        """确认建票事务内的模型/规则提案采用（唯一 adopted 写入点）。
+
+        调用方必须持有 confirm_and_create 本地创建的真实事务能力；
+        本方法在同一连接内复核 pending/绑定/job lineage/mode 代次/原始
+        请求版本/validation 证据后才 UPDATE，任何不符抛错让确认事务
+        （采用/建票/事件）整体回滚。公开 ProposalStore.decide_proposal
+        的模型 adopt 旁路已封闭，本方法不是公开 API。
+        """
+        if not isinstance(context, _ConfirmedAdoption) \
+                or getattr(self._adoption_context, "capability", None) \
+                is not context.capability \
+                or context.capability is None:
+            raise ValidationError(
+                "模型/规则提案采用必须由确认建票事务的受控能力完成："
+                "conn/caller 参数不构成采用授权")
+        conn = context.conn
+        proposal_id = str(proposal.get("proposal_id") or "")
+        if not proposal_id or proposal_id not in context.proposal_ids:
+            raise ValidationError("采用能力与提案不匹配：拒绝")
+        current = self.proposal_store.get_proposal(proposal_id) \
+            if self.proposal_store is not None else None
+        if current is None:
+            raise ValidationError(f"提案 {proposal_id} 不存在")
+        if current["status"] != "pending":
+            raise ValidationError(
+                f"提案 {proposal_id} 已处于 {current['status']}，不能随确认"
+                "重复决定")
+        if str(current.get("batch_id") or "") != context.batch_id \
+                or str(current.get("plan_id") or "") != context.plan_id:
+            raise ValidationError(
+                f"提案 {proposal_id} 与确认事务的批次/方案不匹配")
+        if not isinstance(current.get("frozen_block"), dict):
+            raise ValidationError(
+                f"提案 {proposal_id} 缺服务端冻结块，不能采用")
+        if self.proposal_store.is_model_origin(current, conn):
+            job_row = conn.execute(
+                "SELECT role, mode, status, suggestion_status,"
+                " input_complete, proposal_id, request_versions_json,"
+                " execution_mode, execution_mode_epoch FROM model_jobs"
+                " WHERE proposal_id = ?", (proposal_id,)).fetchone()
+            if job_row is None:
+                raise ValidationError(
+                    f"模型来源提案 {proposal_id} 缺真实作业 lineage："
+                    "拒绝采用（不凭 created_by 字符串授权）")
+            job = dict(job_row)
+            if str(job["status"]) != "succeeded" \
+                    or str(job["suggestion_status"]) != "recorded":
+                raise ValidationError(
+                    f"模型提案 {proposal_id} 来源作业状态为 "
+                    f"{job['status']}/{job['suggestion_status']}：拒绝采用")
+            if int(job["input_complete"] or 0) != 1:
+                raise ValidationError(
+                    f"模型提案 {proposal_id} 输入闭包不全：拒绝采用")
+            if str(job["proposal_id"] or "") != proposal_id:
+                raise ValidationError(
+                    f"模型提案 {proposal_id} 与来源作业 proposal_id 不符："
+                    "拒绝采用")
+            if self.model_jobs is None:
+                raise ValidationError(
+                    "服务未配置模型作业组件：模型提案拒绝采用")
+            authorization_error = self.model_jobs.adoption_authorization_error(
+                job)
+            if authorization_error:
+                raise ValidationError(
+                    f"模型提案 {proposal_id} 授权/版本已失效："
+                    f"{authorization_error}")
+            origin = current["frozen_block"].get("origin") or {}
+            if str(origin.get("kind") or "") != "proposal" \
+                    or str(origin.get("proposal_id") or "") != proposal_id:
+                raise ValidationError(
+                    f"模型提案 {proposal_id} 冻结块 origin 绑定不符：拒绝采用")
+        from .registry import validation_is_adoptable
+        reject_reason = validation_is_adoptable(current.get("validation"))
+        if reject_reason is not None:
+            raise ValidationError(
+                f"提案 {proposal_id} 服务端验证证据不可采用："
+                f"{reject_reason}")
+        cursor = conn.execute(
+            """
+            UPDATE mapping_proposals
+               SET status = 'adopted', decided_by = ?, decided_at = ?,
+                   decision_reason = ?
+             WHERE proposal_id = ? AND status = 'pending'
+            """,
+            (actor.strip(), utc_now(), reason.strip(), proposal_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValidationError(
+                f"提案 {proposal_id} 已被并发决定：确认采用 rowcount=0，"
+                "整体回滚")
+        return self.proposal_store.get_proposal(proposal_id)
 
     def _verify_staged_proposals(self, batch_id: str, *, plan: dict,
                                  candidates: dict,

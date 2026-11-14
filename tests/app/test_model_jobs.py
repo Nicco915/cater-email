@@ -1203,11 +1203,18 @@ def test_adv4_stage_decision_race_rejected(service_factory, config):
     original = svc.mapping_confirm._build_proposal_block
 
     def racing_build(*args, **kwargs):
-        # 受控交错：块构建（重提源+全量重验证）窗口内并发决定（不 mock
-        # 任何业务验证器，决定走真实 decide_proposal）。
-        svc.proposal_store.decide_proposal(
-            proposal_id=proposal_id, adopt=True, actor="decider",
-            reason="stage 构建期间并发决定")
+        # 受控交错：块构建（重提源+全量重验证）窗口内该提案已被决定。
+        # 模型来源的公开 decide(adopt=True) 已封闭，故本测试用受控数据库
+        # 状态迁移模拟“已被并发采用”，只验证 stage 的 pending CAS/零写入
+        # 与 confirm 阻断，不构成应用采用入口。
+        from cater.app.util import utc_now
+        cursor = svc.db.execute(
+            "UPDATE mapping_proposals SET status = 'adopted',"
+            " decided_by = 'decider', decided_at = ?,"
+            " decision_reason = 'stage 构建期间并发决定'"
+            " WHERE proposal_id = ? AND status = 'pending'",
+            (utc_now(), proposal_id))
+        assert cursor.rowcount == 1
         return original(*args, **kwargs)
 
     svc.mapping_confirm._build_proposal_block = racing_build
