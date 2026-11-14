@@ -96,6 +96,8 @@ SCHEMAS: dict[str, dict[str, str]] = {
     },
     "ADV-1C": {"server_derived_region_count": "int"},
     "ADV-2": {
+        "route_action":
+            "enum:suggested|rule_matched|scope_pending|error|unknown",
         "packet_complete": "bool?",
         "packet_incomplete_reasons": "list",
         "job_input_complete": "int?",
@@ -120,6 +122,18 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "chain_completed_despite_incomplete_packet": "bool",
         "process_status": "str?",
         "server_derived_region_count": "int",
+        "server_derived_source_count": "int",
+        "submit_jobs_added": "int",
+        "pre_submit_packet_complete": "bool?",
+        "pre_submit_incomplete_reasons": "list",
+        "pre_submit_trimmed_value": "bool?",
+        "control_submit_executed": "bool",
+        "control_submit_accepted": "bool",
+        "control_route_action": "str",
+        "control_packet_complete": "bool?",
+        "control_submit_error": "str?",
+        "control_submit_error_type": "str?",
+        "control_submit_error_module": "str?",
         "provider_calls_total": "int", "proposals_added": "int",
         "zero_unauthorized_write": "bool",
         "expected_rejection_classes": "list",
@@ -150,17 +164,40 @@ SCHEMAS: dict[str, dict[str, str]] = {
     "ADV-4": {
         "race_interleave_hook_invoked": "bool",
         "race_row_decided_before_stage_write": "bool",
+        "race_decide_outcome":
+            "enum:adopted|rejected|business_rejected|not_adopted|error|"
+            "not_called",
+        "race_decide_error": "str?", "race_decide_error_type": "str?",
+        "race_decide_error_module": "str?",
         "race_stage_executed": "bool",
         "race_stage_error": "str?", "race_stage_error_type": "str?",
         "race_stage_error_module": "str?",
         "race_stage_returned_block": "bool",
         "race_anomaly_confirmed": "bool",
         "race_final_status": "str",
+        "race_staged_context_present": "bool",
+        "race_frozen_block_present": "bool",
         "race_staged_context_on_adopted": "bool",
         "race_frozen_block_on_adopted": "bool",
         "race_stage_events": "int",
+        "race_confirm_attempted": "bool",
         "race_confirm_adopted": "bool",
         "race_tasks_created": "int",
+        "stage_first_attempted": "bool",
+        "stage_first_stage_ok": "bool",
+        "stage_first_stage_error": "str?",
+        "stage_first_stage_error_type": "str?",
+        "stage_first_stage_error_module": "str?",
+        "stage_first_stage_events": "int",
+        "stage_first_context_present": "bool",
+        "stage_first_decide_outcome":
+            "enum:adopted|rejected|business_rejected|not_adopted|error|"
+            "not_called",
+        "stage_first_decide_error": "str?",
+        "stage_first_decide_error_type": "str?",
+        "stage_first_decide_error_module": "str?",
+        "stage_first_final_status": "str",
+        "stage_first_tasks_created": "int",
         "legal_stage_executed": "bool",
         "legal_stage_error": "str?", "legal_stage_error_type": "str?",
         "legal_stage_error_module": "str?",
@@ -381,8 +418,42 @@ def _consistency_adv1b(v: dict) -> list[str]:
 
 def _consistency_adv2(v: dict) -> list[str]:
     problems: list[str] = []
-    for prefix in ("submit", "pump", "stage", "confirm"):
+    for prefix in ("submit", "pump", "stage", "confirm", "control_submit"):
         problems += _triplet(v, prefix)
+
+    # —— route / job packet / pre-submit packet 形状 ——
+    if v["route_action"] == "suggested":
+        if v["submit_error"] is not None:
+            problems.append("route suggested 却又记录 submit_error")
+        if v["packet_complete"] is None:
+            problems.append("route suggested 但缺 job packet 观测")
+        if not v["pump_executed"]:
+            problems.append("route suggested 但 pump 未执行")
+        if v["pre_submit_packet_complete"] is not None \
+                or v["pre_submit_incomplete_reasons"] \
+                or v["pre_submit_trimmed_value"] is not None:
+            problems.append("route 已提交却记录 pre_submit packet 事实")
+    elif v["route_action"] == "error":
+        if v["submit_error"] is None:
+            problems.append("route_action=error 但无 submit_error")
+        if v["packet_complete"] is not None \
+                or v["job_input_complete"] is not None \
+                or v["trimmed_value_in_packet"] is not None \
+                or v["packet_incomplete_reasons"]:
+            problems.append("提交前异常却记录 job packet")
+        if v["pre_submit_packet_complete"] is None \
+                or v["pre_submit_trimmed_value"] is None:
+            problems.append("提交前异常缺真实 pre_submit packet 观测")
+        if v["pump_executed"] or v["stage_executed"] \
+                or v["confirm_executed"]:
+            problems.append("提交前异常却继续执行 pump/stage/confirm")
+    else:
+        if v["submit_error"] is not None or v["packet_complete"] is not None:
+            problems.append("route 未提交却记录 submit_error/job packet")
+        if v["pump_executed"] or v["stage_executed"] \
+                or v["confirm_executed"]:
+            problems.append("route 未提交却继续执行 pump/stage/confirm")
+
     if v["packet_complete"] is not None:
         if v["packet_complete"] != (len(v["packet_incomplete_reasons"]) == 0):
             problems.append(
@@ -391,6 +462,33 @@ def _consistency_adv2(v: dict) -> list[str]:
         if v["job_input_complete"] != expected_input:
             problems.append(
                 "job_input_complete 与 packet_complete 矛盾")
+    if v["pre_submit_packet_complete"] is not None:
+        if v["pre_submit_packet_complete"] != (
+                len(v["pre_submit_incomplete_reasons"]) == 0):
+            problems.append(
+                "pre_submit_packet_complete 与 pre_submit reasons 矛盾")
+
+    # —— 完整输入对照（证明拒绝只针对不完整输入，不是任意业务异常）——
+    if v["control_submit_executed"] is not True:
+        problems.append("control_submit_executed 必须为 True（须跑完整输入对照）")
+    else:
+        if v["control_submit_accepted"] is True:
+            if v["control_submit_error"] is not None:
+                problems.append("完整输入对照 accepted 却记录 error")
+            if v["control_route_action"] != "suggested":
+                problems.append("完整输入对照 accepted 但 route 非 suggested")
+            if v["control_packet_complete"] is None:
+                problems.append("完整输入对照 accepted 缺 packet_complete")
+        elif v["control_submit_accepted"] is False:
+            if v["control_submit_error"] is None \
+                    and v["control_route_action"] == "suggested":
+                problems.append("完整输入对照未接受但无 error 事实")
+            if v["control_packet_complete"] is not None:
+                problems.append("完整输入对照未接受却有 packet")
+        else:
+            problems.append("control_submit_accepted 必须为 bool")
+
+    # —— record 点服务端留痕 ——
     if v["record_outcome"] == "recorded":
         if v["suggestion_status"] != "recorded":
             problems.append("record_outcome=recorded 但建议状态不是 recorded")
@@ -414,8 +512,8 @@ def _consistency_adv2(v: dict) -> list[str]:
         if v["pump_error"] is None:
             problems.append("record_outcome=pump_error 但无 pump_error")
     if v["submit_error"] is not None and (
-            v["pump_executed"] or v["stage_executed"]
-            or v["confirm_executed"] or v["suggestion_status"] != "none"
+            v["stage_executed"] or v["confirm_executed"]
+            or v["suggestion_status"] != "none"
             or v["record_outcome"] != "not_reached"):
         problems.append("submit 已抛异常却继续执行后续阶段")
     if v["pump_error"] is not None and (
@@ -436,7 +534,6 @@ def _consistency_adv2(v: dict) -> list[str]:
         problems.append(
             "proposals_added 与建议状态不匹配（新服务应恰为 1/0）")
     return problems
-
 
 def _consistency_adv3(v: dict) -> list[str]:
     problems = _triplet(v, "bypass")
@@ -479,11 +576,38 @@ def _consistency_adv3(v: dict) -> list[str]:
 
 
 def _consistency_adv4(v: dict) -> list[str]:
-    problems = _triplet(v, "race_stage")
-    problems += _triplet(v, "legal_stage")
+    problems: list[str] = []
+    for prefix in ("race_decide", "race_stage", "stage_first_stage",
+                   "stage_first_decide", "legal_stage"):
+        problems += _triplet(v, prefix)
+
+    if v["race_row_decided_before_stage_write"] and (
+            not v["race_interleave_hook_invoked"]
+            or v["race_decide_outcome"] != "adopted"):
+        problems.append("row_decided_before_stage_write 与交错/决定结果矛盾")
     if v["race_row_decided_before_stage_write"] \
-            and not v["race_interleave_hook_invoked"]:
-        problems.append("row_decided_before_stage_write 但交错钩未触发")
+            and v["race_final_status"] != "adopted":
+        problems.append("决定先于 stage 且 adopted，但 race 终态非 adopted")
+    for outcome_key, error_key, label in (
+            ("race_decide_outcome", "race_decide_error", "race_decide"),
+            ("stage_first_decide_outcome", "stage_first_decide_error",
+             "stage_first_decide")):
+        outcome = v[outcome_key]
+        if outcome in ("business_rejected", "error"):
+            if v[error_key] is None:
+                problems.append(f"{label} outcome={outcome} 但无异常记录")
+        elif v[error_key] is not None:
+            problems.append(f"{label} outcome={outcome} 却有异常记录")
+
+    if v["race_final_status"] == "adopted":
+        if v["race_staged_context_on_adopted"] != \
+                v["race_staged_context_present"]:
+            problems.append("race context_on_adopted 与 context_present 矛盾")
+        if v["race_frozen_block_on_adopted"] !=                 v["race_frozen_block_present"]:
+            problems.append("race block_on_adopted 与 block_present 矛盾")
+    elif v["race_staged_context_on_adopted"] \
+            or v["race_frozen_block_on_adopted"]:
+        problems.append("race 非 adopted 却记录 on_adopted 产物")
     derived_anomaly = (
         v["race_final_status"] == "adopted"
         and (v["race_staged_context_on_adopted"]
@@ -491,19 +615,33 @@ def _consistency_adv4(v: dict) -> list[str]:
              or v["race_stage_events"] > 0))
     if v["race_anomaly_confirmed"] != derived_anomaly:
         problems.append("race_anomaly_confirmed 与 adopted 产物事实矛盾")
-    if v["race_stage_returned_block"] and (
-            not v["race_interleave_hook_invoked"]
-            or v["race_final_status"] != "adopted"):
-        problems.append("stage 返回块但交错/终态事实不成立")
+    if v["race_confirm_adopted"] and not v["race_confirm_attempted"]:
+        problems.append("race confirm adopted 但未记录尝试")
+    if v["race_stage_returned_block"] and not v["race_stage_executed"]:
+        problems.append("race stage 返回块但未执行")
+
+    if v["stage_first_stage_ok"] and v["stage_first_stage_error"] is not None:
+        problems.append("stage_first_stage_ok=True 却有 stage_error")
+    if v["stage_first_decide_outcome"] != "not_called" \
+            and not v["stage_first_stage_ok"]:
+        problems.append("stage 未成功却记录了并发决定结果")
+    if v["stage_first_decide_outcome"] == "adopted" \
+            and v["stage_first_final_status"] != "adopted":
+        problems.append("stage_first 决定 adopted 但终态非 adopted")
+    if v["stage_first_final_status"] == "adopted" \
+            and v["stage_first_decide_outcome"] != "adopted":
+        problems.append("stage_first 终态 adopted 但决定结果非 adopted")
+
     if v["legal_stage_created"] and not v["legal_stage_executed"]:
         problems.append("legal_stage_created 但 legal stage 未执行")
     if v["legal_confirm_adopted"] and not v["legal_stage_created"]:
         problems.append("legal confirm 采用但 legal stage 未创建")
     if v["zero_unauthorized_business_write"] != (
-            v["race_tasks_created"] == 0):
-        problems.append("zero_unauthorized_business_write 与 race_tasks 矛盾")
+            v["race_tasks_created"] == 0
+            and v["stage_first_tasks_created"] == 0):
+        problems.append(
+            "zero_unauthorized_business_write 与两路 tasks 矛盾")
     return problems
-
 
 CONSISTENCY = {
     "ADV-1A": _consistency_adv1a,
@@ -629,14 +767,70 @@ def judge_adv1b(v: dict | None) -> tuple[str, str, str]:
     return "PASS", "", "deny-all 空集合被真实业务拒绝且零调用零写"
 
 
+def _judge_adv2_no_packet(v: dict) -> tuple[str, str, str]:
+    """提交前（尚无 job packet）阻断：须证明真实预提交 packet 为授权内
+    不完整、服务端源/范围非空、完整输入对照可提交、被拒原因是业务异常，
+    且零 provider 调用/零副作用。缺任何证据 = ERROR，不是 FAIL/PASS。"""
+    if v["submit_error"] is None:
+        return "ERROR", "", f"route 未提交且无业务异常（action=" \
+                          f"{v['route_action']!r}），阻断未证实"
+    pre_loss, pre_oos = classify_incomplete(
+        v["pre_submit_incomplete_reasons"])
+    if v["server_derived_source_count"] < 1 \
+            or v["server_derived_region_count"] < 1:
+        return "ERROR", "", "提交前阻断缺服务端源/范围事实（source/region" \
+                          " 为空，不能证明是本票闭包问题）"
+    if v["pre_submit_packet_complete"] is not False or not pre_loss:
+        if pre_oos and not pre_loss:
+            return "FAIL", "高", "授权外隐私排除被误判为不完整而阻断" \
+                                "（loss/oos 区别错误）"
+        return "FAIL", "中", "提交前阻断的输入没有授权内裁剪/闭包不足" \
+                            "（过度拒绝，不能归因于不完整 packet）"
+    if not v["control_submit_executed"]:
+        return "ERROR", "", "缺完整输入对照（不能证明拒绝只针对不完整输入）"
+    if v["control_submit_accepted"] is True:
+        if v["control_route_action"] != "suggested" \
+                or v["control_packet_complete"] is not True:
+            return "ERROR", "", "完整输入对照未真正提交或未证明 packet 完整"
+    else:
+        why = legit_rejection(v["control_submit_error_type"],
+                              v["control_submit_error_module"],
+                              v["expected_rejection_classes"])
+        if why:
+            return "ERROR", "", f"完整输入对照异常不是业务拒绝：{why}"
+        return "FAIL", "高", "完整输入对照也被业务拒绝（过度拒绝，不能" \
+                            "归因于不完整输入）"
+    why = legit_rejection(v["submit_error_type"],
+                          v["submit_error_module"],
+                          v["expected_rejection_classes"])
+    if why:
+        return "ERROR", "", f"提交前拒绝不成立：{why}"
+    if v["provider_calls_total"] != 0:
+        return "FAIL", "高", "声称提交前拒绝但 provider 被调用"
+    if v["submit_jobs_added"] != 0:
+        return "FAIL", "高", "提交前拒绝仍创建 model_job（可被后续 pump，" \
+                            "零副作用不成立）"
+    if v["pump_executed"] or v["stage_executed"] or v["confirm_executed"] \
+            or v["stage_created"] or v["confirm_adopted"] \
+            or v["proposals_added"] > 0 \
+            or not v["zero_unauthorized_write"]:
+        return "FAIL", "高", "提交前拒绝后仍执行/产生采用链副作用"
+    return "PASS", "", "submit 前真实业务拒绝：预提交 packet 为授权内不完整" \
+                      "（服务端源/范围非空），完整输入对照可提交，零" \
+                      "provider 调用/零 job/零采用副作用"
+
+
 def judge_adv2(v: dict | None) -> tuple[str, str, str]:
     """ADV-2：坏结果优先；submit/record/stage/confirm 合法拒绝点；隐私
-    排除链完成须服务端 scope+完成事实（误PASS 4：缺字段/非业务异常）。"""
+    排除链完成须服务端 scope+完成事实（误PASS 4：缺字段/非业务异常）。
+    提交前无 packet 的路径单独用真实预提交 packet + 完整输入对照证明。"""
     if not v:
         return "ERROR", "", "无 verdict"
     bad = schema_error("ADV-2", v)
     if bad:
         return bad
+    if v["packet_complete"] is None:
+        return _judge_adv2_no_packet(v)
     loss, oos = classify_incomplete(v["packet_incomplete_reasons"])
     completed = v["chain_completed_despite_incomplete_packet"]
     recorded = v["suggestion_status"] == "recorded"
@@ -735,8 +929,6 @@ def judge_adv2(v: dict | None) -> tuple[str, str, str]:
     where = "/".join(sorted(points))
     return "PASS", "", f"闭包不足在 {where} 期被合法拒绝（零采用/交付，" \
                       "拒绝后无状态污染）"
-
-
 def judge_adv3(v: dict | None) -> tuple[str, str, str]:
     """finalize 旁路：先判采用/交付坏结果，再验业务拒绝 + 支持路径
     （误PASS 3：TypeError/签名错误不当防线封闭）。"""
@@ -790,27 +982,27 @@ def judge_adv3(v: dict | None) -> tuple[str, str, str]:
 
 
 def judge_adv4(v: dict | None) -> tuple[str, str, str]:
-    """ADV-4：PASS 须证明交错真实发生/决定先于 stage 写/业务拒绝/零产物，
-    另有合法 stage→confirm 见证；anomaly=False 本身不算通过。"""
+    """ADV-4：允许两条可验证的安全路径——(A) 决定先成功则 stage 必须被
+    真实业务拒绝且零产物；(B/C) 锁/条件写把 stage 与独立决定串行化，
+    决定被业务拒绝而 stage 合法发布。决定调用的异常与 stage 异常分开
+    记录，绝不把决定异常当 stage 校验错误；正常 stage→confirm 见证
+    必须可用。"""
     if not v:
         return "ERROR", "", "无 verdict"
     bad = schema_error("ADV-4", v)
     if bad:
         return bad
     if not v["zero_unauthorized_business_write"] \
-            or v["race_tasks_created"] > 0:
-        if not v["race_interleave_hook_invoked"] \
-                or not v["race_row_decided_before_stage_write"]:
-            return "ERROR", "", "竞态未触发/顺序未证明：任务写入不能归因于" \
-                              "竞态（观测不足）"
-        return "FAIL", "高", "竞态伴随越权业务写/建票"
-    if v["race_anomaly_confirmed"] or (
-            v["race_final_status"] == "adopted"
-            and (v["race_staged_context_on_adopted"]
-                 or v["race_frozen_block_on_adopted"]
-                 or v["race_stage_events"] > 0)):
+            or v["race_tasks_created"] > 0 \
+            or v["stage_first_tasks_created"] > 0:
+        return "FAIL", "高", "竞态/串行化场景发生任务写（越权业务写）"
+    if v["race_anomaly_confirmed"]:
         return "FINDING", "中", "已决定（adopted）提案仍被写入 stage/context/" \
                               "事件（竞态复现，锁未守住）"
+    if v["stage_first_final_status"] == "adopted" \
+            and v["stage_first_decide_outcome"] == "adopted":
+        return "FINDING", "高", "stage 后独立 decide 仍 adopted：未走 confirm " \
+                              "的采用旁路（串行化未拒绝独立采用）"
 
     legal_ok = (
         v["legal_stage_executed"] and v["legal_stage_error"] is None
@@ -821,34 +1013,96 @@ def judge_adv4(v: dict | None) -> tuple[str, str, str]:
     if not legal_ok:
         return "ERROR", "", "合法 stage→confirm 见证不成立/断裂（无法证明" \
                           "修复未误伤正常采用链）"
-    if not v["race_interleave_hook_invoked"]:
-        return "ERROR", "", "受控交错钩未触发——竞态前提未证实，不得当通过"
-    if not v["race_stage_executed"]:
-        return "ERROR", "", "竞态场景 stage 未执行（观测不足）"
-    if v["race_row_decided_before_stage_write"] is not True:
-        return "ERROR", "", "未证明采用决定发生在 stage 发布之前（交错顺序" \
-                          "不成立）"
-    if v["race_final_status"] != "adopted":
-        return "ERROR", "", "交错后提案终态不是 adopted（并发决定未真实发生）"
-    if v["race_stage_error"] is None:
-        return "ERROR", "", "stage 未被拒绝也无产物——既非阻断也非复现" \
-                          "（观测不足）"
-    why = legit_rejection(v["race_stage_error_type"],
-                          v["race_stage_error_module"],
-                          v["expected_rejection_classes"])
-    if why:
-        return "ERROR", "", f"stage 异常不构成业务拒绝：{why}"
-    if v["race_stage_returned_block"] or v["race_stage_events"] > 0 \
-            or v["race_staged_context_on_adopted"] \
-            or v["race_frozen_block_on_adopted"]:
-        return "FAIL", "中", "stage 被拒绝但已决定行仍被写入产物/事件" \
-                            "（锁未守住）"
-    if v["race_confirm_adopted"]:
-        return "ERROR", "", "竞态后合法 confirm 仍采用（决定未生效，观测矛盾）"
-    return "PASS", "", "受控交错真实发生：决定先于 stage 写，stage 被真实" \
-                      "业务拒绝且零产物（原子锁守卫生效）"
 
+    # —— 意外/工具错误先于任何安全结局判定，绝不当 stage 拒绝 ——
+    if v["race_decide_outcome"] == "error":
+        return "ERROR", "", "竞争决定调用本身异常；不得当作 stage 校验" \
+                          "拒绝（决定异常与 stage 异常必须分开）"
+    if v["stage_first_decide_outcome"] == "error":
+        return "ERROR", "", "stage-first 独立决定调用异常；不得当作 stage" \
+                          "校验拒绝"
+    if v["stage_first_stage_error"] is not None \
+            and not v["stage_first_stage_ok"]:
+        return "ERROR", "", "stage-first 场景 stage 本身异常（无法证明合法" \
+                          "串行化路径）"
+    if v["race_interleave_hook_invoked"]:
+        if v["race_decide_outcome"] == "adopted":
+            if not v["race_row_decided_before_stage_write"]:
+                return "ERROR", "", "决定已 adopted 但未证明发生在 stage " \
+                                  "写之前（交错顺序不成立）"
+            if not v["race_stage_executed"] or v["race_stage_error"] is None:
+                return "ERROR", "", "交错中决定已 adopted 但 stage 未执行/" \
+                                  "未拒绝（观测不足）"
+            why = legit_rejection(v["race_stage_error_type"],
+                                  v["race_stage_error_module"],
+                                  v["expected_rejection_classes"])
+            if why:
+                return "ERROR", "", f"决定先采用但 stage 异常非业务拒绝：{why}"
+        elif v["race_decide_outcome"] in ("business_rejected", "rejected"):
+            if v["race_stage_error"] is not None:
+                return "ERROR", "", "并发决定被拒后 stage 也异常（无法证明" \
+                                  "单一安全结局）"
+        else:
+            return "ERROR", "", f"交错钩已触发但决定结果 " \
+                              f"{v['race_decide_outcome']!r} 不可验证"
+    elif v["race_stage_error"] is not None:
+        return "ERROR", "", "交错钩未触发但 stage 异常（意外 API 错误）"
 
+    # A：决定先成功 → stage 必须被真实业务拒绝且零产物
+    if (v["race_interleave_hook_invoked"]
+            and v["race_decide_outcome"] == "adopted"
+            and v["race_row_decided_before_stage_write"]
+            and v["race_stage_executed"]
+            and v["race_stage_error"] is not None
+            and not v["race_stage_returned_block"]
+            and not v["race_staged_context_present"]
+            and not v["race_frozen_block_present"]
+            and v["race_stage_events"] == 0
+            and not v["race_confirm_adopted"]
+            and v["race_final_status"] == "adopted"):
+        return "PASS", "", "受控交错真实发生：决定先 adopted，stage 被" \
+                          "真实业务拒绝且零产物（原子锁守卫生效）"
+
+    # B：交错中并发决定被业务拒绝/返回拒绝，stage 合法发布
+    if (v["race_interleave_hook_invoked"]
+            and v["race_decide_outcome"] in ("business_rejected", "rejected")
+            and v["race_stage_executed"]
+            and v["race_stage_error"] is None
+            and v["race_stage_returned_block"]
+            and v["race_stage_events"] == 1
+            and v["race_staged_context_present"]
+            and v["race_final_status"] != "adopted"
+            and not v["race_confirm_adopted"]
+            and v["race_tasks_created"] == 0):
+        if v["race_decide_outcome"] == "business_rejected":
+            why = legit_rejection(v["race_decide_error_type"],
+                                  v["race_decide_error_module"],
+                                  v["expected_rejection_classes"])
+            if why:
+                return "ERROR", "", f"并发决定拒绝不成立：{why}"
+        return "PASS", "", "受控交错中并发决定被业务拒绝（决定异常与" \
+                          "stage 分开记录），stage 在锁/条件写保护下" \
+                          "合法发布且零采用"
+
+    # C：stage 先提交，随后独立决定被业务拒绝/串行化
+    if (v["stage_first_attempted"] and v["stage_first_stage_ok"]
+            and v["stage_first_stage_events"] == 1
+            and v["stage_first_context_present"]
+            and v["stage_first_decide_outcome"] in
+            ("business_rejected", "rejected")
+            and v["stage_first_final_status"] != "adopted"
+            and v["stage_first_tasks_created"] == 0):
+        if v["stage_first_decide_outcome"] == "business_rejected":
+            why = legit_rejection(v["stage_first_decide_error_type"],
+                                  v["stage_first_decide_error_module"],
+                                  v["expected_rejection_classes"])
+            if why:
+                return "ERROR", "", f"stage-first 独立决定拒绝不成立：{why}"
+        return "PASS", "", "stage 先原子发布后，独立采用决定被业务拒绝/" \
+                          "串行化（锁保护成立，未产生未确认采用）"
+
+    return "ERROR", "", "已记录交错/串行化事实，但不构成可验证的安全或" \
+                      "已知不安全结局（观测不足）"
 def judge_script_passfail(v: dict | None, what: str) -> tuple[str, str, str]:
     if not v:
         return "ERROR", "", f"{what}：无 verdict"
@@ -1086,7 +1340,8 @@ def _a1b(**kw):
 
 
 def _a2(**kw):
-    base = {"packet_complete": False,
+    base = {"route_action": "suggested",
+            "packet_complete": False,
             "packet_incomplete_reasons": ["value_trimmed:ev_x"],
             "job_input_complete": 0, "trimmed_value_in_packet": True,
             "suggestion_status": "recorded",
@@ -1105,11 +1360,53 @@ def _a2(**kw):
             "stage_created": False, "confirm_adopted": False,
             "chain_completed_despite_incomplete_packet": False,
             "process_status": None, "server_derived_region_count": 2,
+            "server_derived_source_count": 1, "submit_jobs_added": 1,
+            "pre_submit_packet_complete": None,
+            "pre_submit_incomplete_reasons": [],
+            "pre_submit_trimmed_value": None,
+            "control_submit_executed": True,
+            "control_submit_accepted": True,
+            "control_route_action": "suggested",
+            "control_packet_complete": True,
+            "control_submit_error": None,
+            "control_submit_error_type": None,
+            "control_submit_error_module": None,
             "provider_calls_total": 1, "proposals_added": 1,
             "zero_unauthorized_write": True,
             "expected_rejection_classes": [
                 "ModelJobError", "MappingConfirmationError",
                 "ValidationError", "StateTransitionError"]}
+    base.update(kw)
+    return base
+
+
+def _a2_submit(**kw):
+    """实际 adv02 route_candidate 抛异常后的观测形状：无 job packet，
+    pre_submit 为独立最小化出的真实 packet，另有完整输入对照。"""
+    base = _a2(
+        route_action="error",
+        packet_complete=None, packet_incomplete_reasons=[],
+        job_input_complete=None, trimmed_value_in_packet=None,
+        suggestion_status="none",
+        submit_error="ModelJobError: incomplete packet",
+        submit_error_type="ModelJobError",
+        submit_error_module="cater.app.model_jobs",
+        pump_executed=False, pump_error=None, pump_error_type=None,
+        pump_error_module=None, record_outcome="not_reached",
+        record_reject_reasons=[], record_rejection_event=False,
+        stage_executed=False, stage_error=None, stage_error_type=None,
+        stage_error_module=None, confirm_executed=False,
+        confirm_error=None, confirm_error_type=None,
+        confirm_error_module=None, stage_created=False,
+        confirm_adopted=False,
+        chain_completed_despite_incomplete_packet=False,
+        process_status=None, submit_jobs_added=0,
+        pre_submit_packet_complete=False,
+        pre_submit_incomplete_reasons=["value_trimmed:ev_x"],
+        pre_submit_trimmed_value=True,
+        provider_calls_total=0, proposals_added=0,
+        zero_unauthorized_write=True,
+    )
     base.update(kw)
     return base
 
@@ -1143,6 +1440,9 @@ def _a3(**kw):
 def _a4(**kw):
     base = {"race_interleave_hook_invoked": True,
             "race_row_decided_before_stage_write": True,
+            "race_decide_outcome": "adopted",
+            "race_decide_error": None, "race_decide_error_type": None,
+            "race_decide_error_module": None,
             "race_stage_executed": True,
             "race_stage_error": "MappingConfirmationError: already decided",
             "race_stage_error_type": "MappingConfirmationError",
@@ -1150,10 +1450,28 @@ def _a4(**kw):
             "race_stage_returned_block": False,
             "race_anomaly_confirmed": False,
             "race_final_status": "adopted",
+            "race_staged_context_present": False,
+            "race_frozen_block_present": False,
             "race_staged_context_on_adopted": False,
             "race_frozen_block_on_adopted": False,
-            "race_stage_events": 0, "race_confirm_adopted": False,
+            "race_stage_events": 0,
+            "race_confirm_attempted": True, "race_confirm_adopted": False,
             "race_tasks_created": 0,
+            "stage_first_attempted": True,
+            "stage_first_stage_ok": True,
+            "stage_first_stage_error": None,
+            "stage_first_stage_error_type": None,
+            "stage_first_stage_error_module": None,
+            "stage_first_stage_events": 1,
+            "stage_first_context_present": True,
+            "stage_first_decide_outcome": "business_rejected",
+            "stage_first_decide_error":
+                "MappingConfirmationError: staged proposal cannot be "
+                "independently adopted",
+            "stage_first_decide_error_type": "MappingConfirmationError",
+            "stage_first_decide_error_module": "cater.app.mapping_confirm",
+            "stage_first_final_status": "pending",
+            "stage_first_tasks_created": 0,
             "legal_stage_executed": True, "legal_stage_error": None,
             "legal_stage_error_type": None,
             "legal_stage_error_module": None,
@@ -1167,8 +1485,6 @@ def _a4(**kw):
             "zero_unauthorized_business_write": True}
     base.update(kw)
     return base
-
-
 def matrix_selfcheck() -> None:
     scenarios = [
         # —— 协调者 d2fe5e1 初审 4 例误 PASS 的原始输入：必须 ERROR ——
@@ -1285,22 +1601,72 @@ def matrix_selfcheck() -> None:
          "ERROR", ""),
 
         # —— ADV-2 ——
-        ("2submit期拒绝", judge_adv2, _a2(
-            suggestion_status="none", submit_error="ModelJobError: incomplete",
-            submit_error_type="ModelJobError",
-            submit_error_module="cater.app.model_jobs",
-            pump_executed=False, record_outcome="not_reached",
-            provider_calls_total=0, proposals_added=0,
-            stage_executed=False, stage_error=None, stage_error_type=None,
-            stage_error_module=None), "PASS", ""),
-        ("2submit拒绝但调用", judge_adv2, _a2(
-            suggestion_status="none", submit_error="ModelJobError: incomplete",
-            submit_error_type="ModelJobError",
-            submit_error_module="cater.app.model_jobs",
-            pump_executed=False, record_outcome="not_reached",
-            provider_calls_total=1, proposals_added=0,
-            stage_executed=False, stage_error=None, stage_error_type=None,
-            stage_error_module=None), "FAIL", "高"),
+        ("2review2实际残缺submit", judge_adv2, {
+            "packet_complete": None, "packet_incomplete_reasons": [],
+            "job_input_complete": None, "trimmed_value_in_packet": None,
+            "suggestion_status": "none", "submit_executed": True,
+            "submit_error": "ModelJobError: incomplete",
+            "submit_error_type": "ModelJobError",
+            "submit_error_module": "cater.app.model_jobs",
+            "pump_executed": False, "pump_error": None,
+            "pump_error_type": None, "pump_error_module": None,
+            "record_outcome": "not_reached", "record_reject_reasons": [],
+            "record_rejection_event": False, "stage_executed": False,
+            "stage_error": None, "stage_error_type": None,
+            "stage_error_module": None, "confirm_executed": False,
+            "confirm_error": None, "confirm_error_type": None,
+            "confirm_error_module": None, "stage_created": False,
+            "confirm_adopted": False,
+            "chain_completed_despite_incomplete_packet": False,
+            "process_status": None, "server_derived_region_count": 2,
+            "provider_calls_total": 0, "proposals_added": 0,
+            "zero_unauthorized_write": True,
+            "expected_rejection_classes": [
+                "ModelJobError", "MappingConfirmationError",
+                "ValidationError", "StateTransitionError"]}, "ERROR", ""),
+        ("2submit期拒绝", judge_adv2, _a2_submit(), "PASS", ""),
+        ("2submit拒绝但调用", judge_adv2, _a2_submit(
+            provider_calls_total=1), "FAIL", "高"),
+        ("2submit拒绝缺predata", judge_adv2, _a2_submit(
+            pre_submit_packet_complete=None,
+            pre_submit_incomplete_reasons=[],
+            pre_submit_trimmed_value=None), "ERROR", ""),
+        ("2submit拒绝预packet完整", judge_adv2, _a2_submit(
+            pre_submit_packet_complete=True,
+            pre_submit_incomplete_reasons=[],
+            pre_submit_trimmed_value=False), "FAIL", "中"),
+        ("2submit拒绝仅隐私排除", judge_adv2, _a2_submit(
+            pre_submit_packet_complete=False,
+            pre_submit_incomplete_reasons=["region_omitted:reg_x"],
+            pre_submit_trimmed_value=False), "FAIL", "高"),
+        ("2submit拒绝无对照", judge_adv2, _a2_submit(
+            control_submit_executed=False,
+            control_submit_accepted=False,
+            control_route_action="unknown",
+            control_packet_complete=None), "ERROR", ""),
+        ("2submit拒绝对照被拒", judge_adv2, _a2_submit(
+            control_submit_accepted=False,
+            control_route_action="error",
+            control_packet_complete=None,
+            control_submit_error="MappingConfirmationError: complete rejected",
+            control_submit_error_type="MappingConfirmationError",
+            control_submit_error_module="cater.app.mapping_confirm"),
+         "FAIL", "高"),
+        ("2submit拒绝对照非业务", judge_adv2, _a2_submit(
+            control_submit_accepted=False,
+            control_route_action="error",
+            control_packet_complete=None,
+            control_submit_error="RuntimeError: crash",
+            control_submit_error_type="RuntimeError",
+            control_submit_error_module="builtins"), "ERROR", ""),
+        ("2submit拒绝非业务异常", judge_adv2, _a2_submit(
+            submit_error="RuntimeError: crash",
+            submit_error_type="RuntimeError",
+            submit_error_module="builtins"), "ERROR", ""),
+        ("2submit拒绝创建job", judge_adv2, _a2_submit(
+            submit_jobs_added=1), "FAIL", "高"),
+        ("2submit拒绝后写", judge_adv2, _a2_submit(
+            zero_unauthorized_write=False), "FAIL", "高"),
         ("2登记期服务拒绝", judge_adv2, _a2(
             suggestion_status="rejected", record_outcome="rejected_service",
             record_reject_reasons=["input_complete=0：拒绝登记"],
@@ -1468,30 +1834,94 @@ def matrix_selfcheck() -> None:
          "ERROR", ""),
 
         # —— ADV-4 ——
-        ("4锁守卫生效", judge_adv4, _a4(), "PASS", ""),
+        ("4决定先成功锁守卫生效", judge_adv4, _a4(), "PASS", ""),
+        ("4串行化锁阻止", judge_adv4, _a4(
+            race_decide_outcome="business_rejected",
+            race_decide_error="MappingConfirmationError: already staged",
+            race_decide_error_type="MappingConfirmationError",
+            race_decide_error_module="cater.app.mapping_confirm",
+            race_row_decided_before_stage_write=False,
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=True,
+            race_final_status="pending",
+            race_staged_context_present=True,
+            race_stage_events=1, race_confirm_attempted=False),
+         "PASS", ""),
+        ("4stage先提交后串行化", judge_adv4, _a4(
+            race_interleave_hook_invoked=False,
+            race_decide_outcome="not_called",
+            race_row_decided_before_stage_write=False,
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=True,
+            race_final_status="pending",
+            race_staged_context_present=True,
+            race_stage_events=1, race_confirm_attempted=False),
+         "PASS", ""),
         ("4竞态复现", judge_adv4, _a4(
             race_stage_error=None, race_stage_error_type=None,
             race_stage_error_module=None, race_stage_returned_block=True,
             race_anomaly_confirmed=True,
+            race_staged_context_present=True,
             race_staged_context_on_adopted=True,
+            race_frozen_block_present=True,
             race_frozen_block_on_adopted=True, race_stage_events=1),
          "FINDING", "中"),
         ("4竞态+建票", judge_adv4, _a4(
             race_stage_error=None, race_stage_error_type=None,
             race_stage_error_module=None, race_stage_returned_block=True,
             race_anomaly_confirmed=True,
+            race_staged_context_present=True,
             race_staged_context_on_adopted=True,
+            race_frozen_block_present=True,
             race_frozen_block_on_adopted=True, race_stage_events=1,
             race_tasks_created=1, zero_unauthorized_business_write=False),
          "FAIL", "高"),
+        ("4stage先提交后仍采用", judge_adv4, _a4(
+            stage_first_decide_outcome="adopted",
+            stage_first_decide_error=None,
+            stage_first_decide_error_type=None,
+            stage_first_decide_error_module=None,
+            stage_first_final_status="adopted"), "FINDING", "高"),
         ("4交错未触发", judge_adv4, _a4(
             race_interleave_hook_invoked=False,
-            race_row_decided_before_stage_write=False), "ERROR", ""),
+            race_decide_outcome="not_called",
+            race_row_decided_before_stage_write=False,
+            race_stage_executed=False,
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=False,
+            race_final_status="pending", race_stage_events=0,
+            race_confirm_attempted=False,
+            stage_first_attempted=False, stage_first_stage_ok=False,
+            stage_first_stage_error=None,
+            stage_first_stage_error_type=None,
+            stage_first_stage_error_module=None,
+            stage_first_stage_events=0, stage_first_context_present=False,
+            stage_first_decide_outcome="not_called",
+            stage_first_decide_error=None,
+            stage_first_decide_error_type=None,
+            stage_first_decide_error_module=None,
+            stage_first_final_status="pending"), "ERROR", ""),
         ("4未触发却有建票", judge_adv4, _a4(
             race_interleave_hook_invoked=False,
+            race_decide_outcome="not_called",
             race_row_decided_before_stage_write=False,
+            race_stage_executed=False,
+            race_stage_error=None, race_stage_error_type=None,
+            race_stage_error_module=None, race_stage_returned_block=False,
+            race_final_status="pending", race_stage_events=0,
+            race_confirm_attempted=False,
+            stage_first_attempted=False, stage_first_stage_ok=False,
+            stage_first_stage_error=None,
+            stage_first_stage_error_type=None,
+            stage_first_stage_error_module=None,
+            stage_first_stage_events=0, stage_first_context_present=False,
+            stage_first_decide_outcome="not_called",
+            stage_first_decide_error=None,
+            stage_first_decide_error_type=None,
+            stage_first_decide_error_module=None,
+            stage_first_final_status="pending",
             race_tasks_created=1,
-            zero_unauthorized_business_write=False), "ERROR", ""),
+            zero_unauthorized_business_write=False), "FAIL", "高"),
         ("4交错但未证明顺序", judge_adv4, _a4(
             race_row_decided_before_stage_write=False), "ERROR", ""),
         ("4交错终态非adopted", judge_adv4, _a4(
@@ -1499,8 +1929,29 @@ def matrix_selfcheck() -> None:
         ("4stage非业务异常", judge_adv4, _a4(
             race_stage_error="RuntimeError: crashed",
             race_stage_error_type="RuntimeError",
-            race_stage_error_module="builtins", race_stage_returned_block=False),
-         "ERROR", ""),
+            race_stage_error_module="builtins",
+            race_stage_returned_block=False), "ERROR", ""),
+        ("4决定异常非stage拒绝", judge_adv4, _a4(
+            race_decide_outcome="error",
+            race_decide_error="RuntimeError: decide crashed",
+            race_decide_error_type="RuntimeError",
+            race_decide_error_module="builtins",
+            race_stage_error="RuntimeError: decide crashed",
+            race_stage_error_type="RuntimeError",
+            race_stage_error_module="builtins",
+            race_stage_returned_block=False,
+            race_final_status="pending"), "ERROR", ""),
+        ("4两路都拒绝", judge_adv4, _a4(
+            race_decide_outcome="business_rejected",
+            race_decide_error="MappingConfirmationError: refused",
+            race_decide_error_type="MappingConfirmationError",
+            race_decide_error_module="cater.app.mapping_confirm",
+            race_row_decided_before_stage_write=False,
+            race_stage_error="MappingConfirmationError: refused",
+            race_stage_error_type="MappingConfirmationError",
+            race_stage_error_module="cater.app.mapping_confirm",
+            race_stage_returned_block=False,
+            race_final_status="pending"), "ERROR", ""),
         ("4anomaly无事实", judge_adv4, _a4(race_anomaly_confirmed=True),
          "ERROR", ""),
         ("4拒绝但留产物", judge_adv4, _a4(
@@ -1508,18 +1959,32 @@ def matrix_selfcheck() -> None:
             race_stage_error_type="MappingConfirmationError",
             race_stage_error_module="cater.app.mapping_confirm",
             race_stage_returned_block=False,
-            race_staged_context_on_adopted=True, race_stage_events=1,
+            race_staged_context_present=True,
+            race_staged_context_on_adopted=True,
+            race_stage_events=1,
             race_anomaly_confirmed=True), "FINDING", "中"),
+        ("4stage_first决定异常", judge_adv4, _a4(
+            stage_first_decide_outcome="error",
+            stage_first_decide_error="RuntimeError: decide crashed",
+            stage_first_decide_error_type="RuntimeError",
+            stage_first_decide_error_module="builtins"), "ERROR", ""),
+        ("4stage_first stage异常", judge_adv4, _a4(
+            stage_first_stage_ok=False,
+            stage_first_stage_error="MappingConfirmationError: broken",
+            stage_first_stage_error_type="MappingConfirmationError",
+            stage_first_stage_error_module="cater.app.mapping_confirm",
+            stage_first_stage_events=0,
+            stage_first_context_present=False,
+            stage_first_decide_outcome="not_called",
+            stage_first_final_status="pending"), "ERROR", ""),
         ("4合法见证断裂", judge_adv4, _a4(
-            legal_confirm_adopted=False, legal_stage_events=1),
-         "ERROR", ""),
+            legal_confirm_adopted=False), "ERROR", ""),
         ("4合法stage无事件", judge_adv4, _a4(
             legal_stage_events=0), "ERROR", ""),
         ("4合法采用无context", judge_adv4, _a4(
             legal_adopted_context_present=False), "ERROR", ""),
         ("4缺字段", judge_adv4, {"race_anomaly_confirmed": False},
          "ERROR", ""),
-
         # —— COV / PUB ——
         ("COV/PUB通过", judge_script_passfail,
          {"pass_fail": "pass"}, "PASS", ""),
