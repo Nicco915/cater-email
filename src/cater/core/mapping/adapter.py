@@ -49,17 +49,16 @@ def _decimal_text(value: Any) -> Optional[str]:
     return None if d is None else format(d, "f")
 
 
-def _resolve_all(resolver: Resolver, proposal):
+def _resolve_all(resolver: Resolver, proposal, stop_contexts=None):
     """按映射解析全部字段；返回值携带完整物理行身份。
 
-    合计截断（stop_at=total）与验证器覆盖分类共用 _scan_total_rows 的
-    结构锚（身份列/锚点来自提案映射在完整证据网格上的定位），保证
-    build_standard_records 与 validate_mapping 对同一提案得出同一
-    明细边界（E.4 NEG-2：不得以已截断的解析结果自证覆盖完整）。
+    合计截断（stop_at=total）直接采用**同一次验证**派生的受控结构锚
+    （``ValidationResult.stop_contexts``：身份/数量/金额/净重列来自完整
+    证据网格与已验证表头行的语义定位），保证 build_standard_records 与
+    validate_mapping 对同一提案得出同一明细边界；不在适配器另算一套
+    锚点，也不以已截断的解析结果自证覆盖完整（E.4 NEG-2）。
     """
-    from .engine import _identity_field, _total_stop_contexts
-    stop_contexts = _total_stop_contexts(
-        proposal, resolver, _identity_field(proposal))
+    stop_contexts = stop_contexts or {}
     resolved: dict[str, list] = {}
     for m in proposal.field_mappings:
         op = m["op"]
@@ -158,7 +157,7 @@ def build_standard_records(bundle: Any, proposal_data: dict, *,
             f"profile 参数不受控：{extra_params}")
 
     resolver = Resolver(bundle)
-    resolved = _resolve_all(resolver, proposal)
+    resolved = _resolve_all(resolver, proposal, validation.stop_contexts)
     identity_field = profile["identity_field"]
     identity_values = [i for i in resolved.get(identity_field, [])
                        if i.raw not in (None, "")]

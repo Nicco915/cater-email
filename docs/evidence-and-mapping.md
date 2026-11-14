@@ -100,7 +100,9 @@ contracts.md §1–§3。代码：`src/cater/core/evidence/`、
 （`{region_id: {"header_rows": [int]}}`，源自已复核计划）中显式
 授权的行可豁免别名要求（结构层仍生效）。授权来自调用方参数而非
 提案，模型无法在提案里复制冒用；授权只对 `source_ids` 内的区域
-生效（scope-bound），结构非法即 TRUSTED_SCOPE 阻断。
+生效（scope-bound），结构非法即 TRUSTED_SCOPE 阻断。注意：该授权
+只建立**覆盖边界**，不能为金额聚合角色背书——金额锚点只接受声明
+表头文本全部通过注册别名语义确认的表头行（见下 TOTAL 判据）。
 
 伪造/未确认的表头边界被拦下后回退全区域覆盖：first/last 裁剪
 丢下任何有内容的行都由 ROW_COVERAGE 检出阻断，杜绝静默丢行。
@@ -121,44 +123,53 @@ check pass；根因是行截断 Resolver 用“任意格文本含 total 即截�
 与 qty 之和跨列巧合、TOTAL 前缀 SKU 缺单价被当合计），协调者修订后
 最终边界：Resolver 的 `stop_at=total` 截断与验证器覆盖分类**共用**
 `_scan_total_rows`，身份列/锚点来自提案映射在**完整证据网格**上的
-定位。判据：(1) 身份保护覆盖全部非空身份——真实料号（str）、数值型
-料号、TOTAL 前缀但**非纯合计标签**的商品身份（Total Seal Kit 等 SKU，
-缺字段/非法 qty 也按商品保留，由 FIELD_TYPES 等阻断），一律是明细
-行，绝不可能是合计行；(2) 合计标签必须在**受控标签位置**（行首首个
+定位。判据：(1) 身份保护覆盖全部**实际非空身份**——真实料号（str）、
+数值型料号、TOTAL 前缀但**非纯合计标签**的商品身份（Total Seal Kit 等
+SKU，缺字段/非法 qty 也按商品保留，由 FIELD_TYPES 等阻断），一律是
+明细行；数值身份在 qty 锚直接判合计之前得到保护，仅严格 `TOTAL | N`
+（身份格为行内唯一数值、qty 锚同格或为空且值等于数量累计）例外允许
+身份格数值跨到数量聚合；(2) 合计标签必须在**受控标签位置**（行首首个
 非空单元格）且本身是**纯合计标签**（`_TOTAL_LABEL_RE`：total / total
 amount / total qty / total weight / 已支持 words 合计前缀）——行首
 位置只是结构条件，TOTAL 开头的任意商品描述（即使在首列）不是合计
-声明；(3) 数量锚点有数值直接判合计，仅在标签角色已证明、无商品身份
-证据之后；与明细合计是否一致交由 TOTAL_CONSISTENCY 独立核对（分类
-阶段不做总额巧合放行）；(4) 数量锚点无数值时，数值依据只限**受控
-业务聚合锚**——映射定位的 qty/已定位 net_weight，与**映射定位或受控
-表头别名唯一定位的金额列**（`_total_stop_contexts`：映射声明的
-amount 列，加上在该区域 header 型映射唯一指向、且通过
-`_verify_header_row` 结构证明的**同一表头行**内，按受控金额别名
-——profile `header_aliases['amount']` ∪ kit 解析器 `total_price` 词表
-（T'Price/Total Price/总价）——**恰好一列**命中的列；别名多匹配/
-表头行不可证明或不唯一/无一命中 → 不补定位，fail closed hold）——
-同列累计匹配（words 合计行金额=Σ明细+费用），或 TOTAL|5 已证明版式
-（身份格数值为行内唯一数值且等于数量锚点累计）；身份列、HS、单价、
-sets、Factor/任意副本数字列绝不参与累计或合计证明；(5) **数学拟合
-永不授予聚合权**（4179a04 复核返工）：曾实现“枚举全部数值列找
-a×b≈c”的结构证明，但常数 1×单价副本列即可把 Unit Price 列“证明”
-成金额锚（Factor=1 × Price Copy=Unit Price 每行成立，末行单价累计
-巧合值被当合计吞掉非法 qty 行）——该枚举已彻底删除，不存在数字
-黑名单；金额列缺口只由上条受控别名唯一定位补足，无法证明就阻断；
-(6) 费用等业务行只在金额型锚点累计（费用金额属于合计总额，费用
-数量/重量不属于商品合计）；(7) 身份列不可定位时 fail closed，绝不
-回退弱判据；无独立依据的合计候选一律不判合计，歧义行 ROW_COVERAGE
-显式 hold。语义只收紧不假放：合法版式（真实 TOTAL/words 合计、
-Total 品名/料号、双表头、费用角色、TOTAL 后第二业务区域阻断、
-allocated 公共流程、三个错映射负例在 staging 通过且执行期 MAPPED_*
-阻断）行为不变。协调者在未应用修复的已验收 main 生成的两份纯合成
-schema2 旧冻结块（普通 parts 与 allocated kit，源字节/块不改）在修复
-后代码下重放：validation 非阻断、records/fee_rows 逐字节一致、
-mapping_digest 与 adapter_result_digest 重算与 pin 一致——
-VALIDATOR_VERSION 保持 2，有效旧冻结块重放不变，曾依赖吞行 bug 的
-载荷被显式拒绝，无静默 pin 跳过（内部判据 revision 与 snapshot/schema/
-validator 版本变更分开记录，不混淆）。
+声明；候选行携带其它文本（商品描述/备注/第二业务区文字）即歧义，不当
+合计；(3) 映射 qty/unit_price 非空但不可解析（ON REQUEST 等非法业务值）
+→ 歧义，不当合计；缺 qty 却带单价、数量+单价齐全（完整明细形状）→
+商品/明细，不得改名合计来消除缺失/非法字段错误；数量锚点有数值（身份
+格空或纯标签）才直接判合计，与明细是否一致由 TOTAL_CONSISTENCY 独立
+核对；(4) 数量锚点无数值时，数值依据只限**受控业务聚合锚**——映射
+定位的 qty/已定位 net_weight，与在**通过完整 HEADER_BOUNDARY（结构 +
+注册别名语义 + 来源/范围）复核**的表头行内、按受控金额别名（profile
+`header_aliases['amount']` ∪ kit 解析器 `total_price` 词表 T'Price/
+Total Price/总价）**恰好一列**命中的金额列（`_total_stop_contexts`：
+`_verified_header_authority` 与覆盖边界同一条判据）；别名多匹配/表头
+未证明/列角色未知/无一命中 → hold。**提案声明的 amount 列本身不是
+可信语义**：它不参与金额锚点授权，也不会被静默替换成真实金额列来
+“修好”错误提案（记录取值仍来自声明映射，错误映射由既有执行期核对
+拒绝或阻断）；amount index 指向已知 Unit Price/HS/身份/sets 列、与
+其它字段同列、或指向其它已知非金额角色 → HEADER_BOUNDARY 显式阻断
+（六列表格 amount→Unit Price 精确反例）；`trusted_scope` 的调用方
+边界授权只建立覆盖边界，**不能**为金额角色背书，未通过注册别名语义
+确认的表头行不用于金额锚定位；(5) **数学拟合永不授予聚合权**（4179a04 复核返工）：曾实现
+“枚举全部数值列找 a×b≈c”的结构证明，但常数 1×单价副本列即可把 Unit
+Price 列“证明”成金额锚，末行单价累计巧合值被当合计吞掉非法 qty 行
+——该枚举已彻底删除，不存在数字黑名单；身份/HS/单价/sets/Factor/任意
+副本数字列永不取得聚合权，金额列缺口只由受控别名唯一定位补足，无法
+证明就阻断；(6) 费用等业务行只在金额型锚点累计（费用金额属于合计
+总额，费用数量/重量不属于商品合计）；(7) 身份列不可定位时 fail
+closed，绝不回退弱判据；无独立依据的合计候选一律不判合计，歧义行
+ROW_COVERAGE/FIELD_TYPES 显式 hold。语义只收紧不假放：合法版式（真实
+TOTAL/words 合计、Total 品名/料号、双表头、费用角色、TOTAL 后第二业务
+区域阻断、allocated 公共流程、三个错映射负例在 staging 通过且执行期
+MAPPED_* 阻断）行为不变。协调者在未应用修复的已验收 main 生成的两份
+纯合成 schema2 旧冻结块（普通 parts 与 allocated kit，源字节/块不改）
+已作为不可变测试夹具纳入 `tests/fixtures/legacy_v2_synthetic_xvxfj7fb/`
+并由 `tests/core/test_mapping_legacy_replay.py` 自动重放：源 sha/
+legacy.json sha、bundle_id/digest、validation 非阻断、result_id、
+records/fee_rows 逐字节一致，mapping_digest 与 adapter_result_digest
+重算与 pin 一致——VALIDATOR_VERSION 保持 2，有效旧冻结块重放不变，
+曾依赖吞行 bug 的载荷被显式拒绝，无静默 pin 跳过（内部判据 revision 与
+snapshot/schema/validator 版本变更分开记录，不混淆）。
 
 **独立使用 vs 应用接线边界**：standalone 验证（无 trusted_scope）
 只接受 profile 注册别名可确认的语义表头，未知布局一律阻断——

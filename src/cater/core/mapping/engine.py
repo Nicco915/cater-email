@@ -43,12 +43,22 @@ _TOTAL_RE = re.compile(r"^\s*total\b", re.IGNORECASE)
 # (in words) ..."）。TOTAL 前缀的商品名/描述（Total Seal Kit、
 # TOTAL SYNTHETIC SEAL KIT 等）不在其列——它们是身份/描述文本，不是
 # 合计声明（2c3f27e 复核变体 2 与协调者修订反馈）。
+_TOTAL_NOUN = (r"(?:amount|amounts|qty|quantity|quantities|weight|"
+               r"net\s+weight|value|sum|price)")
+# 受控完整标签：total / total: / total (in words) / total amount /
+# total qty / total net weight / ... / total amount (in words): ...。
+# 数量/金额量词可带 colon 与 words 合计前缀；TOTAL 开头但没有受控量词的
+# 商品描述（Total Seal Kit、TOTAL SYNTHETIC SEAL KIT）不是标签。
 _TOTAL_LABEL_RE = re.compile(
-    r"^\s*total\s*$|^\s*total\s+(?:amount|amounts|qty|quantity|quantities|"
-    r"weight|net\s+weight|value|sum)"
-    r"(?:\s*\(?in\s+words\)?)?[\s:].*$|"
-    r"^\s*total\s+(?:amount|amounts|qty|quantity|quantities|weight|"
-    r"net\s+weight|value|sum)\s*\(?in\s+words\)?\s*$",
+    r"^\s*total\s*$"
+    r"|^\s*total\s*[:：]\s*.*$"
+    r"|^\s*total\s*\(?in\s+words\)?\s*$"
+    r"|^\s*total\s*\(?in\s+words\)?\s*[:：].*$"
+    r"|^\s*total\s+" + _TOTAL_NOUN + r"\s*$"
+    r"|^\s*total\s+" + _TOTAL_NOUN
+    + r"(?:\s*\(?in\s+words\)?)?\s*[:：].*$"
+    r"|^\s*total\s+" + _TOTAL_NOUN
+    + r"\s*\(?in\s+words\)?\s*$",
     re.IGNORECASE)
 _CELL_REF_RE = re.compile(r"^([A-Z]{1,3})([0-9]+)$")
 
@@ -86,16 +96,6 @@ def parse_finite_decimal(raw: Any) -> Optional[Decimal]:
     return d
 
 
-def _num(row_cells, col: Optional[int]) -> Optional[Decimal]:
-    """该行某列的有限数值（列缺失/空/不可解析 → None）。"""
-    if col is None:
-        return None
-    cell = _cell_at_col(row_cells, col)
-    if cell is None:
-        return None
-    return parse_finite_decimal(cell.raw_value)
-
-
 def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
                      qty_col: Optional[int], amount_anchors=None,
                      price_col: Optional[int],
@@ -103,59 +103,44 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
     """Resolver 行截断与验证器覆盖分类**共用**的合计行判据扫描。
 
     升序扫描，命中首条合计行即返回 ``{row: row_cells}``；合计角色必须由
-    结构/语义/数值三重独立依据共同确认，绝不依赖“已截断的已消费身份
-    集合”循环自证（E.4 NEG-2：末行品名以 TOTAL 开头且 qty 非数值时，
-    解析提前截止使该身份根本不在 consumed 集合内，旧判据据此吞行）。
-    也绝不靠数字关系拟合授予聚合权（4179a04 复核：常数 1×单价副本列
-    曾把 Unit Price 列“证明”成金额锚，末行单价累计巧合值被当合计，
-    非法 qty 行被吞）。
+    结构/语义/数值独立依据共同确认，绝不依赖“已截断的已消费身份集合”
+    循环自证（E.4 NEG-2：末行品名以 TOTAL 开头且 qty 非数值时，解析
+    提前截止使该身份根本不在 consumed 集合内，旧判据据此吞行），也绝不
+    靠数字关系拟合授予聚合权（4179a04：常数 1×单价副本列曾把 Unit Price
+    列“证明”成金额锚，末行单价累计巧合值被当合计吞掉非法 qty 行）。
 
     判据（对每行，升序扫描）：
-    - 身份列非空字符串且**不是纯合计标签** → **明细行**（真实料号与
-      Total Seal Kit 等 TOTAL 前缀 SKU 同等保护；完整可信范围判断，
-      不经已截断的解析结果）。缺字段/非法 qty 的 TOTAL 前缀 SKU 按
-      商品保留，由 FIELD_TYPES 等阻断，绝不因“不完整商品”被当
-      “已证明合计”吞掉；
+    - 身份列**任何非空且不是纯合计标签的值**（字符串与数值一视同仁）
+      → **明细行**：TOTAL 前缀 SKU、数值料号、缺 qty/price 的不完整商品
+      同等保护，绝不因“字段不完整”被改名为合计；完整可信范围判断，
+      不经已截断的解析结果；
     - 合计标签必须在**受控标签位置**（行首首个非空单元格）且本身是
       **纯合计标签**（``_TOTAL_LABEL_RE``：total / total amount / total
-      qty / total weight / ...）。行首位置只是结构条件，不单独构成
-      语义授权——TOTAL 开头的任意商品描述（即使在首列）不是合计声明；
-    - 数量锚点与（不同列的）单价锚点齐全 → **明细形状**（合计行从不
-      同时带数量与单价），按明细累计；
-    - 数量锚点有数值 → **合计行**——仅在已证明标签角色、且无商品身份
-      证据（上两条已排除真实/数值/TOTAL 前缀身份）之后；与明细合计
-      是否一致交由 TOTAL_CONSISTENCY 独立核对，分类阶段不做总额巧合
-      放行；
-    - 数量锚点无数值时，**受控业务聚合锚**（映射定位的 qty/net_weight
-      列与映射定位或受控表头别名唯一定位的金额列，见
-      ``_total_stop_contexts``）同列累计匹配 → **合计行**（如 words
-      合计行金额=Σ明细+费用）；
-    - ``TOTAL | 5`` 已证明版式：身份格数值是行内唯一数值，且等于
-      **数量锚点**累计 → **合计行**；
-    - 其余（无独立结构/语义/数值依据）→ 不是合计行：歧义保留给覆盖
-      检查阻断，绝不吞行。
+      qty / ...）。行首位置只是结构条件，不单独构成语义授权；
+    - 候选行带其它文本（商品描述/备注/第二业务区）→ 歧义，不当合计；
+    - 映射的 qty/unit_price 列非空但不可解析为有限数值（如 ON REQUEST）
+      → 非法业务值，歧义，不当合计；缺 qty 但带单价 → 商品/歧义；
+    - 数量+单价齐全 → 完整明细形状，按明细累计；
+    - 身份格为数值（数值料号）时，仅 ``TOTAL | N`` 已证明版式允许跨到
+      数量聚合：身份格为行内**唯一**数值，且 qty 锚点同格或为空，其值
+      等于 qty 锚点累计；否则歧义，绝不以 qty 数值直接判合计；
+    - 数量锚点有数值（身份格为空或为纯标签）→ **合计行**；与明细合计
+      是否一致交由 TOTAL_CONSISTENCY 独立核对；
+    - 数量锚点无数值时，**受控业务聚合锚**（映射定位的 qty/net_weight，
+      与已验证表头行受控别名唯一定位的金额列，见
+      ``_total_stop_contexts``）同列累计匹配 → **合计行**（words 合计）；
+    - 其余无独立依据 → 不是合计：歧义行保留给覆盖检查阻断，绝不吞行。
 
-    数值累计同样只限受控业务聚合锚：明细行在各锚点列累计；身份列为
-    空的业务行（如费用行）只在**金额型锚点**累计（费用金额属于合计
-    总额，费用数量/重量不属于商品数量/重量合计）。身份列、HS、单价、
-    sets、Factor/副本等任意数字列绝不参与累计或候选合计证明——没有
-    任何“数字关系成立”（如 a×b≈c）可以授予聚合权（禁止任意数字列
-    凑和与数学拟合；金额列缺口只由受控表头别名唯一定位补足）。
-
-    身份列不可定位（映射缺失/冲突）时不产出任何合计行——fail closed，
-    绝不回退到“任意格含 total 即截断”的弱判据（该弱判据正是本缺陷
-    的根源；此时覆盖检查会把未知行全部拦下）。
+    数值累计同样只限受控业务聚合锚：明细行在各锚点列累计；无身份业务行
+    （费用等）只在金额型锚点累计。身份列、HS、单价、sets、Factor/副本等
+    任意数字列绝不参与累计或候选合计证明——不存在“数字关系成立”授予
+    聚合权的路径；金额列只由受控表头别名唯一定位（失败即 hold）。
     """
     if identity_col is None:
         return {}
-    anchors = set(amount_anchors or ())
+    anchors = set(amount_anchors or ()) - {identity_col}
     price_shape_col = price_col if price_col is not None \
         and price_col != qty_col and price_col not in anchors else None
-    # 受控业务聚合锚：数量/净重（映射定位）+ 金额（映射定位，或映射缺
-    # 失/失败时由 _total_stop_contexts 在已验证同一表头行按受控金额别名
-    # 唯一定位，见该函数）。任何列都不会因数字关系（如常数
-    # Factor×Price Copy≈Unit Price）获得聚合权——数学拟合不是字段
-    # 语义，金额列缺口只由受控别名唯一定位补足，多匹配/无法证明就 hold。
     agg_anchors = {c for c in (qty_col, net_weight_col) if c is not None} \
         | anchors
     if not agg_anchors:
@@ -181,6 +166,17 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
             sums[col] += n
             have[col] += 1
 
+    def _raw_and_num(cells, col):
+        if col is None:
+            return None, None
+        cell = _cell_at_col(cells, col)
+        if cell is None:
+            return None, None
+        raw = cell.raw_value
+        if raw in (None, ""):
+            return raw, None
+        return raw, parse_finite_decimal(raw)
+
     for r in sorted(rows_map):
         if r < first_row:
             continue
@@ -188,32 +184,55 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
         non_empty = [c for c in row_cells if c.raw_value not in (None, "")]
         if not non_empty:
             continue
-        id_cell = _cell_at_col(row_cells, identity_col)
-        id_raw = id_cell.raw_value if id_cell is not None else None
-        if isinstance(id_raw, str) and id_raw.strip()                 and not _TOTAL_LABEL_RE.match(id_raw):
-            # 真实身份值与 TOTAL 前缀 SKU：完整可信范围内的明细行，
-            # 绝不可能是合计行。
+        id_raw, _id_num = _raw_and_num(row_cells, identity_col)
+        id_text = id_raw.strip() if isinstance(id_raw, str) else ""
+        id_is_label = bool(id_text) and \
+            bool(_TOTAL_LABEL_RE.match(id_text))
+        id_occupied = id_raw not in (None, "")
+        # 1) 非标签文本身份：真实料号 / TOTAL 前缀 SKU / Total Seal Kit，
+        #    完整可信范围内的明细行，绝不可能是合计（不论其后字段是否
+        #    缺失/非法——缺字段商品不得改名为合计来消除错误）。
+        if id_text and not id_is_label:
             _accumulate(row_cells, amount_only=False)
             continue
-        # 可信标签位置（行首首个非空单元格）+ 纯合计标签语义。
         first = min(non_empty, key=lambda c: (_column_index(c.locator) or 0))
-        if not (isinstance(first.raw_value, str)
-                and _TOTAL_LABEL_RE.match(first.raw_value)):
-            # 非合计声明行（商品描述、费用行、次表头等）：业务行只在
-            # 金额型锚点累计。
+        first_is_label = isinstance(first.raw_value, str) and \
+            bool(_TOTAL_LABEL_RE.match(first.raw_value))
+        if not first_is_label:
+            # 无受控表头标签：有身份证据的行按明细累计；其余（费用/备注）
+            # 只累计金额型锚。数值身份在此同样得到保护。
+            if id_occupied:
+                _accumulate(row_cells, amount_only=False)
+            else:
+                _accumulate(row_cells, amount_only=True)
+            continue
+        # 2) 受控行首标签：候选合计行。携带其它文本（商品描述、备注、
+        #    第二业务区文字）→ 歧义，不当合计。
+        extra_text = [
+            c for c in non_empty if c is not first
+            and isinstance(c.raw_value, str) and c.raw_value.strip()]
+        if extra_text:
             _accumulate(row_cells, amount_only=True)
             continue
-        # 合计候选行：结构/语义/数值三重独立依据共同确认。
-        if _num(row_cells, price_shape_col) is not None                 and _num(row_cells, qty_col) is not None:
-            # 数量+单价齐全的行是完整明细形状，不得当合计终结。
+        qty_raw, qty_num = _raw_and_num(row_cells, qty_col)
+        price_raw, price_num = _raw_and_num(row_cells, price_col)
+        # 3) 非空但不可解析的 qty/单价是非法业务值，不能作为合计依据。
+        if qty_raw not in (None, "") and qty_num is None:
+            _accumulate(row_cells, amount_only=True)
+            continue
+        if price_raw not in (None, "") and price_num is None:
+            _accumulate(row_cells, amount_only=True)
+            continue
+        # 4) 数量+单价齐全 = 完整明细形状（含字面 TOTAL 料号正例）。
+        if qty_num is not None and price_shape_col is not None \
+                and price_num is not None:
             _accumulate(row_cells, amount_only=False)
             continue
-        id_occupied = id_raw not in (None, "")
-        if _num(row_cells, qty_col) is not None:
-            # 数量锚点有数值即具备合计的数值形态（标签角色已证明、无
-            # 商品身份证据）；与明细合计是否一致交由 TOTAL_CONSISTENCY
-            # 独立核对（不做总额巧合放行，也不误杀版式差异）。
-            return {r: row_cells}
+        # 5) 缺数量却带单价：商品/歧义（缺字段商品不能改名合计）。
+        if qty_num is None and price_shape_col is not None \
+                and price_num is not None:
+            _accumulate(row_cells, amount_only=True)
+            continue
         numerics = []
         for c in non_empty:
             n = parse_finite_decimal(c.raw_value)
@@ -223,17 +242,28 @@ def _scan_total_rows(rows_map, *, first_row: int, identity_col: Optional[int],
             if col is None:
                 continue
             numerics.append((col, n))
-        if id_occupied and len(numerics) == 1:
-            # TOTAL | 5 已证明版式：身份格数值是行内唯一数值，只允许
-            # 与**数量锚点**累计匹配（不跨任意列）。
-            col, n = numerics[0]
-            if col != qty_col and qty_col is not None                     and have.get(qty_col, 0) >= 1                     and _decimals_close_sum(sums[qty_col], n):
-                return {r: row_cells}
+        # 6) 数值身份（数值料号）在 qty 锚直接判合计之前得到保护：仅
+        #    TOTAL | N 严格版式（身份格为行内唯一数值，qty 锚同格或为空，
+        #    且值等于 qty 累计）例外；其余视为歧义商品行。
+        if id_occupied and not id_is_label:
+            if len(numerics) == 1 and qty_col is not None:
+                col, n = numerics[0]
+                qty_same_or_empty = (col == qty_col
+                                     or qty_raw in (None, ""))
+                if qty_same_or_empty and have.get(qty_col, 0) >= 1 \
+                        and _decimals_close_sum(sums[qty_col], n):
+                    return {r: row_cells}
+            _accumulate(row_cells, amount_only=True)
+            continue
+        # 7) 数量锚点有数值：合计行（身份格空/纯标签，标签角色已证明）。
+        if qty_num is not None:
+            return {r: row_cells}
+        # 8) 数量为空：只允许受控业务聚合锚同列累计匹配（words 合计）。
         for col, n in numerics:
-            if col == identity_col and id_occupied:
-                continue  # 身份列数值不作合计证明（防数值 SKU 巧合）
-            if col in sums and have.get(col, 0) >= 1                     and _decimals_close_sum(sums[col], n):
+            if col in sums and have.get(col, 0) >= 1 \
+                    and _decimals_close_sum(sums[col], n):
                 return {r: row_cells}
+        _accumulate(row_cells, amount_only=True)
     return {}
 
 
@@ -269,67 +299,258 @@ def _amount_header_aliases(profile) -> set:
     return {normalize_header(k) for k in keys if str(k).strip()}
 
 
+def _non_amount_role_aliases(profile) -> dict[str, set]:
+    """非金额受控列角色词表（用于拒绝 amount 映射指向其它已知列）。
+
+    来源：profile ``header_aliases`` 中除 amount 以外的全部字段，加上既有
+    kit 解析器的 part_code/HS/sets/qty/unit_price/net_weight 等词表。
+    这些角色（身份、HS、单价、sets、数量、净重、品名等）的数字列没有
+    金额聚合权；amount 映射指向它们即映射与语义证据冲突。
+    """
+    from ..parsing.kit_confirmed import _KIT_ALIASES
+    roles: dict[str, set] = {}
+    if profile is not PROFILE_UNKNOWN:
+        for field, aliases in (profile.get("header_aliases") or {}).items():
+            if field == "amount":
+                continue
+            keys = {normalize_header(a) for a in aliases if str(a).strip()}
+            if keys:
+                roles.setdefault(field, set()).update(keys)
+    for kit_field, role in (
+            ("part_code", "part_code"), ("hs_code_titled", "hs_code"),
+            ("sets", "sets"), ("qty", "qty"), ("unit_price", "unit_price"),
+            ("net_weight", "net_weight"), ("unit_weight", "unit_weight"),
+            ("description", "description")):
+        keys = {normalize_header(k) for k in _KIT_ALIASES.get(kit_field, ())
+                if str(k).strip()}
+        if keys:
+            roles.setdefault(role, set()).update(keys)
+    return roles
+
+
 def _locate_amount_alias_column(resolver, region_id, header_rows, aliases
                                 ) -> Optional[int]:
-    """在**已验证同一表头行**内按受控金额别名唯一定位金额聚合列。
+    """在**已验证表头行**内按受控金额别名唯一定位金额聚合列。
 
-    - 表头行必须唯一（本区域 header 型列映射引用唯一指向的行）且通过
-      ``_verify_header_row`` 结构证明（≥2 非空、文本为主；consumed
-      维度在 stop-context 阶段尚无消费集合，恒空集）；
-    - 别名命中**恰好一列** → 该列；多列命中（多候选冲突）/无一命中/
-      表头行不可证明或不唯一 → None（fail closed，不猜）。
-
-    该定位只补“映射未声明/未解析金额列”的缺口；身份/HS/单价/sets/
-    Factor/任意副本列的词表外文本永不命中，因此永远不可能借此获得
-    聚合权。
+    只接受通过完整 HEADER_BOUNDARY 语义/来源/范围复核的表头行
+    （``_verified_header_authority``，同一路径也用于覆盖边界），不接受
+    仅结构通过的行。别名命中**恰好一列** → 该列；多列命中（Amount 与
+    T'Price 并存等多候选）/无一命中/表头未证明 → None（fail closed，
+    不猜）。身份/HS/单价/sets/Factor/任意副本列的词表外文本永不命中，
+    因此永远不能借此获得聚合权。
     """
-    if not aliases or not header_rows or len(header_rows) != 1:
+    if not aliases or not header_rows:
         return None
-    row_cells = resolver._rows.get(region_id, {}).get(
-        next(iter(header_rows)), [])
-    if not row_cells:
+    hits = set()
+    for h in sorted(header_rows):
+        for c in resolver._rows.get(region_id, {}).get(h, []):
+            if normalize_header(c.raw_value) in aliases:
+                col = _column_index(c.locator)
+                if col is not None:
+                    hits.add(col)
+    return next(iter(hits)) if len(hits) == 1 else None
+
+
+def _header_role_at_column(resolver, region_id, header_rows, col,
+                           role_aliases, amount_aliases) -> Optional[str]:
+    """已验证表头行内该列文本命中的非金额受控角色（无则 None）。"""
+    if col is None or not header_rows:
         return None
-    ok, _why = _verify_header_row(row_cells, set())
-    if not ok:
-        return None
-    hits = sorted({col for col in (_column_index(c.locator) for c in row_cells
-                                   if normalize_header(c.raw_value) in aliases)
-                   if col is not None})
-    return hits[0] if len(hits) == 1 else None
+    for h in sorted(header_rows):
+        for c in resolver._rows.get(region_id, {}).get(h, []):
+            if _column_index(c.locator) != col:
+                continue
+            norm = normalize_header(c.raw_value)
+            if not norm or norm in amount_aliases:
+                continue
+            for role in sorted(role_aliases):
+                if norm in role_aliases[role]:
+                    return role
+    return None
 
 
-def _total_stop_contexts(proposal, resolver, identity_field: str
-                         ) -> dict[str, dict]:
-    """每个区域构造合计判据所需的结构锚（Resolver 与验证器共用同一份）。
+def _declared_header_rows(proposal, region_id: str) -> list[int]:
+    """提案在该区域声明的表头行（header 型列映射引用、去重升序）。"""
+    rows = set()
+    for m in proposal.field_mappings:
+        op = m["op"]
+        if op.get("op") != OP_COLUMN or op.get("region") != region_id:
+            continue
+        column = op.get("column") or {}
+        if column.get("kind") == "header" \
+                and isinstance(column.get("header_row"), int):
+            rows.add(column["header_row"])
+    return sorted(rows)
 
-    身份列 + qty/amount/price 锚点全部来自**提案的映射引用**在完整证据
-    网格上的定位；锚点缺失记 None，由判据 fail-closed 分支处理。
 
-    金额聚合锚（``amount_anchors``）只来自受控语义定位，绝不来自数字
-    关系拟合：
-    - 提案声明的 amount 映射定位到的列；
-    - 以及（无论映射成功与否，作为独立受控证据）在已验证同一表头行按
-      受控金额别名**唯一**命中的列（profile header_aliases['amount']
-      ∪ kit 解析器 total_price 词表；多匹配/不可证明 → 不补，hold）。
+def _alias_table_and_links(proposal, profile, identity_field: Optional[str]
+                           ) -> tuple[dict, set]:
+    """profile 语义别名表 + identity_links 辅助身份字段（共用身份别名）。"""
+    alias_table = {} if profile is PROFILE_UNKNOWN else \
+        (profile.get("header_aliases") or {})
+    link_aux: set = set()
+    for link in proposal.identity_links:
+        left = link["left"]["field"]
+        right = link["right"]["field"]
+        if left == identity_field and right != identity_field:
+            link_aux.add(right)
+        elif right == identity_field and left != identity_field:
+            link_aux.add(left)
+    return alias_table, link_aux
 
-    身份/HS/单价/sets/任意副本数字列因此永远不可能获得聚合权。
+
+def _aliases_for_field(alias_table: dict, identity_field: Optional[str],
+                       link_aux: set, field: str):
+    """字段的可信表头别名（identity_links 辅助字段共用身份别名）。"""
+    target = identity_field if field in link_aux else field
+    aliases = alias_table.get(target)
+    if aliases is None:
+        return None  # 未知语义：无独立确认不得作为可信边界
+    return {_norm_header_alias(a) for a in aliases}
+
+
+def _preliminary_identity_values(proposal, resolver,
+                                 identity_field: Optional[str]) -> dict:
+    """不截断的初步身份解析（仅为表头语义/覆盖边界提供 consumed 证据）。
+
+    使用完整声明行范围（stop_at=total 在此不截断），行身份完全由证据
+    网格决定；该结果绝不作为最终记录/覆盖账本，只用于 ``_verify_header_row``
+    的“表头不得含已消费身份值”检查，避免解析截断与表头验证互相自证。
+    """
+    by_region: dict[str, list] = {}
+    if not identity_field:
+        return by_region
+    for m in proposal.field_mappings:
+        if m["field"] != identity_field:
+            continue
+        op = m["op"]
+        region_id = op.get("region")
+        if resolver.regions.get(region_id) is None:
+            continue
+        if op["op"] == OP_CELL:
+            value, _errs = resolver.resolve_cell(region_id, op)
+            items = [value] if value is not None else []
+        else:
+            items, _errs, _first = resolver.resolve_column(region_id, op)
+        for item in items:
+            if item is not None:
+                # 空占位行同样代表该区域的身份物理行（region+row），
+                # 表头验证需要“区域存在/明细起点”事实；consumed 集合
+                # 另行过滤空白值。
+                by_region.setdefault(item.region_id or region_id,
+                                     []).append(item)
+    return by_region
+
+
+def _verified_header_authority(proposal, resolver, values_by_region, *,
+                               identity_field, profile,
+                               allowed_scope_sources,
+                               authorized_boundaries
+                               ) -> tuple[dict[str, set], dict[str, set],
+                                          list]:
+    """声明表头的完整 HEADER_BOUNDARY 语义/来源/范围复核。
+
+    与覆盖检查使用同一判据（结构 + 声明字段的注册别名语义 + 可信调用方
+    authorized 边界 + 来源范围 + 边界顺序/已消费身份值）。返回
+    ``(verified, alias_verified, problems)``：``verified`` 是覆盖边界可信
+    的表头行（含调用方授权行），``alias_verified`` 只含**声明文本全部
+    通过注册别名语义确认**的行——金额锚点只能来自后者，调用方边界授权
+    不能为金额角色背书。结构检查 ``_verify_header_row`` 只是第一层，
+    绝不另开仅结构通过的弱入口。
+    """
+    alias_table, link_aux = _alias_table_and_links(
+        proposal, profile, identity_field)
+    authority: dict[str, set] = {}
+    # 仅通过**注册别名语义确认**的表头行：金额聚合锚只能来自这些行，
+    # 调用方 trusted_scope 的边界授权（authorized）不能为金额角色背书。
+    alias_authority: dict[str, set] = {}
+    problems: list = []
+    for region_id, items in values_by_region.items():
+        region = resolver.regions.get(region_id)
+        if region is None:
+            continue
+        rows_map = resolver._rows.get(region_id, {})
+        declared = _declared_header_rows(proposal, region_id)
+        consumed = {i.row for i in items if i.raw not in (None, "")}
+        if not declared:
+            authority[region_id] = set()
+            continue
+        consumed_ids = {normalize_identifier(i.raw) for i in items
+                        if i.raw not in (None, "")}
+        authorized = authorized_boundaries.get(region_id, set()) \
+            if region.source_id in allowed_scope_sources else set()
+        verified: set = set()
+        alias_verified: set = set()
+        for h in declared:
+            ok, why = _verify_header_row(rows_map.get(h, []), consumed_ids)
+            if ok and consumed and h < min(consumed):
+                specs = [
+                    (m["field"], m["op"]["column"].get("text"))
+                    for m in proposal.field_mappings
+                    if m["op"].get("op") == OP_COLUMN
+                    and m["op"].get("region") == region_id
+                    and m["op"].get("column", {}).get("kind") == "header"
+                    and m["op"]["column"].get("header_row") == h]
+                bad = [
+                    f for f, text in specs
+                    if _aliases_for_field(alias_table, identity_field,
+                                         link_aux, f) is None
+                    or _norm_header_alias(text) not in _aliases_for_field(
+                        alias_table, identity_field, link_aux, f)]
+                if not bad:
+                    verified.add(h)
+                    alias_verified.add(h)
+                    continue
+                if h in authorized:
+                    # 调用方授权只建立覆盖边界，不构成表头文本/列角色的
+                    # 语义确认；该行不得用于金额聚合锚定位。
+                    verified.add(h)
+                    continue
+                why = ("声明表头未通过语义确认：字段 "
+                       + ", ".join(sorted(bad))
+                       + " 的表头文本不在已注册别名内"
+                         "（未知语义，无独立确认不得作为可信边界）")
+            elif ok:
+                why = "声明表头行晚于或等于明细行（边界冲突）"
+            problems.append({"region": region_id, "header_row": h,
+                             "reason": why})
+        authority[region_id] = verified
+        alias_authority[region_id] = alias_verified
+    return authority, alias_authority, problems
+
+
+def _total_stop_contexts(proposal, resolver, identity_field: Optional[str], *,
+                         profile,
+                         allowed_scope_sources=(),
+                         authorized_boundaries=None
+                         ) -> tuple[dict, dict, list]:
+    """构造合计判据所需的受控结构/语义锚（Resolver 与验证器共用）。
+
+    返回 ``(contexts, verified_headers, problems)``：
+
+    - identity/qty/unit_price/net_weight 列来自提案映射在完整证据网格上
+      的定位（表头多匹配/缺失 → None，由判据 fail-closed 分支处理）；
+    - 金额聚合锚只来自**已通过注册别名语义确认的表头行**上受控金额别名
+      的唯一定位（profile header_aliases['amount'] ∪ kit total_price
+      词表）。提案声明的 amount 列本身不构成证据、永不自行授权聚合；
+      指向身份/HS/单价/sets 等已知其它角色或与其它字段同列 → 记录
+      blocking 级 problem（HEADER_BOUNDARY），绝不把声明字段自证为
+      聚合权；
+    - 表头行必须通过 ``_verified_header_authority`` 的结构+语义+来源+
+      范围复核；多匹配/未证明表头/调用方边界授权行/列角色未知 → 不给
+      金额锚点（hold）。
     """
     contexts: dict[str, dict] = {}
-    header_rows: dict[str, set] = {}
+    raw_cols: dict[str, dict] = {}
     for m in proposal.field_mappings:
         op = m["op"]
         if op.get("op") != OP_COLUMN:
             continue
         region_id = op.get("region")
-        column = op.get("column") or {}
-        if column.get("kind") == "header":
-            header_rows.setdefault(region_id, set()).add(
-                column.get("header_row"))
         col = _mapped_column_index(resolver, region_id, op)
-        ctx = contexts.setdefault(region_id, {
-            "identity_col": None, "qty_col": None,
-            "amount_col": None, "price_col": None,
-            "net_weight_col": None})
+        ctx = raw_cols.setdefault(region_id, {
+            "identity_col": None, "qty_col": None, "amount_col": None,
+            "price_col": None, "net_weight_col": None})
         if m["field"] == identity_field:
             ctx["identity_col"] = col
         elif m["field"] == "qty":
@@ -340,18 +561,70 @@ def _total_stop_contexts(proposal, resolver, identity_field: str
             ctx["price_col"] = col
         elif m["field"] == "net_weight":
             ctx["net_weight_col"] = col
-    aliases = _amount_header_aliases(_primary_profile(proposal))
-    for region_id, ctx in contexts.items():
-        anchors = set()
-        if ctx["amount_col"] is not None:
-            anchors.add(ctx["amount_col"])
+
+    values_by_region = _preliminary_identity_values(
+        proposal, resolver, identity_field)
+    verified_headers, alias_headers, header_problems = \
+        _verified_header_authority(
+            proposal, resolver, values_by_region,
+            identity_field=identity_field, profile=profile,
+            allowed_scope_sources=allowed_scope_sources,
+            authorized_boundaries=authorized_boundaries or {})
+    problems: list = list(header_problems)
+    aliases = _amount_header_aliases(profile)
+    role_aliases = _non_amount_role_aliases(profile)
+
+    for region_id, ctx in raw_cols.items():
+        identity_col = ctx["identity_col"]
+        qty_col = ctx["qty_col"]
+        price_col = ctx["price_col"]
+        net_weight_col = ctx["net_weight_col"]
+        amount_col = ctx["amount_col"]
+        alias_rows = alias_headers.get(region_id, set())
+        role_rows = verified_headers.get(region_id, set())
         alias_col = _locate_amount_alias_column(
-            resolver, region_id, header_rows.get(region_id), aliases)
+            resolver, region_id, alias_rows, aliases)
+        conflicts: list[str] = []
+        if alias_col is not None and identity_col is not None \
+                and alias_col == identity_col:
+            conflicts.append("受控金额表头列与身份列同列（身份列永不取得"
+                             "聚合权）")
+            alias_col = None
+        if amount_col is not None:
+            if identity_col is not None and amount_col == identity_col:
+                conflicts.append("amount 映射指向身份列（身份列永无金额"
+                                 "聚合权）")
+            elif qty_col is not None and amount_col == qty_col:
+                conflicts.append("amount 映射与数量列同列（字段冲突）")
+            elif price_col is not None and amount_col == price_col:
+                conflicts.append("amount 映射与单价列同列（单价列永不取得"
+                                 "金额聚合权）")
+            elif net_weight_col is not None \
+                    and amount_col == net_weight_col:
+                conflicts.append("amount 映射与净重列同列（字段冲突）")
+            else:
+                role = _header_role_at_column(
+                    resolver, region_id, role_rows, amount_col,
+                    role_aliases, aliases)
+                if role is not None:
+                    conflicts.append(
+                        f"amount 映射指向已验证的 {role} 列"
+                        "（该列语义不是金额，拒绝聚合权）")
+        for reason in conflicts:
+            problems.append({"region": region_id,
+                             "amount_column": amount_col,
+                             "reason": reason})
+        anchors = set()
         if alias_col is not None:
             anchors.add(alias_col)
-        ctx["amount_anchors"] = frozenset(anchors)
-        del ctx["amount_col"]
-    return contexts
+        contexts[region_id] = {
+            "identity_col": identity_col,
+            "qty_col": qty_col,
+            "price_col": price_col,
+            "net_weight_col": net_weight_col,
+            "amount_anchors": frozenset(anchors),
+        }
+    return contexts, verified_headers, problems
 
 
 def _norm_header_alias(text: Any) -> str:
@@ -622,6 +895,10 @@ class ValidationResult:
     # 受控费用行归属（仅声明 fee_row_role 的 profile；由验证器在可信
     # 边界内逐行判定，适配器直接采用——同一次验证的事实，不重判）。
     fee_rows: list = field(default_factory=list)
+    # 合计边界结构锚（身份/qty/金额/净重列与受控金额锚）。同一次验证
+    # 派生的解析边界，供适配器重放使用；不进入结果摘要/序列化。
+    stop_contexts: dict = field(default_factory=dict, repr=False,
+                                compare=False)
 
     @property
     def blocking(self) -> bool:
@@ -1082,7 +1359,11 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 自证（E.4 NEG-2 伪 TOTAL 吞行缺陷的根治边界）。
     identity_field = _identity_field(proposal)
     profile = _primary_profile(proposal)
-    stop_contexts = _total_stop_contexts(proposal, resolver, identity_field)
+    stop_contexts, header_authority, stop_problems = _total_stop_contexts(
+        proposal, resolver, identity_field, profile=profile,
+        allowed_scope_sources=allowed_scope_sources,
+        authorized_boundaries=authorized_boundaries)
+    v.stop_contexts = stop_contexts
     resolved: dict[str, list] = {}
     resolve_errors: dict[str, list] = {}
     cache_missing: list = []
@@ -1131,36 +1412,22 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
     # 末行）。可信上界 = 区域已用行，遇到 TOTAL 行结束明细块。范围
     # 内有内容但未归属、未排除的行一律阻断（不猜测删行）。
     # identity_field/profile/stop_contexts 已在第 6 步前计算。
-    # 语义表头别名表（版本化受控词表）：模型声明的 header 文本必须
-    # 命中其映射字段在 profile 注册的别名，未知文本不构成可信明细
-    # 边界。identity_links 的辅助身份字段（如 part_code_supp）语义上
-    # 等同身份字段，共用其别名。
-    _alias_table = {} if profile is PROFILE_UNKNOWN else \
-        (profile.get("header_aliases") or {})
-    _link_aux: set = set()
-    for _lk in proposal.identity_links:
-        _lf, _rf = _lk["left"]["field"], _lk["right"]["field"]
-        if _lf == identity_field and _rf != identity_field:
-            _link_aux.add(_rf)
-        elif _rf == identity_field and _lf != identity_field:
-            _link_aux.add(_lf)
-
-    def _aliases_for(field: str):
-        target = identity_field if field in _link_aux else field
-        aliases = _alias_table.get(target)
-        if aliases is None:
-            return None  # 未知语义：无独立确认不得作为可信边界
-        return {_norm_header_alias(a) for a in aliases}
-
-    # 全部注册别名的并集：次表头行判定的语义确认依据（只读）。
+    # 语义表头别名表（版本化受控词表）：次表头行判定用（只读）；
+    # 声明的可信边界/金额锚点已在第 6 步由 _verified_header_authority
+    # 用同一套 HEADER_BOUNDARY 语义/来源/范围判据复核。
+    _alias_table, _link_aux = _alias_table_and_links(
+        proposal, profile, identity_field)
     _alias_union: set = set()
     for _field in _alias_table:
-        _aliases = _aliases_for(_field)
+        _aliases = _aliases_for_field(
+            _alias_table, identity_field, _link_aux, _field)
         if _aliases:
             _alias_union |= _aliases
 
     unexplained: dict[str, list] = {}
-    boundary_problems: list = []
+    # 表头/金额锚点冲突（第 6 步结果）与覆盖循环新增的边界问题进入
+    # 同一 blocking check；合法载荷的 check 形态与旧档逐字节一致。
+    boundary_problems: list = list(stop_problems)
     total_mismatches: list = []
     fee_problems: list = []
     fee_attributed: list = []
@@ -1174,13 +1441,6 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
             region = resolver.regions.get(region_id)
             if region is None:
                 continue
-            declared_headers = sorted({
-                m["op"]["column"]["header_row"]
-                for m in proposal.field_mappings
-                if m["op"].get("op") == OP_COLUMN
-                and m["op"].get("region") == region_id
-                and m["op"].get("column", {}).get("kind") == "header"
-                and isinstance(m["op"]["column"].get("header_row"), int)})
             consumed = {item.row for item in items
                         if item.raw not in (None, "")}
             consumed_ids = {normalize_identifier(i.raw) for i in items
@@ -1190,48 +1450,11 @@ def validate_mapping(bundle: Any, proposal_data: Any, *,
                 if ex["region"] == region_id:
                     excluded.update(ex["rows"])
             rows_map = resolver._rows.get(region_id, {})
-            # 调用方授权的表头行（源自已复核计划，scope-bound：只对
-            # 可信来源集合内的区域生效）。
-            authorized = authorized_boundaries.get(region_id, set()) \
-                if region.source_id in allowed_scope_sources else set()
             # 声明表头必须经过程序验证（独立可信边界）：结构性检查
             # （数据型行/含消费身份值/晚于明细行）+ 语义确认（声明
             # 文本必须是映射字段的已注册别名，或调用方显式授权的行）。
-            # 启发式“看起来像表头”不构成边界：文本丰富的数据行
-            # 被声明为表头时会在此被拦下，回退全区域覆盖后未归属
-            # 内容行由 ROW_COVERAGE 阻断，杜绝静默丢行。
-            verified_headers = set()
-            for h in declared_headers:
-                ok, why = _verify_header_row(rows_map.get(h, []),
-                                             consumed_ids)
-                if ok and consumed and h < min(consumed):
-                    if h in authorized:
-                        verified_headers.add(h)
-                        continue
-                    specs = [
-                        (m["field"], m["op"]["column"].get("text"))
-                        for m in proposal.field_mappings
-                        if m["op"].get("op") == OP_COLUMN
-                        and m["op"].get("region") == region_id
-                        and m["op"].get("column", {}).get("kind") == "header"
-                        and m["op"]["column"].get("header_row") == h]
-                    bad = [f for f, text in specs
-                           if _aliases_for(f) is None
-                           or _norm_header_alias(text) not in _aliases_for(f)]
-                    if bad:
-                        why = ("声明表头未通过语义确认：字段 "
-                               + ", ".join(sorted(bad))
-                               + " 的表头文本不在已注册别名内"
-                                 "（未知语义，无独立确认不得作为"
-                                 "可信边界）")
-                    else:
-                        verified_headers.add(h)
-                        continue
-                elif ok:
-                    why = "声明表头行晚于或等于明细行（边界冲突）"
-                boundary_problems.append({"region": region_id,
-                                          "header_row": h,
-                                          "reason": why})
+            # 该复核在第 6 步完成并复用，绝不在解析后另开仅结构入口。
+            verified_headers = header_authority.get(region_id, set())
             if verified_headers:
                 floor = max(verified_headers) + 1
             else:

@@ -1485,3 +1485,35 @@ def test_public_staging_rejects_fake_total_row_zero_write(service):
     assert service.batches.require_batch(batch_id)["status"] == "open"
     assert service.batches.batch_tasks(batch_id) == []
     assert service.proposal_store.list_proposals(batch_id=batch_id) == []
+
+
+def test_public_staging_rejects_amount_mapped_to_unit_price_zero_write(
+        service):
+    """E.4 终次复核公开 staging 链：amount index 指向 Unit Price 列（与
+    unit_price 同列）→ HEADER_BOUNDARY 显式拒绝，金额列不得借声明获得
+    聚合权；拒绝路径零越权写入（批次 open、无任务、无提案），也绝不把
+    错误提案的 amount 静默换成真实列来“修好”它。"""
+    result = service.batches.import_eml_bytes(
+        kit_mail(), filename="kit-amount-price.eml", actor="tester")
+    batch_id = result["batch"]["id"]
+    plan = result["plan"]
+    key = result["preview"]["candidates"][0]["candidate_id"]
+    service.rule_registry.create_rule(
+        rule_key="kit_amount_price_conflict_v1",
+        name="映射规则 kit_amount_price_conflict_v1",
+        mapping_template=_rule_template(index_mappings={"amount": 9}),
+        applies_to={"kind": "parts", "profile": "parts_invoice_v1"},
+        profile_pins=current_pins(["parts_invoice_v1"]),
+        test_source={"fixture": "tests/app/test_mapping_freeze.py"},
+        actor="operator-1", role="operator", reason="金额列冲突反例登记")
+    service.rule_registry.review_rule(
+        rule_key="kit_amount_price_conflict_v1", version=1, action="enable",
+        actor="reviewer-1", role="reviewer", reason="合成测试源通过")
+    with pytest.raises(MappingConfirmationError, match="唯一可用映射"):
+        service.mapping_confirm.stage(
+            batch_id, plan_id=str(plan["id"]), candidate_key=key,
+            rule_key="kit_amount_price_conflict_v1", rule_version=1,
+            actor="operator-1", reason="金额锚冲突 staging 必须拒绝")
+    assert service.batches.require_batch(batch_id)["status"] == "open"
+    assert service.batches.batch_tasks(batch_id) == []
+    assert service.proposal_store.list_proposals(batch_id=batch_id) == []

@@ -1,0 +1,277 @@
+{
+  "kind": "purely synthetic coordinator fixture",
+  "mapping": {
+    "schema_version": 2,
+    "rule": {
+      "key": "legacy_kit",
+      "version": 1
+    },
+    "profile": {
+      "name": "parts_invoice_kit_v1",
+      "version": 1,
+      "definition_digest": "271e62dcec1e3293667f951ee5232d84645e2e42f98a76d289e4aee2810eb554"
+    },
+    "proposal": {
+      "schema_version": 1,
+      "proposal_id": "prop_bdfd718d47a1884a7150322f",
+      "bundle_id": "eb_d890948c01fec9a828bc12ff",
+      "bundle_digest": "667ad116da03107e0267060a9d1c616070cb9d34502eefbba8ce911bf159e6aa",
+      "candidate_scope": {
+        "kind": "parts",
+        "source_ids": [
+          "src_c016de2da3fac9edeb03c0ea"
+        ]
+      },
+      "region_refs": [
+        "reg_942f41f45f4d2187548d499c"
+      ],
+      "field_mappings": [
+        {
+          "field": "part_code",
+          "role": "detail",
+          "op": {
+            "column": {
+              "kind": "header",
+              "text": "Part Code",
+              "header_row": 10
+            },
+            "op": "column",
+            "rows": {
+              "kind": "after_header",
+              "stop_at": "total",
+              "header_row": 10
+            },
+            "region": "reg_942f41f45f4d2187548d499c"
+          }
+        },
+        {
+          "field": "qty",
+          "role": "detail",
+          "op": {
+            "column": {
+              "kind": "header",
+              "text": "Qty",
+              "header_row": 10
+            },
+            "op": "column",
+            "rows": {
+              "kind": "after_header",
+              "stop_at": "total",
+              "header_row": 10
+            },
+            "region": "reg_942f41f45f4d2187548d499c"
+          }
+        },
+        {
+          "field": "unit_price",
+          "role": "detail",
+          "op": {
+            "column": {
+              "index": 15,
+              "kind": "index"
+            },
+            "op": "column",
+            "rows": {
+              "kind": "after_header",
+              "stop_at": "total",
+              "header_row": 10
+            },
+            "region": "reg_942f41f45f4d2187548d499c"
+          }
+        },
+        {
+          "field": "amount",
+          "role": "detail",
+          "op": {
+            "column": {
+              "index": 10,
+              "kind": "index"
+            },
+            "op": "column",
+            "rows": {
+              "kind": "after_header",
+              "stop_at": "total",
+              "header_row": 10
+            },
+            "region": "reg_942f41f45f4d2187548d499c"
+          }
+        }
+      ],
+      "identity_links": [],
+      "profile_refs": [
+        {
+          "name": "parts_invoice_kit_v1"
+        }
+      ],
+      "evidence_refs": [],
+      "unresolved_questions": []
+    },
+    "trusted_scope": {
+      "source_ids": [
+        "src_c016de2da3fac9edeb03c0ea"
+      ],
+      "boundaries": {}
+    },
+    "adapter_result_digest": "a87f363a5fa9609297926c28d41e791c840d726143a5b060a32988a73ce87dfe",
+    "mapping_digest": "523d36d4a668b29928cffe337d71d4b5f8dc4f370029348de8207fdac3b67f13",
+    "validator_version": "2",
+    "extractor_version": 1,
+    "adapter_version": 2,
+    "created_by": "operator-1",
+    "created_at": "2026-11-13T04:57:16Z"
+  },
+  "sources": [
+    {
+      "filename": "kit.xlsx",
+      "sha256": "01b706de700b93e73429fe88d0110aa0ad413c00f7f6902625e24cac85c91a3b",
+      "path": "kit.xlsx"
+    }
+  ],
+  "adapter_result": {
+    "schema_version": 2,
+    "adapter": "parts_invoice_kit_v1",
+    "adapter_version": 1,
+    "bundle_id": "eb_d890948c01fec9a828bc12ff",
+    "bundle_digest": "667ad116da03107e0267060a9d1c616070cb9d34502eefbba8ce911bf159e6aa",
+    "proposal_id": "prop_bdfd718d47a1884a7150322f",
+    "result_id": "vr_9c937de7d601df477ac9d37f",
+    "trusted_scope_enforced": true,
+    "records": [
+      {
+        "record_key": "SYN-P001",
+        "row_id": "src_c016de2da3fac9edeb03c0ea|reg_942f41f45f4d2187548d499c|12",
+        "row": 12,
+        "fields": {
+          "part_code": {
+            "raw": "SYN-P001",
+            "value": "SYN-P001",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "D12",
+                "evidence_id": "ev_7bbc3912593d324ab0a6f41e",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "qty": {
+            "raw": 6,
+            "value": "6",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "H12",
+                "evidence_id": "ev_aa89c1d42acce609211657ba",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "unit_price": {
+            "raw": 11.5,
+            "value": "11.5",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "O12",
+                "evidence_id": "ev_2da6859fba5c494b38315bc4",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "amount": {
+            "raw": 63,
+            "value": "63",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "J12",
+                "evidence_id": "ev_ea4da1328750463ca7c316de",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "record_key": "SYN-P002",
+        "row_id": "src_c016de2da3fac9edeb03c0ea|reg_942f41f45f4d2187548d499c|13",
+        "row": 13,
+        "fields": {
+          "part_code": {
+            "raw": "SYN-P002",
+            "value": "SYN-P002",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "D13",
+                "evidence_id": "ev_093e6b63246a2049c07e40a8",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "qty": {
+            "raw": 3,
+            "value": "3",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "H13",
+                "evidence_id": "ev_066d516c2b4f2e90aa9f800f",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "unit_price": {
+            "raw": 5.58,
+            "value": "5.58",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "O13",
+                "evidence_id": "ev_e67c6755788e89784dd3eac7",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          },
+          "amount": {
+            "raw": 12.75,
+            "value": "12.75",
+            "sources": [
+              {
+                "sheet": "Invoice",
+                "cell": "J13",
+                "evidence_id": "ev_c782e7d8fec62836c657609c",
+                "region_id": "reg_942f41f45f4d2187548d499c"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "fee_rows": [
+      {
+        "region": "reg_942f41f45f4d2187548d499c",
+        "row": 14,
+        "label": "APPLY TO CUTOMS CHARGE",
+        "qty": "1",
+        "unit_price": "10",
+        "amount": "10",
+        "sources": [
+          {
+            "sheet": "Invoice",
+            "cell": "A14",
+            "evidence_id": "ev_a39b3a01d01af7011d60beb2",
+            "region_id": "reg_942f41f45f4d2187548d499c"
+          },
+          {
+            "sheet": "Invoice",
+            "cell": "J14",
+            "evidence_id": "ev_49f9dca5a8711d9cfa93d795",
+            "region_id": "reg_942f41f45f4d2187548d499c"
+          }
+        ]
+      }
+    ],
+    "issues": []
+  }
+}

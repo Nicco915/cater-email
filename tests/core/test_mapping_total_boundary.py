@@ -527,3 +527,38 @@ def test_unit_price_header_alias_multiple_hits_hold(tmp_path):
     assert field_types.status == "fail"
     assert any(o.get("row") == 4 for o in field_types.observed)
     assert v.blocking
+
+
+def _bare_label_table(path, label_row):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = SHEET
+    for col, value in enumerate(["Part Code", "Qty", "Unit Price",
+                                 "Amount"], 1):
+        ws.cell(1, col, value)
+    ws["A2"], ws["B2"], ws["C2"], ws["D2"] = "SYN-A", 2, 4, 8
+    ws["A3"], ws["B3"], ws["C3"], ws["D3"] = "SYN-B", 3, 5, 15
+    for col, value in enumerate(label_row, 1):
+        if value is not None:
+            ws.cell(4, col, value)
+    wb.save(path)
+    return path
+
+
+@pytest.mark.parametrize("label_row", [
+    ("TOTAL AMOUNT", None, None, 23),
+    ("TOTAL QTY", 5, None, None),
+    ("TOTAL PRICE", None, None, 23),
+])
+def test_controlled_bare_total_labels_supported(tmp_path, label_row):
+    """受控完整标签（无 colon/words 后缀）仍被识别：TOTAL AMOUNT /
+    TOTAL QTY / TOTAL PRICE 是受控量词标签，不是 TOTAL 开头的任意商品
+    描述；合计行正确终结且不吞明细。"""
+    path = _bare_label_table(tmp_path / "bare_total.xlsx", label_row)
+    bundle = _bundle(path)
+    p = _proposal(bundle, bundle.regions[0], header_row=1)
+    v = validate_mapping(bundle, p)
+    assert not v.blocking, [c.rule_id for c in v.checks if c.status == "fail"]
+    out = build_standard_records(bundle, p)
+    assert sorted(r["record_key"] for r in out["records"]) == [
+        "SYN-A", "SYN-B"]

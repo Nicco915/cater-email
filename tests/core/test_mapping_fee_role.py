@@ -197,7 +197,7 @@ def test_goods_row_named_charge_still_goods(tmp_path):
     不吞商品；该行被正常消费，覆盖不受影响。"""
     bundle, region = _kit_bundle(
         tmp_path, parts=(("0P1", 2, 10.5), ("CUSTOMS CHARGE", 3, 4.25)))
-    p = _kit_proposal(bundle, region, amount_col=4)
+    p = _kit_proposal(bundle, region)  # amount 指向真实 T'Price 列
     for m in p["field_mappings"]:
         m["op"]["rows"] = {"kind": "explicit", "first": 8, "last": 9}
     v = validate_mapping(bundle, p)
