@@ -1,5 +1,9 @@
 # 派发与依赖登记
 
+## P4协调重派握手已验证（2026-11-14）
+
+用户授权重派后，修正commit0901904已在原新session实际执行：普通run-use成功，run-show证明coordinator_handle=term_30efa0f6-972d-4eba-8889-65582a77dabb、consumer_generation=2（原1）、legacy=0、updated_at2026-11-14T15:41:43Z。旧协调独立同一CLI核对（receipt968ad3ed-f010-4f4c-a436-2ab6d8bc0f57）且terminal wait/read确认新session已idle，未编辑文件或提前启动P4。结果保存p4-coordinator-handoff.json；本次交接commit后给目标最终继续提示并由旧协调停止工具。当前worker provider要求全DSH、现有Run/Task/工作树/验收commit均保留，不重新跑已通过测试或新建Run。
+
 ## P4协调交接失败与用户授权重派（2026-11-14）
 
 agent launch确已创建term_30efa0f6-972d-4eba-8889-65582a77dabb并交付提示，但其按旧交接执行--takeover-legacy被拒（98bc03b1-6bb9-4848-be74-d79ef7d9f0c1，Legacy takeover is only available for the automatically adopted Run）。新session按约停止且无文件/Task/Run修改，不能将prompt已送达等同协调权已移交。旧协调在用户“交付任务失败了，重新派遣一下”明确授权后恢复处理；run-show --full证明legacy=0、owner仍旧terminal、consumer_generation=1。修正为在同一空闲新session执行普通run-use并只读核对，再完成两步交接后才启动P4。不新开第三协调session、不reset/重做P3、不重复派发P4。

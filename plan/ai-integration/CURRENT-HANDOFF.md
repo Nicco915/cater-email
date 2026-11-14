@@ -6,7 +6,7 @@
 
 所有未完成及后续实施/返工/独审均DeepSeek Harness，Codex负责计划、派发、监控、审核和集成。独立worktree，完成改动commit，默认不push。重大业务/外部选择直接中断询问；日常已授权提交不重复问用户。用户要求下一阶段换新协调session。
 
-主树 /Users/nz/Downloads/cater；Run run_44a2168ffbe2（legacy=0）。第一次交接误用了--takeover-legacy，CLI拒绝且P4未派发，原owner仍term_1ae216ab-fb52-4262-9db4-480522306950。用户已授权重新派遣，复用空闲新session term_30efa0f6-972d-4eba-8889-65582a77dabb；先在其自己的live终端执行普通 `orca orchestration run-use --id run_44a2168ffbe2 --json`，只读核对owner/consumer_generation并回显，暂不派发。旧协调验证握手成功、保存交接后发最终继续指令并停止工具；新协调再开始P4。完整步骤在next-session-p4.md。不可reset/新Run/双协调。
+主树 /Users/nz/Downloads/cater；Run run_44a2168ffbe2（legacy=0）。当前唯一协调者已验证为 term_30efa0f6-972d-4eba-8889-65582a77dabb，consumer_generation=2（原1），backend updated_at=2026-11-14T15:41:43Z。用户重派后，新session自己的普通run-use已成功，旧协调独立run-show --full核对且新session握手后idle。持久证明p4-coordinator-handoff.json。第一次错误legacy flag失败历史在dispatches.md保留。当前接管已完成，无需重复run-use；旧协调term_1ae216ab-fb52-4262-9db4-480522306950仅保存本次证据并发最后继续指令，之后停止工具/派发。新协调直接按next-session-p4.md执行P4。禁止reset/新Run/双协调。
 
 ## 已验收与当前代码
 
@@ -24,7 +24,7 @@ Orca登记的只作读取审核基线 /Users/nz/orca/workspaces/cater/cater-p3-a
 
 ## 新session下一步
 
-1. 严格按next-session-p4.md取得现有Run协调权，更新本文件当前owner并commit。旧session成功launch后即停，不再并行派发。
+1. 当前Run接管已核实并记录，见p4-coordinator-handoff.json。新协调收到最终继续指令后直接派P4，不再等交接确认；旧session不再并行派发。
 2. P4还未启动。复用ready task_dd57d3f2ffa8，旧Claude标题/inline spec已由用户2026-11-14全部DSH明确覆盖；canonical任务书tasks/p4-deepseek.md（已更新确认权威与接口约束）。从最新已审核main创建新Orca child worktree，派DeepSeek。P5 task_f97cb6249b87仍pending依赖P4/E；不得提前启动。
 3. 完整做P4.1—4.5：人工审核/例外确认与真实字段追溯、隔离和权限、模型不可用与异步状态、保留/备份说明。浏览器合成实测需Orca browser技能。stage是准备不是采用，UI用合法stage→confirm事务；规则启用另审。输出模板不加审计列，不新增Feishu机器人/自动收件回邮权限。
 

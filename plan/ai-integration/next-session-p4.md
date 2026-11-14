@@ -6,7 +6,7 @@
 
 首次新session term_30efa0f6-972d-4eba-8889-65582a77dabb已启动，但旧文档误用--takeover-legacy，CLI拒绝：Legacy takeover is only available for the automatically adopted Run（request98bc03b1-6bb9-4848-be74-d79ef7d9f0c1）。目标Run的legacy=0，原owner仍旧term_1ae216ab-fb52-4262-9db4-480522306950，P4未启动，未改文件/重置Run。用户已明确要求重新派遣，复用同一个已空闲的新session，不再新开协调者。
 
-本次先只执行普通run-use（不带legacy选项），再run-current/run-show --full核对owner和consumer_generation；结果回显即可，不改文件/派P4。若成功，保持idle等旧协调者验证并给出最终“继续P4”交接提示，之后才执行下面第3—4步。若失败，给出真实CLI错误，不重复错误flag、不自行reset/新建Run。
+重派握手现已完成：新session自己的普通run-use成功，旧协调独立run-show确认owner=term_30efa0f6-972d-4eba-8889-65582a77dabb、consumer_generation=2、legacy=0，见p4-coordinator-handoff.json。目标在握手后idle且未提前派发。收到最终“继续P4”提示后无需重复接管或再等确认，直接做下面第4步；第3步owner记录已由本次交接commit保存。以后换另一个session才重新按普通run-use核对，不使用legacy flag。
 
 ## 先接管再派发
 

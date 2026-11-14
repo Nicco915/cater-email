@@ -1,0 +1,21 @@
+{
+  "run": "run_44a2168ffbe2",
+  "legacy": 0,
+  "previous_coordinator": "term_1ae216ab-fb52-4262-9db4-480522306950",
+  "coordinator": "term_30efa0f6-972d-4eba-8889-65582a77dabb",
+  "previous_consumer_generation": 1,
+  "consumer_generation": 2,
+  "backend_updated_at": "2026-11-14T15:41:43Z",
+  "handoff_verified": true,
+  "verification": "new live terminal ordinary run-use succeeded; previous coordinator independently run-show --full and confirmed target idle handshake",
+  "verification_receipt": "968ad3ed-f010-4f4c-a436-2ab6d8bc0f57",
+  "first_failure": {
+    "flag": "--takeover-legacy",
+    "error": "Legacy takeover is only available for the automatically adopted Run",
+    "request": "98bc03b1-6bb9-4848-be74-d79ef7d9f0c1"
+  },
+  "retry_authorization": "User explicitly requested re-dispatch after the failed handoff",
+  "p4_task": "task_dd57d3f2ffa8",
+  "p4_worker_started_during_handshake": false,
+  "scope": "new sole coordinator proceeds with DeepSeek Harness implementation/audit only; preserve existing Run/tasks/commits"
+}
