@@ -80,6 +80,11 @@ def _norm(value: Any) -> str:
     return normalize_header(value)
 
 
+def _clamp_stage_reason(value: Any, limit: int = 500) -> str:
+    text = value if isinstance(value, str) else type(value).__name__
+    return text[:limit]
+
+
 def _candidate_header_rows(bundle, profile: dict,
                            template: dict) -> dict[str, list[int]]:
     """按模板列文本 + profile 必填字段别名覆盖，找出每个区域的候选表头行。
@@ -594,32 +599,56 @@ class MappingConfirmationService:
         # pending/running/failed/cancelled/rejected 一律拒绝——协调者已
         # 复现仅排除 cancelled 时 pending 作业提案可直达采用链。
         job_id = None
-        if self.model_jobs is not None:
-            job_row = self.db.fetchone(
-                "SELECT id, mode, status, suggestion_status, input_complete"
-                " FROM model_jobs WHERE proposal_id = ?", (proposal_id,))
-            if job_row is None:
-                raise MappingConfirmationError(
-                    f"提案 {proposal_id} 无模型作业 lineage，拒绝 staging")
-            if int(job_row["input_complete"] or 0) != 1:
-                # ADV-2 纵深：闭包不全的作业结果即使历史遗留登记也不可
-                # 进入 staging（发布闸之外的第二道防线）。
-                raise MappingConfirmationError(
-                    f"提案 {proposal_id} 来源作业输入闭包不全"
-                    "（input_complete=0）：不可 staging，请补齐材料后重新分析")
-            if str(job_row["mode"]) != "assisted":
-                raise MappingConfirmationError(
-                    f"提案 {proposal_id} 来源作业为 {job_row['mode']} 模式："
-                    "shadow 结果不得静默升级为本票采用，请在 assisted 模式"
-                    "重新分析生成新版本")
-            if str(job_row["status"]) != "succeeded" \
-                    or str(job_row["suggestion_status"]) != "recorded":
-                raise MappingConfirmationError(
-                    f"提案 {proposal_id} 来源作业状态为 "
-                    f"{job_row['status']}/{job_row['suggestion_status']}："
-                    "只有成功完成且提案已发布的作业可采用（pending/running/"
-                    "failed/cancelled/rejected 一律拒绝）")
-            job_id = str(job_row["id"])
+        job_row = None
+        if self.model_jobs is None:
+            raise MappingConfirmationError(
+                "服务未配置模型作业组件：无法复核提案 lineage/授权/版本，"
+                "拒绝 staging（fail-closed）")
+        job_row = self.db.fetchone(
+            "SELECT id, role, mode, status, suggestion_status, input_complete,"
+            " proposal_id, request_versions_json, execution_mode,"
+            " execution_mode_epoch FROM model_jobs"
+            " WHERE proposal_id = ?", (proposal_id,))
+        if job_row is None:
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 无模型作业 lineage，拒绝 staging")
+        if int(job_row["input_complete"] or 0) != 1:
+            # ADV-2 纵深：闭包不全的作业结果即使历史遗留登记也不可
+            # 进入 staging（发布闸之外的第二道防线）。
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 来源作业输入闭包不全"
+                "（input_complete=0）：不可 staging，请补齐材料后重新分析")
+        if str(job_row["mode"]) != "assisted":
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 来源作业为 {job_row['mode']} 模式："
+                "shadow 结果不得静默升级为本票采用，请在 assisted 模式"
+                "重新分析生成新版本")
+        if str(job_row["status"]) != "succeeded" \
+                or str(job_row["suggestion_status"]) != "recorded":
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 来源作业状态为 "
+                f"{job_row['status']}/{job_row['suggestion_status']}："
+                "只有成功完成且提案已发布的作业可采用（pending/running/"
+                "failed/cancelled/rejected 一律拒绝）")
+        if str(job_row["proposal_id"] or "") != str(proposal_id):
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 与来源作业 proposal_id 绑定不符："
+                "拒绝 staging")
+        # P3 二审§3：既有结果必须与**执行时原始受保护请求版本**及
+        # ai.mode 授权代次一致；当前 profile 目录/validator/... 漂移
+        # 一律显式失效，绝不给旧结果套当前 pin 重签。
+        authorization_error = self.model_jobs.adoption_authorization_error(
+            dict(job_row))
+        if authorization_error:
+            self._record_stage_event(
+                proposal_id, "reject", actor,
+                reason=_clamp_stage_reason(authorization_error),
+                plan_id=str(plan["id"]),
+                fingerprint=str(plan["source_fingerprint"]),
+                detail={"code": "authorization_or_versions_drift"})
+            raise MappingConfirmationError(
+                f"提案 {proposal_id} 授权/版本已失效：{authorization_error}")
+        job_id = str(job_row["id"])
 
         # 提案原文不可变：重算 digest 必须与服务端登记一致。
         from cater.core.mapping import parse_proposal, ProposalSchemaError
@@ -637,7 +666,8 @@ class MappingConfirmationService:
 
         scope = self._stage_scope(proposal, batch_id, candidate)
         staged_context = self._build_stage_context(
-            proposal, plan, candidate, scope, actor, reason)
+            proposal, plan, candidate, scope, actor, reason,
+            authorization=self._authorization_context(job_row))
 
         # 先重提源全量重验证（失败=拒绝审计，零 stage 产物）。
         try:
@@ -720,9 +750,27 @@ class MappingConfirmationService:
         return {"bundle": bundle, "scope": scope, "manifest": manifest}
 
     @staticmethod
-    def _build_stage_context(proposal: dict, plan: dict, candidate: dict,
-                             scope: dict, actor: str, reason: str) -> dict:
+    def _authorization_context(job_row) -> dict:
+        """stage 上下文中的作业授权/原始版本绑定（confirm 可复核）。"""
+        from .model_jobs import _canonical
+        from .util import sha256_text
+        raw = job_row["request_versions_json"] \
+            if "request_versions_json" in job_row.keys() else None
+        try:
+            stored = json.loads(str(raw)) if raw else {}
+        except (TypeError, ValueError):
+            stored = {}
         return {
+            "mode": str(job_row["execution_mode"] or ""),
+            "mode_epoch": int(job_row["execution_mode_epoch"] or 0),
+            "request_versions_digest": sha256_text(_canonical(stored)),
+        }
+
+    @staticmethod
+    def _build_stage_context(proposal: dict, plan: dict, candidate: dict,
+                             scope: dict, actor: str, reason: str,
+                             authorization: Optional[dict] = None) -> dict:
+        context = {
             "staged_by": actor.strip(),
             "reason": reason.strip(),
             "plan_id": str(plan["id"]),
@@ -735,6 +783,9 @@ class MappingConfirmationService:
             "proposal_digest": str(proposal.get("proposal_digest")),
             "created_by": str(proposal.get("created_by")),
         }
+        if authorization is not None:
+            context["authorization"] = dict(authorization)
+        return context
 
     def _build_proposal_block(self, proposal: dict, batch_id: str,
                               candidate: dict, scope: dict,

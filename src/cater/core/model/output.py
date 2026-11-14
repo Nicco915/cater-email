@@ -15,6 +15,9 @@ contracts.md §5）。
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import re
 from typing import Any, Optional
 
@@ -61,6 +64,9 @@ def _bounded_walk(node: Any, *, depth: int, stats: dict, errors: list,
             errors.append(f"输出字段总数超上限 {MAX_OUTPUT_KEYS}")
             return
         for key, value in node.items():
+            if stats["nodes"] > MAX_OUTPUT_ITEMS:
+                errors.append(f"输出节点数超上限 {MAX_OUTPUT_ITEMS}")
+                return
             if not isinstance(key, str):
                 errors.append(f"输出键必须字符串（{path}）")
                 continue
@@ -72,6 +78,9 @@ def _bounded_walk(node: Any, *, depth: int, stats: dict, errors: list,
                           errors=errors, path=f"{path}.{key}")
     elif isinstance(node, list):
         for index, value in enumerate(node):
+            if stats["nodes"] > MAX_OUTPUT_ITEMS:
+                errors.append(f"输出节点数超上限 {MAX_OUTPUT_ITEMS}")
+                return
             _bounded_walk(value, depth=depth + 1, stats=stats,
                           errors=errors, path=f"{path}[{index}]")
     elif isinstance(node, str):
@@ -80,6 +89,21 @@ def _bounded_walk(node: Any, *, depth: int, stats: dict, errors: list,
             errors.append(f"输出字符串超上限 {MAX_TEXT} 字符（{path}）")
         if stats["chars"] > MAX_OUTPUT_CHARS:
             errors.append(f"输出总字符数超上限 {MAX_OUTPUT_CHARS}")
+    elif isinstance(node, bool) or node is None:
+        return
+    elif isinstance(node, int):
+        # 超大整数在 JSON 解析/字符串化时可能耗尽预算：结构上拒绝，
+        # 绝不展开其十进制表示。
+        if node.bit_length() > 4096:
+            errors.append(f"输出整数超出有界范围（{path}）")
+    elif isinstance(node, float):
+        if not math.isfinite(node):
+            errors.append(f"输出数值必须是有限数（{path}）")
+    else:
+        # 未知类型（对象/bytes/自定义类）绝不 str()/repr() 展开：
+        # 有界防线必须先于任何序列化/脱敏/摘要。
+        errors.append(
+            f"输出含不支持的类型 {type(node).__name__}（{path}）")
 
 
 def check_output_bounds(payload: Any) -> list:
@@ -87,6 +111,126 @@ def check_output_bounds(payload: Any) -> list:
     _bounded_walk(payload, depth=1, stats={"nodes": 0, "keys": 0, "chars": 0},
                   errors=errors, path="$")
     return errors
+
+
+# ----------------------------------------------------------------------
+# 有界摘要：越界/未知结构绝不做完整 str/repr/json.dumps 再截断
+# ----------------------------------------------------------------------
+
+_PREVIEW_MAX_DEPTH = 8
+_PREVIEW_MAX_NODES = 128
+_PREVIEW_MAX_CHILDREN = 32
+_PREVIEW_MAX_TEXT = 200
+_PREVIEW_MAX_KEY = 80
+
+
+def bounded_payload_summary(payload: Any, *,
+                            preview_limit: int = 500) -> dict:
+    """生成固定有界的结构摘要（不冒称完整响应哈希）。
+
+    - 只遍历预算内节点/深度/子项；遇到未知类型只记录类型名，
+      绝不调用 ``str()``/``repr()``/``json.dumps`` 展开原对象；
+    - ``preview`` 至多 ``preview_limit`` 字符，``preview_digest`` 是
+      **该预览文本**的 sha256（``digest_scope=bounded_preview_v1``），
+      不是完整 payload 的哈希——命名如实，不得被当作完整响应摘要。
+    """
+    limit = max(64, int(preview_limit))
+    parts: list[str] = []
+    state = {"size": 0, "truncated": False, "nodes": 0}
+
+    def add(text: str) -> None:
+        if state["truncated"]:
+            return
+        remaining = limit - state["size"]
+        if len(text) > remaining:
+            parts.append(text[:remaining])
+            state["size"] += remaining
+            state["truncated"] = True
+            return
+        parts.append(text)
+        state["size"] += len(text)
+
+    def _key_text(key: Any) -> str:
+        if not isinstance(key, str):
+            state["truncated"] = True
+            return '"<non-string-key>"'
+        if len(key) > _PREVIEW_MAX_KEY:
+            state["truncated"] = True
+        return json.dumps(key[:_PREVIEW_MAX_KEY], ensure_ascii=False)
+
+    def visit(node: Any, depth: int) -> None:
+        if state["truncated"]:
+            return
+        state["nodes"] += 1
+        if state["nodes"] > _PREVIEW_MAX_NODES \
+                or depth > _PREVIEW_MAX_DEPTH:
+            state["truncated"] = True
+            return
+        if isinstance(node, dict):
+            add("{")
+            for position, (key, value) in enumerate(node.items()):
+                if state["truncated"]:
+                    break
+                if position >= _PREVIEW_MAX_CHILDREN:
+                    state["truncated"] = True
+                    break
+                if position:
+                    add(",")
+                add(_key_text(key))
+                add(":")
+                visit(value, depth + 1)
+            if not state["truncated"]:
+                add("}")
+        elif isinstance(node, list):
+            add("[")
+            for position, value in enumerate(node):
+                if state["truncated"]:
+                    break
+                if position >= _PREVIEW_MAX_CHILDREN:
+                    state["truncated"] = True
+                    break
+                if position:
+                    add(",")
+                visit(value, depth + 1)
+            if not state["truncated"]:
+                add("]")
+        elif isinstance(node, str):
+            snippet = node[:_PREVIEW_MAX_TEXT]
+            if len(node) > _PREVIEW_MAX_TEXT:
+                state["truncated"] = True
+            add(json.dumps(snippet, ensure_ascii=False))
+        elif isinstance(node, bool):
+            add("true" if node else "false")
+        elif node is None:
+            add("null")
+        elif isinstance(node, int):
+            if node.bit_length() > 256:
+                state["truncated"] = True
+                add('"<large-int>"')
+            else:
+                add(str(node))
+        elif isinstance(node, float):
+            if math.isfinite(node):
+                add(format(node, ".17g"))
+            else:
+                state["truncated"] = True
+                add('"<non-finite>"')
+        else:
+            state["truncated"] = True
+            add('"<unsupported:' + type(node).__name__ + '>"')
+
+    visit(payload, 1)
+    preview = "".join(parts)
+    return {
+        "bounded": True,
+        "kind": type(payload).__name__,
+        "preview": preview,
+        "preview_truncated": bool(state["truncated"]),
+        "preview_digest": hashlib.sha256(
+            preview.encode("utf-8")).hexdigest(),
+        "digest_scope": "bounded_preview_v1",
+        "nodes_visited": min(state["nodes"], _PREVIEW_MAX_NODES),
+    }
 
 
 # ----------------------------------------------------------------------

@@ -473,11 +473,13 @@ def test_migration_17_upgrades_v16_proposals_with_server_binding(
         database.close()
 
 
-def test_migration_18_model_jobs_and_proposal_staging(tmp_path: Path) -> None:
-    """migration 18：17 的数据库真实增量升级——model_jobs /
+def test_migration_18_19_model_jobs_and_proposal_staging(
+        tmp_path: Path) -> None:
+    """migration 18/19：17 的数据库真实增量升级——model_jobs /
     model_job_events / mapping_stage_events 新表 + mapping_proposals
-    增加 staged_context_json。历史提案新列为 NULL（无 stage 上下文）：
-    提案 stage 通道不受升级影响，备份/恢复链路不变。"""
+    增加 staged_context_json；model_jobs 增加请求版本/执行代次/结果
+    摘要绑定列。历史行新列为 NULL（fail-closed 要求重新分析）：
+    升级不伪造任何旧记录授权，备份/恢复链路不变。"""
     from cater.app.migrations import MIGRATIONS, sql_statements
 
     path = tmp_path / "v17.sqlite3"
@@ -513,7 +515,7 @@ def test_migration_18_model_jobs_and_proposal_staging(tmp_path: Path) -> None:
 
     database = Database(path)
     try:
-        assert database.schema_version() == 18
+        assert database.schema_version() == 19
         for table in ("model_jobs", "model_job_events",
                       "mapping_stage_events"):
             assert database.scalar(
@@ -532,7 +534,8 @@ def test_migration_18_model_jobs_and_proposal_staging(tmp_path: Path) -> None:
             "proposal_id", "error_json", "attempts", "max_attempts",
             "lease_owner", "lease_token", "lease_expires_at",
             "run_after", "deadline_at", "tokens_used", "latency_ms",
-            "cancel_reason",
+            "cancel_reason", "request_versions_json", "execution_mode",
+            "execution_mode_epoch", "result_digest",
         } <= job_columns
         proposal_columns = {row[1] for row in database.fetchall(
             "PRAGMA table_info(mapping_proposals)")}
@@ -545,7 +548,7 @@ def test_migration_18_model_jobs_and_proposal_staging(tmp_path: Path) -> None:
         backup = database.backup_to(tmp_path / "backup.sqlite3")
         assert database.quick_check() == "ok"
         database.restore_from(backup)
-        assert database.schema_version() == 18
+        assert database.schema_version() == 19
         assert database.scalar(
             "SELECT COUNT(*) FROM mapping_proposals") == 1
     finally:

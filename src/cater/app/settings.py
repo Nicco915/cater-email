@@ -130,6 +130,17 @@ class SettingsService:
         self._cached_audit_id = audit_id
         return self._cached
 
+    def ai_mode_audit_version(self) -> int:
+        """ai.mode 的审计代次（config_versions 中该键的最大 id）。
+
+        模型作业在认领/完成/发布/stage 处绑定该代次：off→assisted 或
+        assisted→off→assisted 等任何显式模式事件都会推进代次，旧代次
+        授权下的在途结果不得被新代次静默采纳。
+        """
+        return int(self.db.scalar(
+            "SELECT COALESCE(MAX(id), 0) FROM config_versions"
+            " WHERE key = ?", (AI_MODE_KEY,)) or 0)
+
     def refresh(self) -> EffectiveSettings:
         self._cached = None
         self._cached_audit_id = None

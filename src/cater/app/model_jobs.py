@@ -22,22 +22,34 @@ contracts.md §5）。
   非重试错误立即 ``suggestion_status='rejected'`` 留痕，绝不重试；
 - **provider 调用在 DB 事务/全局锁外**；结果与异常先脱敏（哨兵模式）
   再有界入库；作业执行状态与提案验证状态分列（status /
-  suggestion_status）。
+  suggestion_status）；
+- **版本/代次权威（P3 二审）**：作业保存原始受保护请求版本
+  （schema/prompt/validator/extractor/minimizer/adapter/profile 目录/
+  provider 身份）与认领时的执行模式代次（ai.mode 审计代次）；执行、
+  完成、发布、stage、confirm 逐项与当前值比较，漂移 fail-closed；
+- **原子发布**：提案 INSERT、job 指针与事件在同一写事务内提交，
+  rowcount/唯一约束冲突均需核对确属同一作业/摘要/范围。
 """
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import sqlite3
-from typing import Any, Callable, Optional
+import time
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Any, Callable, Iterator, Optional
 
 from cater.core.model import (
     DOCUMENT_UNDERSTANDING, ISSUE_EXPLANATION, SEMANTIC_REVIEW,
     MODEL_ROLES, PROMPT_VERSIONS, FakeModelProvider, ModelOutputError,
-    build_prompt_request, check_evidence_closure, check_output_bounds,
-    minimize_bundle, packet_closure, redact_tree, validate_model_output)
+    bounded_payload_summary, build_prompt_request, check_evidence_closure,
+    check_output_bounds, minimize_bundle, packet_closure, redact_secrets,
+    redact_tree, seal_packet, validate_model_output)
 from cater.core.model.minimize import MINIMIZER_VERSION
-from cater.core.mapping import (ADAPTER_SCHEMA_VERSION, MappingRejectedError,
+from cater.core.mapping import (ADAPTER_SCHEMA_VERSION, RESULT_SCHEMA_VERSION,
+                                SCHEMA_VERSION, MappingRejectedError,
                                 build_standard_records, profile_catalog_digest,
                                 validate_mapping)
 
@@ -55,6 +67,11 @@ MAX_INPUT_BYTES = 262_144
 MAX_RESULT_BYTES = 131_072
 BACKOFF_BASE_SECONDS = 5
 BACKOFF_MAX_SECONDS = 300
+# 原始受保护请求版本绑定的格式版本（任何字段变化都必须显式升版，
+# 旧绑定 fail-closed 要求重新分析）。
+REQUEST_BINDING_VERSION = 1
+MAX_ACQUIRE_CANDIDATES = 16
+MAX_PUMP_STEPS = 1000
 
 
 class ModelJobError(ValidationError):
@@ -67,6 +84,10 @@ class ModelJobConflict(ModelJobError):
 
 class StaleResponseError(ModelJobError):
     """晚到/过期/越权响应：只追加审计，零业务状态变更。"""
+
+
+class _CommitGuardExpired(Exception):
+    """事务内终判 rowcount=0：回滚后由外层补审计并转 StaleResponseError。"""
 
 
 def _canonical(obj: Any) -> str:
@@ -85,26 +106,132 @@ def _row(row) -> Optional[dict]:
     return dict(row) if row is not None else None
 
 
-def _profile_catalog_digest() -> str:
-    """已实现 profile 语义目录摘要（完整幂等版本绑定的一部分）。"""
-    try:
-        return profile_catalog_digest()
-    except Exception:  # 目录不可用时绝不静默降级为无版本
-        return "catalog-unavailable"
-
-
 def _clamp_text(value: Any, limit: int = 200) -> str:
-    """metadata/错误文本统一有界字符串化（ logger/事件/CLI 出口同约束）。"""
-    text = str(value if value is not None else "")
-    return text if len(text) <= limit else text[:limit] + "…[truncated]"
+    """已知字符串的统一有界化（绝不接受未知对象后再 str() 展开）。"""
+    if not isinstance(value, str):
+        value = "" if value is None else type(value).__name__
+    return value if len(value) <= limit else value[:limit] + "…[truncated]"
 
 
-def _clamp_int(value: Any, *, limit: int = 10**12) -> int:
+def _safe_error_text(error: Any, limit: int = 1000) -> str:
+    """异常文本有界化：只对 BaseException 调用一次 str()，随后截断。"""
+    if isinstance(error, BaseException):
+        try:
+            text = str(error)
+        except Exception:
+            text = type(error).__name__
+    elif isinstance(error, str):
+        text = error
+    else:
+        text = type(error).__name__
+    return _clamp_text(text, limit)
+
+
+def _bounded_metadata_text(value: Any, *, name: str, limit: int,
+                           allow_none: bool = False
+                           ) -> tuple[str, Optional[str], int, bool]:
+    """provider 自报文本字段：只接受 primitive str，按预算截断后脱敏。
+
+    未知嵌套对象（dict/list/自定义类）受控拒绝，绝不 str()/repr() 展开；
+    截断在脱敏之前，秘密扫描只覆盖将被保留/审计的有限前缀。
+    """
+    if value is None and allow_none:
+        return "", None, 0, False
+    if not isinstance(value, str):
+        return "", (f"provider metadata.{name} 必须是字符串"
+                    f"（实际 {type(value).__name__}）"), 0, False
+    scan_limit = max(limit * 4, 512)
+    cleaned, hits = redact_secrets(value[:scan_limit])
+    return cleaned[:limit], None, int(hits), len(value) > limit
+
+
+def _bounded_metadata_number(value: Any, *, name: str,
+                             limit: int = 10 ** 12
+                             ) -> tuple[int, Optional[str]]:
+    """provider 自报数值：类型/有限性/范围全部有界，溢出受控拒绝。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0, (f"provider metadata.{name} 必须是数字"
+                   f"（实际 {type(value).__name__}）")
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0, f"provider metadata.{name} 必须是有限数（NaN/Inf 拒绝）"
     try:
         number = int(value)
-    except (TypeError, ValueError):
-        return 0
-    return max(0, min(number, limit))
+    except (OverflowError, ValueError):
+        return 0, f"provider metadata.{name} 超出可表示范围"
+    return max(0, min(number, int(limit))), None
+
+
+def _provider_metadata(response) -> tuple[dict, list, int]:
+    reasons: list[str] = []
+    redactions = 0
+    model_id, error, hits, model_truncated = _bounded_metadata_text(
+        getattr(response, "model_id", ""), name="model_id", limit=120)
+    reasons.extend([error] if error else [])
+    redactions += hits
+    revision, error, hits, revision_truncated = _bounded_metadata_text(
+        getattr(response, "revision", None), name="revision", limit=120,
+        allow_none=True)
+    reasons.extend([error] if error else [])
+    redactions += hits
+    tokens_used, error = _bounded_metadata_number(
+        getattr(response, "tokens_used", 0), name="tokens_used")
+    reasons.extend([error] if error else [])
+    latency_ms, error = _bounded_metadata_number(
+        getattr(response, "latency_ms", 0), name="latency_ms")
+    reasons.extend([error] if error else [])
+    return {
+        "model_id": model_id,
+        "revision": revision,
+        "tokens_used": tokens_used,
+        "latency_ms": latency_ms,
+        "truncated": bool(model_truncated or revision_truncated),
+    }, reasons, redactions
+
+
+def _profile_catalog_binding() -> tuple[str, bool]:
+    """(目录摘要, 是否可用)。目录不可用时绝不降级为“无版本”。"""
+    try:
+        return profile_catalog_digest(), True
+    except Exception:
+        return "catalog-unavailable", False
+
+
+def _provider_identity(provider) -> dict:
+    return {
+        "provider_id": str(getattr(provider, "provider_id", "") or ""),
+        "model_id": str(getattr(provider, "model_id", "") or ""),
+        "provider_revision": str(getattr(provider, "revision", "") or ""),
+        "provider_adapter": type(provider).__name__,
+    }
+
+
+def build_request_versions(provider, role: str) -> dict:
+    """执行时的完整受保护请求版本集合（提交/执行/发布/stage 同一算法）。
+
+    任何 schema/prompt/validator/extractor/minimizer/adapter/profile 目录/
+    provider 身份/配置修订变化都会改变该字典：旧作业必须显式失效并重新
+    分析，绝不给旧结果套当前 pin 静默重签。
+    """
+    if role not in JOB_ROLES:
+        raise ModelJobError(f"未知作业角色：{role!r}")
+    catalog_digest, catalog_available = _profile_catalog_binding()
+    if not catalog_available:
+        raise ModelJobError(
+            "profile 语义目录不可用（无法绑定请求版本）：拒绝执行/发布，"
+            "请先修复代码/配置后重新分析")
+    versions = {
+        "binding_version": REQUEST_BINDING_VERSION,
+        "proposal_schema_version": int(SCHEMA_VERSION),
+        "result_schema_version": int(RESULT_SCHEMA_VERSION),
+        "prompt_version": int(PROMPT_VERSIONS[role]),
+        "validator_version": _validator_version(),
+        "extractor_version": _extractor_version(),
+        "minimizer_version": int(MINIMIZER_VERSION),
+        "adapter_version": int(ADAPTER_SCHEMA_VERSION),
+        "profile_catalog_digest": catalog_digest,
+    }
+    versions.update(_provider_identity(provider))
+    return versions
 
 
 class ModelJobService:
@@ -113,6 +240,7 @@ class ModelJobService:
     def __init__(self, db: Database, *, provider=None, batches=None,
                  proposal_store=None, registry=None, logger=None,
                  mode_provider: Optional[Callable[[], str]] = None,
+                 mode_epoch_provider: Optional[Callable[[], int]] = None,
                  clock: Optional[Callable[[], str]] = None,
                  max_attempts: int = 3, lease_seconds: int = 60,
                  max_running: int = 2, deadline_seconds: int = 300) -> None:
@@ -124,6 +252,13 @@ class ModelJobService:
         self.registry = registry
         self.logger = logger
         self._mode_provider = mode_provider or (lambda: "off")
+        # ai.mode 的审计代次（config_versions 最大 id）：认领事务内绑定，
+        # 完成/发布/stage/confirm 与当前代次比较；任何显式模式事件
+        # （含 off→assisted 回切）都会使旧代次结果不可采用。
+        self._mode_epoch_provider = mode_epoch_provider or (
+            lambda: int(self.db.scalar(
+                "SELECT COALESCE(MAX(id), 0) FROM config_versions"
+                " WHERE key = 'ai.mode'") or 0))
         # 统一注入时钟：provider 返回后完成路径重新读时钟，绝不沿用
         # pump 入口时间（长调用/时钟推进下 deadline/lease 判定失真）。
         self._clock = clock or utc_now
@@ -139,6 +274,12 @@ class ModelJobService:
         mode = str(self._mode_provider() or "off").strip().lower()
         return mode if mode in ("off", "shadow", "assisted") else "off"
 
+    def current_mode_epoch(self) -> int:
+        try:
+            return int(self._mode_epoch_provider() or 0)
+        except Exception:
+            return -1
+
     def _require_mode_on(self, action: str) -> str:
         mode = self.current_mode()
         if mode == "off":
@@ -146,6 +287,90 @@ class ModelJobService:
                 f"ai.mode=off，禁止{action}：零 provider 调用、零网络"
                 "（显式 set-mode shadow/assisted 并留理由后才可用）")
         return mode
+
+    # ------------------------------------------------------------------
+    # 原始请求版本 / 执行授权代次（完成/发布/stage/confirm 共用）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _stored_request_versions(job: dict) -> Optional[dict]:
+        stored = job.get("request_versions")
+        if stored is None and job.get("request_versions_json") is not None:
+            stored = _json(job.get("request_versions_json"), None)
+        return stored if isinstance(stored, dict) else None
+
+    def _versions_error(self, job: dict) -> Optional[str]:
+        """当前代码/目录/provider 身份 vs 作业原始受保护请求版本。"""
+        stored = self._stored_request_versions(job)
+        if not stored or stored.get("binding_version") != \
+                REQUEST_BINDING_VERSION:
+            return ("作业缺少原始请求版本绑定（历史/损坏记录）：不得用当前"
+                    "语义静默重签，请重新分析生成新作业")
+        try:
+            current = build_request_versions(self.provider, str(job["role"]))
+        except ModelJobError as exc:
+            return str(exc)
+        for key in sorted(current):
+            if stored.get(key) != current[key]:
+                return (f"请求语义版本 {key} 已漂移（作业 {stored.get(key)!r} "
+                        f"!= 当前 {current[key]!r}）：旧结果不可采用，"
+                        "请重新分析")
+        extra = set(stored) - set(current)
+        if extra:
+            return (f"作业请求版本含未知字段 {sorted(extra)}：不可用当前"
+                    "代码重签，请重新分析")
+        return None
+
+    def _execution_authorization_error(self, job: dict) -> Optional[str]:
+        """执行/完成期授权：模式、执行代次、原始语义版本逐项相等。"""
+        execution_mode = str(job.get("execution_mode") or "")
+        if not execution_mode:
+            return ("作业缺执行模式绑定（历史/损坏记录）：结果不可采用，"
+                    "请重新分析")
+        if execution_mode != str(job.get("mode") or ""):
+            return ("作业执行模式与提交模式不一致：拒绝（不改旧 job.mode "
+                    "升级，请重新分析）")
+        current_mode = self.current_mode()
+        if current_mode != execution_mode:
+            return (f"执行期间 ai.mode 已从 {execution_mode!r} 变为 "
+                    f"{current_mode!r}：在途结果降为不可采用（零提案发布），"
+                    "需在新的授权代次重新分析")
+        epoch = job.get("execution_mode_epoch")
+        if epoch is None:
+            return "作业缺执行模式代次绑定（历史/损坏记录）：结果不可采用"
+        try:
+            epoch_value = int(epoch)
+        except (TypeError, ValueError):
+            return "作业执行模式代次绑定损坏：结果不可采用"
+        if epoch_value != self.current_mode_epoch():
+            return ("ai.mode 授权代次已变化（off/shadow 事件后回切）："
+                    "旧代次在途结果不可采用，请重新分析")
+        return self._versions_error(job)
+
+    def adoption_authorization_error(self, job: dict) -> Optional[str]:
+        """stage/confirm 采用前的完整授权复核（只读，零业务写入）。
+
+        ``job`` 可来自 SQL 行（含 request_versions_json）或 :meth:`get`
+        解码结果。任何模式代次/语义版本漂移都显式拒绝，绝不把旧结果
+        套当前 pin 重签。
+        """
+        if str(job.get("mode") or "") != "assisted" \
+                or str(job.get("execution_mode") or "") != "assisted":
+            return ("来源作业不是 assisted 执行链（shadow 结果不得静默"
+                    "升级采用），请在 assisted 模式重新分析")
+        if self.current_mode() != "assisted":
+            return (f"当前 ai.mode={self.current_mode()!r}：只有 assisted "
+                    "模式可显式 stage/confirm 模型提案")
+        epoch = job.get("execution_mode_epoch")
+        if epoch is None:
+            return "来源作业缺执行模式代次绑定（历史记录）：请重新分析"
+        try:
+            epoch_value = int(epoch)
+        except (TypeError, ValueError):
+            return "来源作业执行模式代次绑定损坏：请重新分析"
+        if epoch_value != self.current_mode_epoch():
+            return ("ai.mode 授权代次已变化（执行后被显式切换过）：旧结果"
+                    "不可采用，请重新分析")
+        return self._versions_error(job)
 
     # ------------------------------------------------------------------
     # 提交（幂等 + 最小化 packet + 秘密扫描）
@@ -176,20 +401,11 @@ class ModelJobService:
                     "（显式 set-mode 并留审计理由），调用者参数不得"
                     "越权或伪装")
         context = dict(context)
+        request_versions = build_request_versions(self.provider, role)
         context.update({
-            "role": role, "mode": effective_mode,
-            "provider_id": str(getattr(self.provider, "provider_id", "fake")),
-            "model_id": str(getattr(self.provider, "model_id", "unknown")),
-            "provider_revision": str(
-                getattr(self.provider, "revision", "") or ""),
-            "prompt_version": int(PROMPT_VERSIONS[role]),
-            "validator_version": _validator_version(),
-            "extractor_version": _extractor_version(),
-            "minimizer_version": int(MINIMIZER_VERSION),
-            "adapter_version": int(ADAPTER_SCHEMA_VERSION),
-            "profile_catalog_digest": _profile_catalog_digest(),
-        })
+            "role": role, "mode": effective_mode, **request_versions})
         context_json = _canonical(context)
+        versions_json = _canonical(request_versions)
         key = idempotency_key or ("ai:" + sha256_text(context_json))
         packet_json = json.dumps(packet, ensure_ascii=False,
                                  sort_keys=True, default=str)
@@ -224,10 +440,11 @@ class ModelJobService:
                     bundle_id, bundle_digest, provider_id, model_id,
                     model_revision, prompt_version, input_json, input_digest,
                     input_complete, redactions, evidence_index_json,
-                    attempts, max_attempts, run_after, deadline_at,
-                    created_by, created_at, updated_at
+                    request_versions_json, attempts, max_attempts,
+                    run_after, deadline_at, created_by, created_at,
+                    updated_at
                 ) VALUES (?, ?, ?, ?, ?, 'pending', 'none', ?, ?, ?, ?, ?,
-                          ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?,
+                          ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?,
                           ?, ?, ?)
                 """,
                 (new_id("job"), key, context_json, role, effective_mode,
@@ -238,7 +455,7 @@ class ModelJobService:
                  int(PROMPT_VERSIONS[role]), packet_json,
                  sha256_text(packet_json),
                  1 if packet.get("complete") else 0, int(redactions),
-                 index_json, self.max_attempts, now, deadline,
+                 index_json, versions_json, self.max_attempts, now, deadline,
                  actor.strip(), now, now),
             )
             conn.execute(
@@ -248,7 +465,9 @@ class ModelJobService:
                  json.dumps({"role": role, "mode": effective_mode,
                              "idempotency_key": key,
                              "input_complete": bool(packet.get("complete")),
-                             "redactions": int(redactions)},
+                             "redactions": int(redactions),
+                             "request_versions_digest": sha256_text(
+                                 versions_json)},
                             ensure_ascii=False), now),
             )
         job = self.get(_row(self.db.fetchone(
@@ -322,7 +541,10 @@ class ModelJobService:
         packet = minimize_bundle(
             bundle, allowed_source_ids=allowed_source_ids,
             allowed_region_ids=allowed_region_ids)
-        packet, redactions = redact_tree(packet)
+        # 必要证据脱敏会破坏授权内内容完整性：seal_packet 同步置
+        # complete=False 并留版本化原因（input_complete 采用侧 fail-closed），
+        # 绝不只加计数却宣称完整；digest 绑定最终外发字节。
+        packet, redactions, _redacted_ids = seal_packet(packet)
         closure = packet_closure(packet)
         closure["source_shas"] = sorted({
             str(source.sha256) for source in bundle.sources
@@ -384,7 +606,7 @@ class ModelJobService:
         packet = minimize_bundle(
             bundle, allowed_source_ids=allowed_source_ids,
             allowed_region_ids=allowed_region_ids)
-        packet, redactions = redact_tree(packet)
+        packet, redactions, _redacted_ids = seal_packet(packet)
         closure = packet_closure(packet)
         context = {"focus": str(focus)[:200],
                    "bundle_id": bundle.bundle_id,
@@ -583,6 +805,8 @@ class ModelJobService:
         row["result"] = _json(row.pop("result_json", None), None)
         row["reject_reasons"] = _json(row.pop("reject_reasons_json", None), None)
         row["error"] = _json(row.pop("error_json", None), None)
+        row["request_versions"] = _json(
+            row.pop("request_versions_json", None), None)
         return row
 
     # ------------------------------------------------------------------
@@ -590,47 +814,145 @@ class ModelJobService:
     # ------------------------------------------------------------------
     def acquire(self, owner: str, *, now: Optional[str] = None,
                 lease_seconds: Optional[int] = None) -> Optional[dict]:
-        """原子获取下一个到期 pending 作业（并发上限 max_running）。
+        """原子认领下一个到期 pending 作业（并发上限 max_running）。
 
-        计数与 claim 在**同一** BEGIN IMMEDIATE 事务内复核：两进程并发
-        时第二个事务在计数处即被串行化，绝不在 count 之后双取作业。
+        时间权威：``now`` 参数不再作为判定依据——进入 BEGIN IMMEDIATE
+        **取得写锁之后**才读取统一时钟 tx_now，用它做容量计数（只计
+        存活租约）、候选选择（run_after/deadline）、租约起算与事件时间。
+        因此锁等待/长调用后的过期队列绝不会因旧 now 被认领。
+
+        授权绑定：认领事务内同时写入 execution_mode/epoch（ai.mode 审计
+        代次）；模式不符或原始请求版本漂移的 pending 作业在**零 provider
+        调用**前提下显式 failed/rejected 留痕，绝不用旧 packet 执行。
         """
-        now = now or self._clock()
         token = secrets.token_hex(16)
-        expires = _shift(now, lease_seconds or self.lease_seconds)
+        claimed: Optional[dict] = None
         with self.db.transaction() as conn:
+            tx_now = self._clock()
+            mode = self.current_mode()
+            if mode == "off":
+                return None
+            epoch = self.current_mode_epoch()
             running = int(conn.execute(
                 "SELECT COUNT(*) FROM model_jobs"
-                " WHERE status = 'running'").fetchone()[0])
+                " WHERE status = 'running'"
+                " AND lease_expires_at > ? AND deadline_at > ?",
+                (tx_now, tx_now)).fetchone()[0])
             if running >= self.max_running:
                 return None
-            row = conn.execute(
-                "SELECT id FROM model_jobs WHERE status = 'pending'"
+            rows = conn.execute(
+                "SELECT * FROM model_jobs WHERE status = 'pending'"
                 " AND run_after <= ? AND deadline_at > ?"
-                " ORDER BY created_at, id LIMIT 1", (now, now)).fetchone()
-            if row is None:
+                " ORDER BY created_at, id LIMIT ?",
+                (tx_now, tx_now, MAX_ACQUIRE_CANDIDATES)).fetchall()
+            for row in rows:
+                candidate = self._decode(dict(row))
+                if str(candidate.get("mode")) != mode:
+                    self._reject_pending_authorization_conn(
+                        conn, candidate, actor=owner, now=tx_now,
+                        code="mode_changed_since_submit",
+                        message=(
+                            f"提交时模式 {candidate.get('mode')!r} 与当前 "
+                            f"{mode!r} 不一致：旧授权作业不再执行，"
+                            "请重新分析"))
+                    continue
+                versions_error = self._versions_error(candidate)
+                if versions_error:
+                    self._reject_pending_authorization_conn(
+                        conn, candidate, actor=owner, now=tx_now,
+                        code="request_versions_drift",
+                        message=versions_error)
+                    continue
+                expires = _shift(tx_now,
+                                 lease_seconds or self.lease_seconds)
+                cursor = conn.execute(
+                    """
+                    UPDATE model_jobs
+                       SET status = 'running', lease_owner = ?,
+                           lease_token = ?, lease_expires_at = ?,
+                           execution_mode = ?, execution_mode_epoch = ?,
+                           started_at = COALESCE(started_at, ?),
+                           updated_at = ?
+                     WHERE id = ? AND status = 'pending'
+                    """,
+                    (owner, token, expires, mode, epoch, tx_now, tx_now,
+                     candidate["id"]),
+                )
+                if cursor.rowcount != 1:
+                    continue  # 另一写者已迁移：绝无双租约
+                conn.execute(
+                    "INSERT INTO model_job_events (job_id, action, actor,"
+                    " detail_json, created_at) VALUES (?, 'leased', ?, ?, ?)",
+                    (candidate["id"], owner,
+                     json.dumps({
+                         "lease_expires_at": expires,
+                         "mode": mode, "mode_epoch": epoch,
+                         "request_versions_digest": sha256_text(_canonical(
+                             self._stored_request_versions(candidate) or {})),
+                     }, ensure_ascii=False), tx_now))
+                claimed = candidate
+                break
+            if claimed is None:
                 return None
+        job = self.get(str(claimed["id"]))
+        job["_lease_token"] = token
+        return job
+
+    def _reject_pending_authorization_conn(self, conn, job: dict, *,
+                                           actor: str, now: str, code: str,
+                                           message: str) -> None:
+        """pending 作业授权失配：零 provider 调用的受控失败 + 审计。"""
+        cursor = conn.execute(
+            """
+            UPDATE model_jobs
+               SET status = 'failed', suggestion_status = 'rejected',
+                   error_json = ?, lease_owner = NULL, lease_token = NULL,
+                   lease_expires_at = NULL, finished_at = ?, updated_at = ?
+             WHERE id = ? AND status = 'pending'
+            """,
+            (json.dumps({"code": code,
+                         "message": _clamp_text(message, 500)},
+                        ensure_ascii=False), now, now, str(job["id"])),
+        )
+        if cursor.rowcount == 1:
+            conn.execute(
+                "INSERT INTO model_job_events (job_id, action, actor,"
+                " detail_json, created_at) VALUES (?,"
+                " 'authorization_rejected', ?, ?, ?)",
+                (str(job["id"]), actor, json.dumps(
+                    {"code": code,
+                     "message": _clamp_text(message, 500)},
+                    ensure_ascii=False), now))
+
+    def _reject_running_authorization(self, job_id: str, token: str, *,
+                                      actor: str, code: str,
+                                      message: str) -> dict:
+        """running 作业在调用前授权失配：零调用终止 + 审计。"""
+        with self.db.transaction() as conn:
+            now = self._clock()
             cursor = conn.execute(
                 """
                 UPDATE model_jobs
-                   SET status = 'running', lease_owner = ?, lease_token = ?,
-                       lease_expires_at = ?, started_at = COALESCE(started_at, ?),
-                       updated_at = ?
-                 WHERE id = ? AND status = 'pending'
+                   SET status = 'failed', suggestion_status = 'rejected',
+                       error_json = ?, lease_owner = NULL, lease_token = NULL,
+                       lease_expires_at = NULL, finished_at = ?, updated_at = ?
+                 WHERE id = ? AND status = 'running' AND lease_token = ?
                 """,
-                (owner, token, expires, now, now, str(row["id"])),
+                (json.dumps({"code": code,
+                             "message": _clamp_text(message, 500)},
+                            ensure_ascii=False), now, now, job_id, token),
             )
-            if cursor.rowcount != 1:
-                return None  # 并发抢走：绝无双租约
-            conn.execute(
-                "INSERT INTO model_job_events (job_id, action, actor,"
-                " detail_json, created_at) VALUES (?, 'leased', ?, ?, ?)",
-                (str(row["id"]), owner,
-                 json.dumps({"lease_expires_at": expires},
-                            ensure_ascii=False), now))
-        job = self.get(str(row["id"]))
-        job["_lease_token"] = token
-        return job
+            if cursor.rowcount == 1:
+                conn.execute(
+                    "INSERT INTO model_job_events (job_id, action, actor,"
+                    " detail_json, created_at) VALUES (?,"
+                    " 'authorization_rejected', ?, ?, ?)",
+                    (job_id, actor, json.dumps(
+                        {"code": code,
+                         "message": _clamp_text(message, 500)},
+                        ensure_ascii=False), now))
+        return self.get(job_id)
+
 
     def _preflight_job(self, job: dict, *, now: str) -> None:
         """调 provider 前复核：批次/当前 plan/fingerprint/资产 hash。
@@ -691,7 +1013,7 @@ class ModelJobService:
                 """,
                 (json.dumps({"type": type(error).__name__,
                              "code": "source_or_plan_drift",
-                             "message": _clamp_text(error, 500)},
+                             "message": _safe_error_text(error, 500)},
                             ensure_ascii=False), now, now, job_id),
             )
             if cursor.rowcount == 1:
@@ -701,57 +1023,174 @@ class ModelJobService:
                     " ?, ?, ?)",
                     (job_id, actor, json.dumps(
                         {"code": "source_or_plan_drift",
-                         "message": _clamp_text(error, 500)},
+                         "message": _safe_error_text(error, 500)},
                         ensure_ascii=False), now))
         return self.get(job_id)
 
+    @contextmanager
+    def _simulated_clock(self, now: Optional[str]) -> Iterator[None]:
+        """测试/运维回放用显式起始时刻（不改变生产路径）。
+
+        ``pump(now=...)`` 时把统一时钟替换为“从 now 起按真实单调时间
+        前进”的模拟时钟：各阶段仍各自读时钟（而非共享一个入口常量），
+        长调用/锁等待会真实推进；生产路径 ``now=None`` 完全走注入/系统
+        时钟。退出时恢复原时钟。
+        """
+        if now is None:
+            yield
+            return
+        original = self._clock
+        base = parse_utc(now) or parse_utc(utc_now())
+        started = time.monotonic()
+
+        def simulated() -> str:
+            parsed = base + timedelta(seconds=time.monotonic() - started)
+            return parsed.replace(microsecond=0).isoformat().replace(
+                "+00:00", "Z")
+
+        self._clock = simulated
+        try:
+            yield
+        finally:
+            self._clock = original
+
     def pump(self, *, owner: str = "worker", limit: Optional[int] = None,
              now: Optional[str] = None) -> dict:
-        """执行到期作业：off 模式零调用；每步执行前复核模式。
+        """执行到期作业：off 模式零调用；每轮/调用前都重读真实时钟。
 
-        provider 返回后 complete/fail_attempt 用**当时真实时钟**判定
-        租约/deadline（绝不沿用本入口 now）；发布扫尾补完 pending_record。
+        时间权威（P3 二审§2）：每轮重新读时钟做过期收割/恢复/选队；
+        acquire 在写锁内再读；provider 返回后 complete/fail_attempt
+        自行读完成时刻并在事务取锁后重读终判时间。锁等待/长调用后
+        过期的作业绝不发起新调用。
         """
-        now = now or self._clock()
+        with self._simulated_clock(now):
+            return self._pump_body(owner=owner, limit=limit)
+
+    def _pump_body(self, *, owner: str, limit: Optional[int]) -> dict:
         if self.current_mode() == "off":
-            return {"mode": "off", "processed": [], "provider_calls": 0}
-        self.expire_deadlines(now)
-        self.recover_expired_leases(now)
-        published = self.publish_pending_records(now=now)
+            return {"mode": "off", "processed": [], "provider_calls": 0,
+                    "published": []}
         processed: list[str] = []
+        published: list[str] = []
         calls = 0
+        steps = 0
         while limit is None or len(processed) < int(limit):
+            steps += 1
+            if steps > MAX_PUMP_STEPS:
+                break
+            cycle_now = self._clock()
             if self.current_mode() == "off":
                 break  # 执行中途切 off：立即停止调用 provider
-            job = self.acquire(owner, now=now)
+            self.expire_deadlines(cycle_now)
+            self.recover_expired_leases(cycle_now)
+            for job_id in self.publish_pending_records(now=cycle_now):
+                if job_id not in published:
+                    published.append(job_id)
+            if self.current_mode() == "off":
+                break
+            job = self.acquire(owner)
             if job is None:
                 break
             token = job.pop("_lease_token")
+            job_fresh = self.maybe_get(str(job["id"])) or job
+            if self._lease_or_deadline_expired(job_fresh, self._clock()):
+                # 认领后、调用前真实时间已过期：零调用；下一轮过期
+                # 收割/恢复处理（绝不把旧 now 当有效授权）。
+                continue
+            auth_error = self._execution_authorization_error(job_fresh)
+            if auth_error:
+                self._reject_running_authorization(
+                    str(job["id"]), token, actor=owner,
+                    code="execution_authorization_lost",
+                    message=auth_error)
+                continue
             try:
-                self._preflight_job(job, now=now)
+                self._preflight_job(job_fresh, now=self._clock())
             except (ModelJobError, KeyError) as exc:
                 self._drift_reject(job["id"], error=exc, actor=owner,
                                    now=self._clock())
                 continue
+            # provider 调用前的最后一次授权/时效复核（切 off 时释放租约，
+            # 不发起调用也不留下伪 running 占位）。
+            call_now = self._clock()
+            if self.current_mode() == "off":
+                self._release_lease(job["id"], token, actor=owner,
+                                    reason="mode_off_before_call")
+                break
+            if self._lease_or_deadline_expired(job_fresh, call_now):
+                continue
+            auth_error = self._execution_authorization_error(job_fresh)
+            if auth_error:
+                self._reject_running_authorization(
+                    str(job["id"]), token, actor=owner,
+                    code="execution_authorization_lost",
+                    message=auth_error)
+                continue
+            # provider 调用前最后一次读作业：取消/他进程接管/状态迁移后
+            # 绝不发送旧 packet。
+            latest = self.maybe_get(str(job["id"]))
+            if latest is None or str(latest.get("status")) != "running" \
+                    or str(latest.get("lease_token") or "") != str(token):
+                continue
+            job_fresh = latest
             calls += 1
             try:
-                response = self._call_provider(job)
+                response = self._call_provider(job_fresh)
             except Exception as exc:  # transport/临时故障：有限退避重试
                 try:
                     self.fail_attempt(job["id"], token, error=exc,
                                       actor=owner)
                 except StaleResponseError:
-                    pass  # 调用期间租约/deadline 已过期：恢复流程处理
+                    # 调用期间租约/deadline 已过期：本轮到此为止，
+                    # 过期收割/恢复留给下一轮（绝不再发新调用）。
+                    break
             else:
                 try:
                     self.complete(job["id"], token, response=response,
                                   actor=owner)
                 except StaleResponseError:
-                    pass  # 过期/取消发生在调用期间：结果已零写入并留审计
+                    # 过期/取消发生在调用期间：结果已零写入并留审计；
+                    # 停止本轮（下一轮按真实时钟收割），不发新调用。
+                    break
                 else:
                     processed.append(job["id"])
         return {"mode": self.current_mode(), "processed": processed,
                 "provider_calls": calls, "published": published}
+
+    @staticmethod
+    def _lease_or_deadline_expired(job: dict, now: str) -> bool:
+        now_dt = parse_utc(now)
+        if now_dt is None:
+            return False
+        lease = parse_utc(str(job.get("lease_expires_at") or ""))
+        deadline = parse_utc(str(job.get("deadline_at") or ""))
+        if lease is not None and lease <= now_dt:
+            return True
+        return deadline is not None and deadline <= now_dt
+
+    def _release_lease(self, job_id: str, token: str, *, actor: str,
+                       reason: str) -> None:
+        """把未调用的租约退回 pending（切 off/调用前中止），审计留痕。"""
+        with self.db.transaction() as conn:
+            now = self._clock()
+            cursor = conn.execute(
+                """
+                UPDATE model_jobs
+                   SET status = 'pending', lease_owner = NULL,
+                       lease_token = NULL, lease_expires_at = NULL,
+                       run_after = ?, updated_at = ?
+                 WHERE id = ? AND status = 'running' AND lease_token = ?
+                """,
+                (now, now, job_id, token),
+            )
+            if cursor.rowcount == 1:
+                conn.execute(
+                    "INSERT INTO model_job_events (job_id, action, actor,"
+                    " detail_json, created_at) VALUES (?, 'lease_released',"
+                    " ?, ?, ?)",
+                    (job_id, actor,
+                     json.dumps({"reason": reason}, ensure_ascii=False), now))
+
 
     def _call_provider(self, job: dict):
         request = build_prompt_request(
@@ -817,18 +1256,28 @@ class ModelJobService:
         now = now or self._clock()
         job = self._guarded_update(job_id, lease_token, now=now,
                                    action="complete", actor=actor)
-        # 1) 有界结构检查先于任何递归转换/脱敏/序列化。
-        bounds_errors = check_output_bounds(response.payload)
+        payload = getattr(response, "payload", None)
+        # 1) 类型/有界结构检查先于任何递归转换/脱敏/序列化。未知对象/
+        #    NaN/Inf/超深超宽结构只在预算内生成有界摘要，绝不 str/repr
+        #    展开原始 payload（P3 二审§5）。
+        if not isinstance(payload, dict):
+            summary = bounded_payload_summary(payload)
+            summary["unbounded"] = True
+            self._reject_suggestion(
+                job_id, lease_token,
+                reasons=["模型输出必须是 JSON 对象（类型有界检查拒绝）"],
+                result=summary, redactions=0, now=now, actor=actor)
+            return self.get(job_id)
+        bounds_errors = check_output_bounds(payload)
         if bounds_errors:
+            summary = bounded_payload_summary(payload)
+            summary["unbounded"] = True
             self._reject_suggestion(
                 job_id, lease_token,
                 reasons=[f"输出越界：{item}" for item in bounds_errors[:8]],
-                result={"unbounded": True,
-                        "digest": sha256_text(_clamp_text(response.payload,
-                                                          4000))},
-                redactions=0, now=now, actor=actor)
+                result=summary, redactions=0, now=now, actor=actor)
             return self.get(job_id)
-        payload, redactions = redact_tree(dict(response.payload))
+        payload, redactions = redact_tree(payload)
         result_json = json.dumps(payload, ensure_ascii=False,
                                  sort_keys=True, default=str)
         if len(result_json.encode("utf-8")) > MAX_RESULT_BYTES:
@@ -839,6 +1288,22 @@ class ModelJobService:
                                             len(result_json.encode("utf-8"))},
                                     redactions=redactions,
                                     now=now, actor=actor)
+            return self.get(job_id)
+
+        metadata, metadata_errors, metadata_redactions = \
+            _provider_metadata(response)
+        redactions += int(metadata_redactions)
+        if metadata_errors:
+            # metadata 未知嵌套对象/NaN/Inf/类型错误：受控拒绝，绝不
+            # 先递归 redact_tree 再靠 int()/str() 才崩溃。
+            summary = bounded_payload_summary(payload)
+            summary["metadata_rejected"] = True
+            self._reject_suggestion(
+                job_id, lease_token,
+                reasons=[f"provider metadata 非法：{item}"
+                         for item in metadata_errors[:8]],
+                result=summary, redactions=redactions,
+                now=now, actor=actor)
             return self.get(job_id)
 
         server_proposal_id = new_id("prop") \
@@ -871,102 +1336,139 @@ class ModelJobService:
         if job["role"] in (ISSUE_EXPLANATION, SEMANTIC_REVIEW):
             validated["bypass"] = validated.get("bypass", False) \
                 or job["role"] == SEMANTIC_REVIEW
-        result_json = json.dumps({"validated": validated,
-                                  "payload": payload},
-                                 ensure_ascii=False, sort_keys=True,
-                                 default=str)
-        # metadata 与 payload 同标准：provider 自报字段先过秘密扫描再限幅
-        # （§6：不能只过滤 payload）。
-        metadata, metadata_redactions = redact_tree({
-            "model_id": getattr(response, "model_id", ""),
-            "revision": getattr(response, "revision", None)})
-        model_id = _clamp_text(metadata.get("model_id"), 120)
-        revision = _clamp_text(metadata.get("revision"), 120)
-        tokens_used = _clamp_int(getattr(response, "tokens_used", 0))
-        latency_ms = _clamp_int(getattr(response, "latency_ms", 0))
-        redactions += int(metadata_redactions)
-        with self.db.transaction() as conn:
-            # 终判在 SQL 条件内：租约/deadline 过期（等于也不行）→ 行不
-            # 更新，结果零写入，只留审计。
-            cursor = conn.execute(
-                """
-                UPDATE model_jobs
-                   SET status = 'succeeded', suggestion_status = ?,
-                       result_json = ?, redactions = redactions + ?,
-                       model_id = ?, model_revision = ?,
-                       tokens_used = ?, latency_ms = ?, lease_owner = NULL,
-                       lease_token = NULL, lease_expires_at = NULL,
-                       finished_at = ?, updated_at = ?
-                 WHERE id = ? AND status = 'running' AND lease_token = ?
-                       AND lease_expires_at > ? AND deadline_at > ?
-                """,
-                (suggestion_status, result_json, int(redactions),
-                 model_id, revision, tokens_used, latency_ms,
-                 now, now, job_id, lease_token, now, now),
-            )
-            if cursor.rowcount != 1:
-                self._event(job_id, "late_response_discarded", actor,
-                            {"action": "complete",
-                             "reason": "lease_or_deadline_expired"}, now)
-                raise StaleResponseError(
-                    f"作业 {job_id} 完成时租约/deadline 已过期，结果零写入")
-            conn.execute(
-                "INSERT INTO model_job_events (job_id, action, actor,"
-                " detail_json, created_at) VALUES (?, 'completed', ?, ?, ?)",
-                (job_id, actor, json.dumps({
-                    "suggestion_status": suggestion_status,
-                    "tokens_used": tokens_used, "latency_ms": latency_ms,
-                    "model_id": model_id}, ensure_ascii=False), now))
+        result_digest = sha256_text(_canonical(validated))
+        result_obj = {"validated": validated, "payload": payload}
+        metadata = {
+            "model_id": metadata.get("model_id") or "",
+            "revision": metadata.get("revision") or "",
+            "tokens_used": int(metadata.get("tokens_used") or 0),
+            "latency_ms": int(metadata.get("latency_ms") or 0),
+        }
+        try:
+            with self.db.transaction() as conn:
+                # 终判在**取得写锁之后**的真实时刻：验证/等待锁期间推进的
+                # 时间不会被旧 now 掩盖（等于截止=过期，零写入）。
+                tx_now = self._clock()
+                auth_error = self._execution_authorization_error(job)
+                if auth_error:
+                    # 在途结果可保留安全审计，但明确降为不可采用：绝不改
+                    # 旧 job.mode 来升级，也绝不进入提案发布。
+                    suggestion_status = "rejected"
+                    result_obj["authorization_rejected"] = [
+                        _clamp_text(auth_error, 500)]
+                reject_reasons_json = None
+                if suggestion_status == "rejected":
+                    reject_reasons_json = json.dumps(
+                        [_clamp_text(auth_error or "建议被拒绝", 300)],
+                        ensure_ascii=False)
+                cursor = conn.execute(
+                    """
+                    UPDATE model_jobs
+                       SET status = 'succeeded', suggestion_status = ?,
+                           result_json = ?, result_digest = ?,
+                           reject_reasons_json = ?,
+                           redactions = redactions + ?,
+                           model_id = ?, model_revision = ?,
+                           tokens_used = ?, latency_ms = ?,
+                           lease_owner = NULL, lease_token = NULL,
+                           lease_expires_at = NULL, finished_at = ?,
+                           updated_at = ?
+                     WHERE id = ? AND status = 'running' AND lease_token = ?
+                           AND lease_expires_at > ? AND deadline_at > ?
+                    """,
+                    (suggestion_status,
+                     json.dumps(result_obj, ensure_ascii=False,
+                                sort_keys=True, default=str),
+                     result_digest, reject_reasons_json, int(redactions),
+                     metadata["model_id"], metadata["revision"],
+                     metadata["tokens_used"], metadata["latency_ms"],
+                     tx_now, tx_now, job_id, lease_token, tx_now, tx_now),
+                )
+                if cursor.rowcount != 1:
+                    raise _CommitGuardExpired("lease_or_deadline_expired")
+                conn.execute(
+                    "INSERT INTO model_job_events (job_id, action, actor,"
+                    " detail_json, created_at) VALUES (?, 'completed',"
+                    " ?, ?, ?)",
+                    (job_id, actor, json.dumps({
+                        "suggestion_status": suggestion_status,
+                        "tokens_used": metadata["tokens_used"],
+                        "latency_ms": metadata["latency_ms"],
+                        "model_id": metadata["model_id"],
+                        "authorization_error": _clamp_text(auth_error, 300)
+                        if auth_error else None},
+                        ensure_ascii=False), tx_now))
+        except _CommitGuardExpired:
+            self._event(job_id, "late_response_discarded", actor,
+                        {"action": "complete",
+                         "reason": "lease_or_deadline_expired"},
+                        self._clock())
+            raise StaleResponseError(
+                f"作业 {job_id} 完成时租约/deadline 已过期，结果零写入")
         if self.logger:
             self.logger.info("model_job_completed", job_id=job_id,
                              role=job["role"],
                              suggestion_status=suggestion_status)
         # 文档理解：幂等发布服务端验证后的提案（pending，绝不自动采用）。
-        if job["role"] == DOCUMENT_UNDERSTANDING:
-            self.publish_suggestion(job_id, now=now)
+        if job["role"] == DOCUMENT_UNDERSTANDING \
+                and suggestion_status == "pending_record":
+            self.publish_suggestion(job_id)
         return self.get(job_id)
 
     def _reject_suggestion(self, job_id, lease_token, *, reasons, result,
                            redactions, now, actor) -> None:
         """非重试拒绝：作业 succeeded（调用成功）但建议 rejected 留痕。
 
-        落库结果只保留有界摘要（绝不整包写入无界/深层响应）。
+        落库结果只保留有界摘要（绝不整包写入无界/深层响应）；拒绝事务
+        同样在取得写锁后重读真实时钟做租约/deadline 终判。
         """
         if isinstance(result, (dict, list)):
-            preview = json.dumps(result, ensure_ascii=False, default=str)
+            try:
+                preview = json.dumps(result, ensure_ascii=False, default=str)
+            except (TypeError, ValueError, RecursionError):
+                preview = '{"unserializable": true}'
+        elif isinstance(result, str):
+            preview = result
         else:
-            preview = str(result)
+            preview = bounded_payload_summary(result)["preview"]
         bounded = {"rejected_result_digest": sha256_text(preview),
-                   "preview": preview[:500]}
-        with self.db.transaction() as conn:
-            cursor = conn.execute(
-                """
-                UPDATE model_jobs
-                   SET status = 'succeeded', suggestion_status = 'rejected',
-                       result_json = ?, reject_reasons_json = ?,
-                       redactions = redactions + ?, lease_owner = NULL,
-                       lease_token = NULL, lease_expires_at = NULL,
-                       finished_at = ?, updated_at = ?
-                 WHERE id = ? AND status = 'running' AND lease_token = ?
-                       AND lease_expires_at > ? AND deadline_at > ?
-                """,
-                (json.dumps(bounded, ensure_ascii=False, sort_keys=True),
-                 json.dumps([_clamp_text(r, 300) for r in reasons[:10]],
-                            ensure_ascii=False), int(redactions),
-                 now, now, job_id, lease_token, now, now),
-            )
-            if cursor.rowcount != 1:
-                self._event(job_id, "late_response_discarded", actor,
-                            {"action": "reject_suggestion"}, now)
-                raise StaleResponseError(
-                    f"作业 {job_id} 拒绝建议时租约已失效，零写入")
-            conn.execute(
-                "INSERT INTO model_job_events (job_id, action, actor,"
-                " detail_json, created_at) VALUES (?, 'suggestion_rejected',"
-                " ?, ?, ?)",
-                (job_id, actor, json.dumps(
-                    {"reasons": [_clamp_text(r, 300) for r in reasons[:10]]},
-                    ensure_ascii=False), now))
+                   "preview": preview[:500],
+                   "preview_truncated": len(preview) > 500}
+        try:
+            with self.db.transaction() as conn:
+                tx_now = self._clock()
+                cursor = conn.execute(
+                    """
+                    UPDATE model_jobs
+                       SET status = 'succeeded',
+                           suggestion_status = 'rejected',
+                           result_json = ?, reject_reasons_json = ?,
+                           redactions = redactions + ?, lease_owner = NULL,
+                           lease_token = NULL, lease_expires_at = NULL,
+                           finished_at = ?, updated_at = ?
+                     WHERE id = ? AND status = 'running' AND lease_token = ?
+                           AND lease_expires_at > ? AND deadline_at > ?
+                    """,
+                    (json.dumps(bounded, ensure_ascii=False, sort_keys=True),
+                     json.dumps([_clamp_text(r, 300) for r in reasons[:10]],
+                                ensure_ascii=False), int(redactions),
+                     tx_now, tx_now, job_id, lease_token, tx_now, tx_now),
+                )
+                if cursor.rowcount != 1:
+                    raise _CommitGuardExpired("lease_expired")
+                conn.execute(
+                    "INSERT INTO model_job_events (job_id, action, actor,"
+                    " detail_json, created_at) VALUES (?,"
+                    " 'suggestion_rejected', ?, ?, ?)",
+                    (job_id, actor, json.dumps(
+                        {"reasons": [_clamp_text(r, 300)
+                                     for r in reasons[:10]]},
+                        ensure_ascii=False), tx_now))
+        except _CommitGuardExpired:
+            self._event(job_id, "late_response_discarded", actor,
+                        {"action": "reject_suggestion"}, self._clock())
+            raise StaleResponseError(
+                f"作业 {job_id} 拒绝建议时租约已失效，零写入")
 
     # ------------------------------------------------------------------
     # 提案发布（服务端权威、幂等、可恢复）
@@ -978,11 +1480,14 @@ class ModelJobService:
         权威来源只有作业自身受保护结果（complete 时事务内落库）：本方法
         **不接受任何调用者提供的 validated/提案**（P3 初审§2——协调者
         已复现 pending 作业 + 调用者伪造 validated 可直达采用链）。
-        绑定条件：document_understanding、status='succeeded'、
-        suggestion_status='pending_record'（rowcount 守卫，幂等）；发布前
-        从当前可信 plan/候选/资产重推导票域并重跑服务端验证。
-        崩溃恢复：succeeded/pending_record 作业由 pump/recovery 扫尾补
-        发布——只读落库结果，绝不重调模型、绝不复活终态。
+
+        原子发布（P3 二审§4）：重提源/重验证在事务外（不持长 DB 锁），
+        随后**同一 BEGIN IMMEDIATE 事务**内完成最终权威复核（job 状态/
+        结果摘要/模式代次/语义版本/当前 plan+fingerprint/资产清单）、
+        提案 INSERT、job 指针 UPDATE 与事件——要么整体提交，要么整体
+        回滚，绝无半发布/孤儿提案；rowcount=0 一律抛错回滚，绝不把
+        竞态当幂等成功。IntegrityError 只在该既有行确属同一作业/
+        摘要/范围时复用，任意完整性错误绝不盲当幂等。
         """
         now = now or self._clock()
         job = self.get(job_id)
@@ -1019,7 +1524,26 @@ class ModelJobService:
                 job_id, now=now, actor=actor,
                 reasons=["作业落库结果不含服务端验证提案（结果损坏）"])
             return self.get(job_id)
+        stored_digest = str(job.get("result_digest") or "")
+        if not stored_digest \
+                or sha256_text(_canonical(validated)) != stored_digest:
+            self._mark_publish_rejected(
+                job_id, now=now, actor=actor,
+                reasons=["结果摘要绑定缺失或不符（落库结果被改写）：拒绝发布"])
+            return self.get(job_id)
+        authorization_error = self._execution_authorization_error(job)
+        if authorization_error:
+            self._mark_publish_rejected(
+                job_id, now=now, actor=actor,
+                reasons=[f"发布授权失效：{authorization_error}"])
+            return self.get(job_id)
+
         reasons: list[str] = []
+        proposal: dict = {}
+        proposal_digest_value = ""
+        proposal_id = ""
+        validation = None
+        manifest: list = []
         try:
             if self.proposal_store is None or self.batches is None:
                 raise ModelJobError("服务未配置 proposal_store/batches，"
@@ -1028,12 +1552,25 @@ class ModelJobService:
                     or not job.get("plan_id"):
                 raise ModelJobError("非批次绑定作业不发布提案（探索性提交"
                                     "只留结果与审计）")
+            # 事务外昂贵复核：重提源（hash 校验）+ 全量验证 + 适配；
+            # 不持 DB 写锁，避免长验证阻塞其他写者。
             bundle, scope, manifest = self._resolve_ticket_context(job)
             batch = self.batches.require_batch(str(job["batch_id"]))
             if str(batch.get("current_plan_id")) != str(job["plan_id"]):
                 raise ModelJobError("方案已更新（旧 plan 响应）：拒绝发布，"
                                     "请对本票重新分析")
             proposal = validated["proposal"]
+            from cater.core.mapping import parse_proposal
+            from .registry import proposal_digest
+            try:
+                parsed = parse_proposal(proposal)
+            except Exception as exc:
+                raise ModelJobError(
+                    f"落库提案结构非法：{_clamp_text(str(exc), 300)}")
+            proposal_digest_value = proposal_digest(parsed)
+            proposal_id = str(parsed.proposal_id)
+            if not proposal_id:
+                raise ModelJobError("落库提案缺服务端提案 ID：拒绝发布")
             validation = validate_mapping(
                 bundle, proposal, trusted_scope=scope)
             blocking = [c for c in validation.checks
@@ -1043,79 +1580,224 @@ class ModelJobService:
                 raise ModelJobError(
                     f"服务端重验证存在 blocking check：{reasons}")
             build_standard_records(bundle, proposal, trusted_scope=scope)
-            # 提案 ID 由 complete 时服务端签发并随权威结果落库：重复发布/
-            # 并发发布/崩溃重入对同一作业天然同一 ID，INSERT 唯一约束即
-            # 恰好一次的第二道防线（第一道是下方 pending_record 守卫）。
-            try:
-                proposal_row = self.proposal_store.record_proposal(
-                    proposal=proposal,
-                    created_by=f"model:{job['provider_id']}",
-                    batch_id=str(job["batch_id"]),
-                    plan_id=str(job["plan_id"]),
-                    candidate_key=str(job["candidate_key"]),
-                    validation=validation.to_dict(),
-                    source_manifest=manifest)
-            except sqlite3.IntegrityError:
-                proposal_row = {"proposal_id": str(proposal["proposal_id"])}
+        except (ModelJobError, ValidationError, MappingRejectedError,
+                KeyError) as exc:
+            reasons = reasons or [_clamp_text(
+                exc if isinstance(exc, str) else str(exc), 500)]
+            self._mark_publish_rejected(job_id, now=now, actor=actor,
+                                        reasons=reasons)
+            return self.get(job_id)
+
+        # 单事务原子发布：最终权威复核 + INSERT 提案 + job 指针 + 事件。
+        try:
             with self.db.transaction() as conn:
+                tx_now = self._clock()
+                fresh_row = conn.execute(
+                    "SELECT * FROM model_jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+                if fresh_row is None:
+                    raise KeyError(job_id)
+                fresh = self._decode(dict(fresh_row))
+                if fresh["suggestion_status"] == "recorded":
+                    if str(fresh.get("proposal_id") or "") == proposal_id:
+                        return self.get(job_id)  # 同提案幂等返回
+                    raise ModelJobError(
+                        "作业已记录不同提案 ID：拒绝重复发布/错审计")
+                if fresh["suggestion_status"] != "pending_record":
+                    raise ModelJobError(
+                        f"作业建议状态已变为 {fresh['suggestion_status']}："
+                        "发布整体回滚，不遗留提案/事件")
+                final_auth = self._execution_authorization_error(fresh)
+                if final_auth:
+                    self._mark_publish_rejected_conn(
+                        conn, job_id, now=tx_now, actor=actor,
+                        reasons=[f"发布终判授权失效：{final_auth}"])
+                    return self.get(job_id)
+                if str(fresh.get("result_digest") or "") != stored_digest:
+                    raise ModelJobError(
+                        "结果摘要终判不符（并发改写）：发布整体回滚")
+                plan_row = conn.execute(
+                    "SELECT id, batch_id, version, source_fingerprint,"
+                    " preview_json FROM batch_plan_versions WHERE id = ?",
+                    (str(job["plan_id"]),)).fetchone()
+                batch_row = conn.execute(
+                    "SELECT status, current_plan_id FROM mail_batches"
+                    " WHERE id = ?", (str(job["batch_id"]),)).fetchone()
+                if plan_row is None or batch_row is None:
+                    raise ModelJobError("最终权威复核失败：计划/批次不存在")
+                if str(batch_row["status"]) != "open" \
+                        or str(batch_row["current_plan_id"]) != \
+                        str(plan_row["id"]) \
+                        or str(plan_row["batch_id"]) != str(job["batch_id"]):
+                    raise ModelJobError(
+                        "最终权威复核失败：批次状态/当前计划已变化，"
+                        "旧响应拒绝发布，请重新分析")
+                if str(plan_row["source_fingerprint"]) != \
+                        str(job.get("plan_fingerprint") or ""):
+                    raise ModelJobError(
+                        "最终权威复核失败：方案 fingerprint 漂移")
+                preview = _json(plan_row["preview_json"], {}) or {}
+                candidate = next(
+                    (c for c in preview.get("candidates", [])
+                     if str(c.get("candidate_id")) ==
+                     str(job.get("candidate_key"))), None)
+                if candidate is None:
+                    raise ModelJobError("最终权威复核失败：候选已不在方案中")
+                current_manifest = sorted({
+                    str(ref.get("sha256") or "").strip().lower()
+                    for ref in candidate.get("source_refs") or []
+                    if str(ref.get("sha256") or "").strip()})
+                if current_manifest != sorted(manifest):
+                    raise ModelJobError(
+                        "最终权威复核失败：候选资产清单已变化，"
+                        "旧结果拒绝发布")
+                from pathlib import Path as _Path
+                from .util import sha256_file
+                for sha in sorted(manifest):
+                    asset = conn.execute(
+                        "SELECT filename, path FROM batch_assets"
+                        " WHERE batch_id = ? AND sha256 = ?",
+                        (str(job["batch_id"]), sha)
+                    ).fetchone()
+                    if asset is None:
+                        raise ModelJobError(
+                            "最终权威复核失败：候选资产不在批次资产中")
+                    # 最终权威复核在事务内重算资产字节哈希：昂贵验证后
+                    # 到发布之间被替换/篡改的来源绝不进入已登记提案。
+                    asset_path = _Path(str(asset["path"]))
+                    if not asset_path.is_file() \
+                            or sha256_file(asset_path) != sha:
+                        raise ModelJobError(
+                            f"最终权威复核失败：资产 {asset['filename']}"
+                            " 缺失或被篡改，旧结果拒绝发布")
+                try:
+                    proposal_row = self.proposal_store.record_proposal(
+                        proposal=proposal,
+                        created_by=f"model:{job['provider_id']}",
+                        batch_id=str(job["batch_id"]),
+                        plan_id=str(job["plan_id"]),
+                        candidate_key=str(job["candidate_key"]),
+                        validation=validation.to_dict(),
+                        source_manifest=manifest,
+                        conn=conn)
+                except sqlite3.IntegrityError:
+                    # 只接受“既有行确属同一作业/同一摘要/同一范围”的
+                    # 唯一约束冲突（旧版本半发布孤儿可被安全接管）；
+                    # 任意其它完整性错误一律拒绝，绝不盲当幂等成功。
+                    existing = conn.execute(
+                        "SELECT * FROM mapping_proposals"
+                        " WHERE proposal_id = ?", (proposal_id,)).fetchone()
+                    if existing is None or not self._same_publication(
+                            existing, job, proposal_digest_value, manifest):
+                        raise ModelJobError(
+                            "提案 INSERT 唯一约束冲突且既有行不属同一作业/"
+                            "摘要/范围：拒绝发布（不盲当幂等）")
+                    proposal_row = self.proposal_store._decode(
+                        dict(existing))
+                if str(proposal_row.get("proposal_digest") or "") != \
+                        proposal_digest_value:
+                    raise ModelJobError(
+                        "提案登记摘要与终判摘要不一致：发布整体回滚")
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
                        SET suggestion_status = 'recorded', proposal_id = ?,
                            updated_at = ?
-                     WHERE id = ? AND suggestion_status = 'pending_record'
+                     WHERE id = ? AND status = 'succeeded'
+                           AND suggestion_status = 'pending_record'
+                           AND proposal_id IS NULL
                     """,
-                    (proposal_row["proposal_id"], now, job_id),
+                    (proposal_id, tx_now, job_id),
                 )
                 if cursor.rowcount != 1:
-                    # 另一进程已发布：幂等返回（绝不重复登记/错审计）。
-                    return self.get(job_id)
+                    # 绝不静默返回：抛错触发整体回滚（提案 INSERT 一并
+                    # 撤销），rowcount=0 不遗留新提案或错误事件。
+                    raise ModelJobError(
+                        "作业指针终判 rowcount=0（并发/状态漂移）："
+                        "发布整体回滚，零半发布")
                 conn.execute(
                     "INSERT INTO model_job_events (job_id, action, actor,"
                     " detail_json, created_at) VALUES (?,"
                     " 'suggestion_recorded', ?, ?, ?)",
                     (job_id, actor, json.dumps(
-                        {"proposal_id": proposal_row["proposal_id"]},
-                        ensure_ascii=False), now))
-        except (ModelJobError, MappingRejectedError, KeyError) as exc:
-            reasons = reasons or [_clamp_text(exc, 500)]
-            self._mark_publish_rejected(job_id, now=now, actor=actor,
-                                        reasons=reasons)
+                        {"proposal_id": proposal_id,
+                         "proposal_digest": proposal_digest_value},
+                        ensure_ascii=False), tx_now))
+        except (ModelJobError, ValidationError, MappingRejectedError,
+                KeyError) as exc:
+            self._mark_publish_rejected(
+                job_id, now=self._clock(), actor=actor,
+                reasons=[_clamp_text(str(exc), 500)])
             return self.get(job_id)
         if self.logger:
             self.logger.info("model_suggestion_recorded", job_id=job_id,
-                             proposal_id=proposal_row["proposal_id"])
+                             proposal_id=proposal_id)
         return self.get(job_id)
+
+    def _same_publication(self, existing, job: dict, digest: str,
+                          manifest: list) -> bool:
+        """既有唯一冲突行是否确属同一作业/摘要/范围（幂等接管判据）。"""
+        row = dict(existing)
+        if str(row.get("status")) != "pending":
+            return False
+        if str(row.get("batch_id") or "") != str(job.get("batch_id") or ""):
+            return False
+        if str(row.get("plan_id") or "") != str(job.get("plan_id") or ""):
+            return False
+        if str(row.get("candidate_key") or "") != \
+                str(job.get("candidate_key") or ""):
+            return False
+        if str(row.get("proposal_digest") or "") != str(digest):
+            return False
+        if str(row.get("bundle_id") or "") != str(job.get("bundle_id") or ""):
+            return False
+        if str(row.get("bundle_digest") or "") != \
+                str(job.get("bundle_digest") or ""):
+            return False
+        if str(row.get("created_by") or "") != \
+                f"model:{job.get('provider_id')}":
+            return False
+        stored_manifest = _json(row.get("source_manifest_json"), None)
+        if not isinstance(stored_manifest, list) \
+                or sorted(str(s) for s in stored_manifest) != sorted(manifest):
+            return False
+        from .registry import validation_is_adoptable
+        stored_validation = _json(row.get("validation_json"), None)
+        return validation_is_adoptable(stored_validation) is None
 
     def _mark_publish_rejected(self, job_id, *, now, actor, reasons) -> None:
         """发布失败：受控 rejected 终态 + 审计（从 pending_record 单向迁移）。"""
         with self.db.transaction() as conn:
-            cursor = conn.execute(
-                """
-                UPDATE model_jobs
-                   SET suggestion_status = 'rejected',
-                       reject_reasons_json = ?, updated_at = ?
-                 WHERE id = ? AND suggestion_status = 'pending_record'
-                """,
-                (json.dumps([_clamp_text(r, 300) for r in reasons[:10]],
-                            ensure_ascii=False), now, job_id),
-            )
-            if cursor.rowcount == 1:
-                conn.execute(
-                    "INSERT INTO model_job_events (job_id, action, actor,"
-                    " detail_json, created_at) VALUES (?,"
-                    " 'suggestion_rejected', ?, ?, ?)",
-                    (job_id, actor, json.dumps(
-                        {"reasons": [_clamp_text(r, 300)
-                                     for r in reasons[:10]]},
-                        ensure_ascii=False), now))
+            self._mark_publish_rejected_conn(
+                conn, job_id, now=self._clock(), actor=actor, reasons=reasons)
+
+    def _mark_publish_rejected_conn(self, conn, job_id, *, now, actor,
+                                    reasons) -> None:
+        cursor = conn.execute(
+            """
+            UPDATE model_jobs
+               SET suggestion_status = 'rejected',
+                   reject_reasons_json = ?, updated_at = ?
+             WHERE id = ? AND suggestion_status = 'pending_record'
+            """,
+            (json.dumps([_clamp_text(r, 300) for r in reasons[:10]],
+                        ensure_ascii=False), now, job_id),
+        )
+        if cursor.rowcount == 1:
+            conn.execute(
+                "INSERT INTO model_job_events (job_id, action, actor,"
+                " detail_json, created_at) VALUES (?,"
+                " 'suggestion_rejected', ?, ?, ?)",
+                (job_id, actor, json.dumps(
+                    {"reasons": [_clamp_text(r, 300) for r in reasons[:10]]},
+                    ensure_ascii=False), now))
 
     def publish_pending_records(self, *, now: Optional[str] = None) -> list:
         """扫尾发布所有 succeeded/pending_record 作业（恢复路径）。
 
-        只读已落库权威结果补发布；不重调模型、不复活终态。
+        只读已落库权威结果补发布；不重调模型、不复活终态。发布时间
+        权威由 publish_suggestion 单事务内重新读取。
         """
-        now = now or self._clock()
         rows = self.db.fetchall(
             "SELECT id FROM model_jobs"
             " WHERE status = 'succeeded'"
@@ -1124,7 +1806,7 @@ class ModelJobService:
         for row in rows:
             job_id = str(row["id"])
             try:
-                self.publish_suggestion(job_id, now=now)
+                self.publish_suggestion(job_id)
             except ModelJobError:
                 continue  # 逐作业隔离：一个坏作业不阻断其余扫尾
             if self.get(job_id)["suggestion_status"] == "recorded":
@@ -1203,12 +1885,14 @@ class ModelJobService:
         now = now or self._clock()
         self._guarded_update(job_id, lease_token, now=now,
                              action="fail_attempt", actor=actor)
-        message, redactions = redact_tree(_clamp_text(error, 1000))
+        message, redactions = redact_tree(_safe_error_text(error, 1000))
         message = _clamp_text(message, 1000)
         job = self.get(job_id)
         attempts = int(job["attempts"]) + 1
         if attempts >= int(job["max_attempts"]):
             with self.db.transaction() as conn:
+                # 事务取锁后重新读取真实时刻做终判（不沿用调用前 now）。
+                tx_now = self._clock()
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
@@ -1222,7 +1906,7 @@ class ModelJobService:
                     (attempts,
                      json.dumps({"type": type(error).__name__,
                                  "message": message}, ensure_ascii=False),
-                     now, now, job_id, lease_token, now, now),
+                     tx_now, tx_now, job_id, lease_token, tx_now, tx_now),
                 )
                 if cursor.rowcount != 1:
                     raise StaleResponseError(
@@ -1232,12 +1916,14 @@ class ModelJobService:
                     " detail_json, created_at) VALUES (?, 'failed', ?, ?, ?)",
                     (job_id, actor, json.dumps(
                         {"attempts": attempts, "message": message,
-                         "redactions": redactions}, ensure_ascii=False), now))
+                         "redactions": redactions}, ensure_ascii=False),
+                     tx_now))
         else:
-            run_after = _shift(now, min(BACKOFF_MAX_SECONDS,
-                                        BACKOFF_BASE_SECONDS
-                                        * (2 ** (attempts - 1))))
             with self.db.transaction() as conn:
+                tx_now = self._clock()
+                run_after = _shift(tx_now, min(BACKOFF_MAX_SECONDS,
+                                               BACKOFF_BASE_SECONDS
+                                               * (2 ** (attempts - 1))))
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
@@ -1251,7 +1937,7 @@ class ModelJobService:
                     (attempts,
                      json.dumps({"type": type(error).__name__,
                                  "message": message}, ensure_ascii=False),
-                     run_after, now, job_id, lease_token, now, now),
+                     run_after, tx_now, job_id, lease_token, tx_now, tx_now),
                 )
                 if cursor.rowcount != 1:
                     raise StaleResponseError(
@@ -1262,7 +1948,7 @@ class ModelJobService:
                     " ?, ?, ?)",
                     (job_id, actor, json.dumps(
                         {"attempts": attempts, "run_after": run_after,
-                         "message": message}, ensure_ascii=False), now))
+                         "message": message}, ensure_ascii=False), tx_now))
         return self.get(job_id)
 
     def cancel(self, job_id: str, *, actor: str, reason: str,
@@ -1279,6 +1965,7 @@ class ModelJobService:
                 f"作业 {job_id} 状态为 {job['status']}（终态），不能取消："
                 "终态不复活，重分析请提交新作业")
         with self.db.transaction() as conn:
+            tx_now = self._clock()
             cursor = conn.execute(
                 """
                 UPDATE model_jobs
@@ -1287,7 +1974,7 @@ class ModelJobService:
                        lease_expires_at = ?, finished_at = ?, updated_at = ?
                  WHERE id = ? AND status IN ('pending', 'running')
                 """,
-                (reason.strip(), now, now, now, job_id),
+                (reason.strip(), tx_now, tx_now, tx_now, job_id),
             )
             if cursor.rowcount != 1:
                 fresh = self.maybe_get(job_id)
@@ -1299,7 +1986,7 @@ class ModelJobService:
                 " detail_json, created_at) VALUES (?, 'cancelled', ?, ?, ?)",
                 (job_id, actor.strip(),
                  json.dumps({"reason": reason.strip()}, ensure_ascii=False),
-                 now))
+                 tx_now))
         if self.logger:
             self.logger.info("model_job_cancelled", job_id=job_id,
                              actor=actor, reason=reason)
@@ -1340,13 +2027,14 @@ class ModelJobService:
         now = now or self._clock()
         rows = self.db.fetchall(
             "SELECT id, attempts, max_attempts FROM model_jobs"
-            " WHERE status = 'running' AND lease_expires_at < ?"
+            " WHERE status = 'running' AND lease_expires_at <= ?"
             " AND deadline_at > ?", (now, now))
         recovered: list[str] = []
         for row in rows:
             attempts = int(row["attempts"]) + 1
             if attempts >= int(row["max_attempts"]):
                 with self.db.transaction() as conn:
+                    tx_now = self._clock()
                     cursor = conn.execute(
                         """
                         UPDATE model_jobs
@@ -1355,13 +2043,13 @@ class ModelJobService:
                                lease_expires_at = NULL, finished_at = ?,
                                updated_at = ?
                          WHERE id = ? AND status = 'running'
-                           AND lease_expires_at < ?
+                           AND lease_expires_at <= ?
                         """,
                         (attempts, json.dumps(
                             {"code": "lease_expired",
                              "message": "worker 租约过期且尝试次数耗尽"},
-                            ensure_ascii=False), now, now, str(row["id"]),
-                         now),
+                            ensure_ascii=False), tx_now, tx_now,
+                         str(row["id"]), tx_now),
                     )
                     if cursor.rowcount != 1:
                         continue  # 他进程已处理：零伪审计
@@ -1371,12 +2059,13 @@ class ModelJobService:
                         " 'system', ?, ?)",
                         (str(row["id"]), json.dumps(
                             {"code": "lease_expired", "attempts": attempts},
-                            ensure_ascii=False), now))
+                            ensure_ascii=False), tx_now))
             else:
-                run_after = _shift(now, min(BACKOFF_MAX_SECONDS,
-                                            BACKOFF_BASE_SECONDS
-                                            * (2 ** (attempts - 1))))
                 with self.db.transaction() as conn:
+                    tx_now = self._clock()
+                    run_after = _shift(tx_now, min(BACKOFF_MAX_SECONDS,
+                                                   BACKOFF_BASE_SECONDS
+                                                   * (2 ** (attempts - 1))))
                     cursor = conn.execute(
                         """
                         UPDATE model_jobs
@@ -1385,13 +2074,13 @@ class ModelJobService:
                                lease_expires_at = NULL, run_after = ?,
                                updated_at = ?
                          WHERE id = ? AND status = 'running'
-                           AND lease_expires_at < ?
+                           AND lease_expires_at <= ?
                         """,
                         (attempts, json.dumps(
                             {"code": "lease_expired",
                              "message": "worker 租约过期，重新排队"},
-                            ensure_ascii=False), run_after, now,
-                         str(row["id"]), now),
+                            ensure_ascii=False), run_after, tx_now,
+                         str(row["id"]), tx_now),
                     )
                     if cursor.rowcount != 1:
                         continue  # 他进程已处理：零伪审计
@@ -1401,7 +2090,7 @@ class ModelJobService:
                         " 'system', ?, ?)",
                         (str(row["id"]), json.dumps(
                             {"attempts": attempts, "run_after": run_after},
-                            ensure_ascii=False), now))
+                            ensure_ascii=False), tx_now))
             recovered.append(str(row["id"]))
         return recovered
 
@@ -1424,6 +2113,7 @@ class ModelJobService:
         expired: list[str] = []
         for row in rows:
             with self.db.transaction() as conn:
+                tx_now = self._clock()
                 cursor = conn.execute(
                     """
                     UPDATE model_jobs
@@ -1434,7 +2124,8 @@ class ModelJobService:
                     """,
                     (json.dumps({"code": "deadline_exceeded",
                                  "message": "作业达到或超过 deadline"},
-                                ensure_ascii=False), now, now, str(row["id"])),
+                                ensure_ascii=False), tx_now, tx_now,
+                     str(row["id"])),
                 )
                 if cursor.rowcount != 1:
                     continue  # 他进程已迁移：零伪审计
@@ -1442,7 +2133,7 @@ class ModelJobService:
                     "INSERT INTO model_job_events (job_id, action, actor,"
                     " detail_json, created_at) VALUES (?, 'deadline_exceeded',"
                     " 'system', '{}', ?)",
-                    (str(row["id"]), now))
+                    (str(row["id"]), tx_now))
             expired.append(str(row["id"]))
         return expired
 

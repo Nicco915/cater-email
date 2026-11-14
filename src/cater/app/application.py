@@ -314,13 +314,16 @@ class AppService:
             registry=self.rule_registry,
             logger=self.logger,
             mode_provider=lambda: self.settings.current().ai_mode,
+            mode_epoch_provider=self.settings.ai_mode_audit_version,
             clock=model_clock,
         )
         ai_mode_provider = lambda: self.settings.current().ai_mode
         self.mapping_confirm.model_jobs = self.model_jobs
         self.mapping_confirm.ai_mode_provider = ai_mode_provider
-        # 确认事务对 v3 origin=proposal 块的 assisted 模式闸。
+        # 确认事务对 v3 origin=proposal 块的 assisted 模式闸 + 作业原始
+        # 请求版本/执行代次复核（P3 二审§3）。
         self.batches.ai_mode_provider = ai_mode_provider
+        self.batches.model_jobs = self.model_jobs
         self._reference_importer = reference_importer
         self.recovery_report: dict[str, Any] = {}
         # Global, task-less poll failures (for example IMAP down) surface only

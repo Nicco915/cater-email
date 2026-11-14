@@ -20,10 +20,12 @@
 - 真实 provider 适配（供应商/端点/TLS/凭据/外发数据范围）属 Gate A
   待决项，本包只固定适配器契约。
 """
-from .minimize import MINIMIZER_VERSION, MinimizerError, minimize_bundle, packet_closure
-from .output import (ModelOutputError, check_evidence_closure,
-                     check_output_bounds, redact_secrets, redact_tree,
-                     validate_model_output)
+from .minimize import (CONTENT_INTEGRITY_VERSION, MINIMIZER_VERSION,
+                       MinimizerError, minimize_bundle, packet_closure,
+                       seal_packet)
+from .output import (ModelOutputError, bounded_payload_summary,
+                     check_evidence_closure, check_output_bounds,
+                     redact_secrets, redact_tree, validate_model_output)
 from .provider import (DOCUMENT_UNDERSTANDING, ISSUE_EXPLANATION, MODEL_ROLES,
                        PROMPT_TEMPLATES, PROMPT_VERSIONS, SEMANTIC_REVIEW,
                        FakeModelProvider, ModelProvider, ModelProviderError,
@@ -37,5 +39,6 @@ __all__ = [
     "validate_model_output", "ModelOutputError", "check_output_bounds",
     "check_evidence_closure", "redact_secrets", "redact_tree",
     "minimize_bundle", "packet_closure", "MinimizerError",
-    "MINIMIZER_VERSION",
+    "MINIMIZER_VERSION", "seal_packet", "CONTENT_INTEGRITY_VERSION",
+    "bounded_payload_summary",
 ]

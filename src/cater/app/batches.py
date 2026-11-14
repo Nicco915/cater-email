@@ -1757,7 +1757,8 @@ class BatchService:
         job_id = origin.get("job_id")
         if job_id:
             job = self.db.fetchone(
-                "SELECT status, mode, suggestion_status, proposal_id"
+                "SELECT role, status, mode, suggestion_status, proposal_id,"
+                " request_versions_json, execution_mode, execution_mode_epoch"
                 " FROM model_jobs WHERE id = ?", (str(job_id),))
             if job is None:
                 _reject(f"staged 提案 {proposal_id} 的 origin.job_id 不存在"
@@ -1774,6 +1775,18 @@ class BatchService:
             if str(job["mode"]) != "assisted":
                 _reject(f"staged 提案 {proposal_id} 来源作业为 "
                         f"{job['mode']} 模式：shadow 不得静默升级采用")
+            # P3 二审§3：confirm 事务内再次比较执行时原始受保护请求版本
+            # 与 ai.mode 授权代次；stage 后代码/目录漂移在此显式拒绝，
+            # 绝不给旧结果套当前 pin 重签（零建票）。
+            model_jobs = getattr(self, "model_jobs", None)
+            if model_jobs is None:
+                _reject(f"staged 提案 {proposal_id} 无法复核模型作业授权"
+                        "（服务未配置 model_jobs）：拒绝确认")
+            authorization_error = model_jobs.adoption_authorization_error(
+                dict(job))
+            if authorization_error:
+                _reject(f"staged 提案 {proposal_id} 授权/版本已失效："
+                        f"{authorization_error}")
         mode_provider = getattr(self, "ai_mode_provider", None)
         mode = "off"
         if mode_provider is not None:

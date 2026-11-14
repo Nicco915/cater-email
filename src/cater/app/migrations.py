@@ -868,6 +868,23 @@ ALTER TABLE mapping_proposals ADD COLUMN staged_context_json TEXT;
 """
 
 
+MIGRATION_19 = """
+-- 阶段 P3 二审：作业绑定**原始受保护请求版本/执行授权代次/结果摘要**。
+-- request_versions_json：提交时的 schema/prompt/validator/extractor/
+-- minimizer/adapter/profile 目录/provider 身份与配置修订；执行、发布、
+-- stage、confirm 均与当前代码逐项比较，漂移显式失效而非静默重签。
+-- execution_mode/_epoch：认领事务内绑定的执行模式与 ai.mode 审计代次
+-- （config_versions 最大 id）；off/shadow 切换/回切都不能让在途旧结果
+-- 变成可采用提案。result_digest：落库 validated 结果的规范摘要，发布时
+-- 与提案载荷/既有行核对（防半发布/冒用）。
+-- 历史行新列为 NULL：采用/stage 侧 fail-closed 要求显式重新分析。
+ALTER TABLE model_jobs ADD COLUMN request_versions_json TEXT;
+ALTER TABLE model_jobs ADD COLUMN execution_mode TEXT;
+ALTER TABLE model_jobs ADD COLUMN execution_mode_epoch INTEGER;
+ALTER TABLE model_jobs ADD COLUMN result_digest TEXT;
+"""
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", MIGRATION_1),
     Migration(2, "additional_indexes", MIGRATION_2),
@@ -887,4 +904,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(16, "rule_registry_reviews_proposals", MIGRATION_16),
     Migration(17, "mapping_proposal_server_binding", MIGRATION_17),
     Migration(18, "model_jobs_and_proposal_staging", MIGRATION_18),
+    Migration(19, "model_job_request_version_authority", MIGRATION_19),
 )

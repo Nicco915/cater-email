@@ -27,6 +27,13 @@ from cater.core.evidence import EvidenceBundle
 
 MINIMIZER_VERSION = 2
 SCOPE_EXCLUSION_VERSION = 1
+# 授权内必要证据集合的版本化定义：只有这些单元格取值参与映射判断；
+# 其中任何一个被秘密脱敏替换 = 授权内内容丢失（不可采用），与授权外
+# 隐私排除（scope_exclusion）是不同事实。
+CONTENT_INTEGRITY_VERSION = 1
+CONTENT_INTEGRITY_DEFINITION = "authorized_evidence_cells"
+NECESSARY_EVIDENCE_FIELDS = ("raw_value", "normalized_value", "formula",
+                             "cached_value")
 
 MAX_CHARS_PER_VALUE = 200
 MAX_TOTAL_CHARS = 150_000
@@ -184,18 +191,102 @@ def minimize_bundle(bundle: EvidenceBundle, *,
             "excluded_source_ids": sorted(excluded_source_ids),
             "excluded_region_ids": sorted(excluded_region_ids),
         },
+        "content_integrity": {
+            "version": CONTENT_INTEGRITY_VERSION,
+            "definition": CONTENT_INTEGRITY_DEFINITION,
+            "redacted_evidence_ids": [],
+            "complete": True,
+        },
         "stats": {"cells": stats["cells"], "chars": stats["chars"],
                   "redactions": stats["redactions"]},
     }
-    packet["digest"] = _sha({
+    packet["digest"] = _packet_digest(packet)
+    return packet
+
+
+def _packet_digest(packet: dict) -> str:
+    """最终 packet（含授权裁剪/内容完整性事实）的规范摘要。"""
+    return _sha({
         "minimizer_version": MINIMIZER_VERSION,
         "bundle_id": packet["bundle_id"],
         "bundle_digest": packet["bundle_digest"],
         "sources": packet["sources"],
         "regions": packet["regions"],
         "scope_exclusion": packet["scope_exclusion"],
+        "content_integrity": packet.get("content_integrity"),
     })
-    return packet
+
+
+def seal_packet(packet: dict, redact=None) -> tuple[dict, int, list[str]]:
+    """对 packet 做受控秘密脱敏并如实登记内容完整性。
+
+    - **必要证据**（授权区域内单元格的 raw/normalized/formula/cached 值）
+      命中脱敏 → ``content_integrity.complete=False`` + 版本化原因
+      ``authorized_content_redacted:<evidence_id>``，packet 的
+      ``complete`` 同步为 False（采用侧 fail-closed）；绝不只加
+      redactions 计数却宣称 input_complete；
+    - 其它元数据（来源文件名/locator/结构字段等）同样扫描脱敏，但只
+      计数、不破坏本票内容完整性；
+    - 授权范围外的区域/来源从未进入 packet（``scope_exclusion`` 版本化
+      事实），与授权内丢失严格区分；
+    - 脱敏后重算 packet digest（幂等键/审计绑定最终外发字节）。
+    """
+    if redact is None:
+        from .output import redact_secrets as redact
+    hits_total = 0
+    redacted_ids: set[str] = set()
+
+    def _walk(node: Any, necessary_evidence_id: Optional[str]) -> Any:
+        nonlocal hits_total
+        if isinstance(node, str):
+            cleaned, hits = redact(node)
+            if hits:
+                hits_total += int(hits)
+                if necessary_evidence_id:
+                    redacted_ids.add(necessary_evidence_id)
+            return cleaned
+        if isinstance(node, dict):
+            is_cell = "evidence_id" in node and "locator" in node
+            cell_id = str(node.get("evidence_id") or "") if is_cell else None
+            out = {}
+            for key, value in node.items():
+                if cell_id is not None \
+                        and key in NECESSARY_EVIDENCE_FIELDS:
+                    out[key] = _walk(value, cell_id or None)
+                elif cell_id is not None:
+                    out[key] = _walk(value, None)
+                else:
+                    out[key] = _walk(value, necessary_evidence_id)
+            return out
+        if isinstance(node, list):
+            return [_walk(value, necessary_evidence_id) for value in node]
+        return node
+
+    walkable = {key: value for key, value in packet.items() if key != "digest"}
+    walkable = _walk(walkable, None)
+    packet.clear()
+    packet.update(walkable)
+    if hits_total:
+        stats = dict(packet.get("stats") or {})
+        stats["redactions"] = int(stats.get("redactions") or 0) + hits_total
+        packet["stats"] = stats
+    integrity = dict(packet.get("content_integrity") or {})
+    integrity.update({
+        "version": CONTENT_INTEGRITY_VERSION,
+        "definition": CONTENT_INTEGRITY_DEFINITION,
+        "redacted_evidence_ids": sorted(redacted_ids),
+        "complete": not redacted_ids,
+    })
+    packet["content_integrity"] = integrity
+    if redacted_ids:
+        reasons = set(packet.get("incomplete_reasons") or [])
+        reasons.update(
+            f"authorized_content_redacted:{evidence_id}"
+            for evidence_id in sorted(redacted_ids))
+        packet["incomplete_reasons"] = sorted(reasons)
+        packet["complete"] = False
+    packet["digest"] = _packet_digest(packet)
+    return packet, hits_total, sorted(redacted_ids)
 
 
 def packet_closure(packet: dict) -> dict:

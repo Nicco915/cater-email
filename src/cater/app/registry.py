@@ -689,7 +689,14 @@ class ProposalStore:
                         candidate_key: Optional[str] = None,
                         validation: Optional[dict] = None,
                         frozen_block: Optional[dict] = None,
-                        source_manifest: Optional[list] = None) -> dict:
+                        source_manifest: Optional[list] = None,
+                        conn=None) -> dict:
+        """登记 pending 提案。
+
+        ``conn``：由调用方（模型作业发布）传入时，INSERT 与作业指针/
+        事件加入**同一** BEGIN IMMEDIATE 事务——发布要么整体提交，要么
+        整体回滚，绝无半发布/孤儿提案；不传时保持独立事务兼容旧调用。
+        """
         from cater.core.mapping import parse_proposal, ProposalSchemaError
         try:
             parsed = parse_proposal(proposal)
@@ -702,8 +709,9 @@ class ProposalStore:
                 raise ValidationError(
                     f"staging 验证结果不具备登记资格：{reason}")
         now = utc_now()
-        with self.db.transaction() as conn:
-            conn.execute(
+
+        def _insert(connection) -> dict:
+            connection.execute(
                 """
                 INSERT INTO mapping_proposals (
                     proposal_id, batch_id, plan_id, candidate_key, bundle_id,
@@ -728,7 +736,15 @@ class ProposalStore:
                     if source_manifest is not None else None,
                 ),
             )
-        return self.get_proposal(parsed.proposal_id)
+            row = connection.execute(
+                "SELECT * FROM mapping_proposals WHERE proposal_id = ?",
+                (parsed.proposal_id,)).fetchone()
+            return self._decode(dict(row))
+
+        if conn is not None:
+            return _insert(conn)
+        with self.db.transaction() as connection:
+            return _insert(connection)
 
     def get_proposal(self, proposal_id: str) -> Optional[dict]:
         row = _row_dict(self.db.fetchone(
