@@ -194,3 +194,6 @@ msg_317819b8c5b2正式交付独审513b1db：P4不接受，1blocker+2high+6medium
 已完成实施dispatch邮箱send返回dispatch_inactive/request5f7930ec-54e9-47f2-8649-9e042ae135a0，未反复重试/复用旧IDs。exact terminal screen5804f35b-6b3a-4e0a-8b90-5622ab9f3973证明原实施idle；新明确review follow-up task_01eb3abcf2df（parent原P4，deps原P4+独审）/ctx_81e820134108复用SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d与cater-ai-p4树。manual return-preamble/injectedfalse，完整任务书tasks/p4-review1.md+独审提交报告appendix写ignored p4-review1-current-task.md，初始短提示accepted/request725e0d88-d425-4ad0-9650-d993c3114eb2。原始dispatch回执ignored runtime/ai-orchestration/p4-review1-dispatch-receipt.json。P5 backend已blocked。
 
 协调者授权F2采用显式opt-in独立offline/unreleased trace catalog，保留现有offline默认契约/hold/正式任务状态/version/outbox/邮件权限；不授予业务采用/交付。所有F1–F10均须修及真实公共flow/browser证明，新计算全部输入结构化、旧历史如实partial。无用户新业务/外部选择，不需再问。等待Orca正式消息，不poll。
+
+
+P4返工设计checkpoint msg_4cdd316e05e6：方案方向（显式--register-trace、独立未发布catalog、可选结构化provenance）接受，非代码验收。协调者读working diff/offline_trace实现后，msg_55bac0ba3173在当前dispatch要求补最终事务内权威复核、全trace truth manifest/row digest、运行时根目录锚定、真实执行上下文、并发/重复/清理和实际模板绑定；完整精确addendum版本化进tasks/p4-review1.md，并附worker当前ignored任务文件。未重派新worker，不poll，等待正式证据。

@@ -22,7 +22,7 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 已明确选择P4内补显式opt-in offline/unreleased追溯元数据登记，原CLI默认/正式状态/version/hold/outbox/mail权限不变，独立不可变run scope+严格所有权/原子发布。此为原P4.3范围，无业务/外发权限扩大，不推迟P5或降低验收；全部F1–F10须修，任务书tasks/p4-review1.md。
 
-当前实施返工task_01eb3abcf2df / ctx_81e820134108，在SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d、/Users/nz/orca/workspaces/cater/cater-ai-p4、Nicco915/cater-ai-p4、base86738bb；旧dispatch send为dispatch_inactive后创建明确follow-up，parent原P4、依赖P4/独审，未复用已完成IDs/reset。完整新protocol/task/audit报告appendix写worker ignored runtime/ai-orchestration/p4-review1-current-task.md，读文件提示accepted。独审term_26b90619-222f-44e7-b359-b1d6ec55c423保留供后续具体复审，不自行拉新实现树。P5 task_f97cb6249b87已显式blocked：待返工+独审+协调者验收释放。Gate A/B/C/P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
+当前实施返工task_01eb3abcf2df / ctx_81e820134108，在SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d、/Users/nz/orca/workspaces/cater/cater-ai-p4、Nicco915/cater-ai-p4、base86738bb；旧dispatch send为dispatch_inactive后创建明确follow-up，parent原P4、依赖P4/独审，未复用已完成IDs/reset。完整新protocol/task/audit报告appendix写worker ignored runtime/ai-orchestration/p4-review1-current-task.md，读文件提示accepted。最新设计checkpoint msg_4cdd316e05e6方向已接受但未验收；协调者代码复核发现最终发布事务/完整metadata manifest/根symlink/真实execution context/并发重复/模板绑定尚需补，msg_55bac0ba3173及tasks/p4-review1.md末尾addendum已给当前dispatch。独审term_26b90619-222f-44e7-b359-b1d6ec55c423保留供后续具体复审，不自行拉新实现树。P5 task_f97cb6249b87已显式blocked：待返工+独审+协调者验收释放。Gate A/B/C/P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
 
 ## 已完成worker与保留资源
 
