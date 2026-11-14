@@ -1998,6 +1998,7 @@ class AppService:
                 "mail_messages 与 runtime/mail 下按年月子目录保存的全部原始邮件",
                 "mailbox_cursors 游标（清理后下次运行将重新建立首轮水位）",
                 "runtime/tasks 任务目录文件",
+                "runtime/offline-runs 显式登记的离线运行目录/文件",
             ],
             "keeps": [
                 "countries / country_aliases / machine_materials / machine_aliases 参考资料与别名",
@@ -2067,13 +2068,25 @@ class AppService:
         # we never claim success while originals remain (or vice versa).
         tasks_removed, task_errors = self._remove_tree_children(self.config.tasks_dir)
         mail_removed, mail_errors = self._remove_tree_children(self.config.mail_dir)
-        errors = task_errors + mail_errors
+        offline_root = Path(self.config.paths.runtime_dir) / "offline-runs"
+        offline_removed = 0
+        offline_errors: list[str] = []
+        if offline_root.is_symlink():
+            offline_errors.append(
+                f"offline-runs 是符号链接，拒绝清理越界路径：{offline_root}")
+        else:
+            offline_removed, offline_errors = self._remove_tree_children(
+                offline_root)
+        errors = task_errors + mail_errors + offline_errors
         if errors:
             raise ValidationError(
                 "文件清理失败，数据库未改动：" + "；".join(errors[:5])
             )
         with self.db.transaction() as conn:
             for table in (
+                "offline_trace_provenance",
+                "offline_trace_artifacts",
+                "offline_trace_runs",
                 "task_artifacts",
                 "field_provenance",
                 "task_issues",
@@ -2094,11 +2107,13 @@ class AppService:
             safety_backup=str(safety),
             task_paths_removed=tasks_removed,
             mail_paths_removed=mail_removed,
+            offline_paths_removed=offline_removed,
         )
         return {
             "safety_backup": str(safety),
             "task_paths_removed": tasks_removed,
             "mail_paths_removed": mail_removed,
+            "offline_paths_removed": offline_removed,
             "note": "首轮水位将在下次扫描时重新建立；历史补扫策略不变。",
         }
 

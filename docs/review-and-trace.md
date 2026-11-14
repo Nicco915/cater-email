@@ -179,7 +179,7 @@ partial；验证只证明本次响应产物符合该固定契约，不反推历�
 | 任务文件保留期 `task_file_retention_days` | 只清理终态（COMPLETED/CANCELLED）且早于保留期的 `runtime/tasks/<task>` 目录，DB 行保留；之后 artifact 文件/来源副本/`references.json` 可能不可读，追溯显示“文件缺失/部分”，但字段来源与登记哈希仍可核对。 |
 | `runtime/offline-runs/<run_id>/` | 显式 `--register-trace` 的独立离线运行目录（产物、references.json、offline_report.json、manifest.json）。删除/改动任一文件会使该运行不可信/拒绝读取；DB 目录行仍保留登记哈希。目录不由默认离线命令创建。 |
 | 永久清理任务文件（回收站、显式确认） | 删除该任务所有 runtime 文件（含输出、输入副本、reference/request 快照），DB 摘要（task/versions/events/provenance/artifacts 行）保留；追溯仍能显示登记值与哈希，但无法再打开产物/来源字节。 |
-| 测试数据清空（仅测试身份、二次确认、先备份） | 删除 tasks/versions/inputs/overrides/issues/provenance/artifacts/events/outbox/mail 及对应 runtime 任务/邮件文件。**当前实现不删除 batch/`mapping_*`/`model_*`/`source_reviews`/`rule_*` 表**，因此清空后这些历史行可能引用已不存在的任务/批次，相关追溯会显示缺失；生产 runtime 不应依赖该操作做归档。 |
+| 测试数据清空（仅测试身份、二次确认、先备份） | 删除 tasks/versions/inputs/overrides/issues/provenance/artifacts/events/outbox/mail、`offline_trace_*` 行及对应 runtime 任务/邮件/`offline-runs` 文件。**当前实现不删除 batch/`mapping_*`/`model_*`/`source_reviews`/`rule_*` 表**，因此清空后这些历史行可能引用已不存在的任务/批次，相关追溯会显示缺失；生产 runtime 不应依赖该操作做归档。 |
 | 日志保留期 `retention_days` | 仅删除 JSONL 日志文件；不影响 DB/快照追溯。日志中也不保存完整正文/凭据。 |
 | 参考机型库编辑 | 任务版本若已保存 `references.json`，追溯显示该版本快照；P4 之前/未保存快照的版本只能显示当前参考值并明确“无历史快照”，不冒充历史。 |
 | 快照目录 | 已确认快照目录永不覆盖；未被引用的失败发布目录由既有 sweep 清理。清理快照/批次资产会使 batch 任务无法再证明映射/来源，即使 DB 行仍在。 |
