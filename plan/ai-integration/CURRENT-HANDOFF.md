@@ -18,10 +18,10 @@ P2已完成Task task_41529181a99d / ctx_46fee4c0f357；精确DSH终端term_90a69
 
 |范围|Task / 当前Dispatch|终端 / worktree|状态|
 |---|---|---|---|
-|P3最终边界续修|task_8f8abce679de / ctx_eafa1dcfdc44|term_5a59618d-6bf0-4454-9522-164a742ceac0 / cater-ai-p3|工作中；7f49a1c/b75aede/e9384ee已交付但未验收，最后续修在提交|
-|P3审计工具v4|task_ab344e5d7298 / ctx_595d7b56f9c7|term_453b96f2-3c88-4e45-a613-34c4179b1558 / cater-ai-p3-audit|已worker_done交付，终端保留待审核/必要续修；未合入|
+|P3采用权威续修|task_33f485cceb49 / ctx_d61ec1f998df|term_5a59618d-6bf0-4454-9522-164a742ceac0 / cater-ai-p3|2925cef最终两窗口已修好，实际独审新增decide采用旁路；续修中，未合入|
+|P3审计公共API适配|task_e8f4d2223d80 / ctx_48d04318ebd8|term_453b96f2-3c88-4e45-a613-34c4179b1558 / cater-ai-p3-audit|v4实际2925cef门禁exit1；修旧接口调用与服务端scope证据；未合入|
 
-P3最新任务书 tasks/p3-final-boundary-review.md；当前worker交接runtime/coordinator-p3-final-boundary-20261114.md。协调者在e9384ee独立复现：①真实stage构块后切off仍写context/事件1、任务0；②最终调用授权检查推进601s，deadline00:05却在00:10:01仍调用provider、提案0。修最终stage事务权威和全部耗时工作之后的调用/认领时效守卫，保留原六项二审与真正旧v2档。原task_6fbf9d3d3fbb / ctx_22d5ae9f764a已完成，不能再往该邮箱送新任务。
+P3最新任务书tasks/p3-adoption-authority-review.md，交接runtime/coordinator-p3-adoption-review-20261114.md；审计任务书tasks/p3-audit-public-api-review.md，交接runtime/coordinator-p3-audit-api-20261114.md。tasks/p3-final-boundary-review.md保留历史。协调者在e9384ee独立复现：①真实stage构块后切off仍写context/事件1、任务0；②最终调用授权检查推进601s，deadline00:05却在00:10:01仍调用provider、提案0。修最终stage事务权威和全部耗时工作之后的调用/认领时效守卫，保留原六项二审与真正旧v2档。原task_6fbf9d3d3fbb / ctx_22d5ae9f764a已完成，不能再往该邮箱送新任务。
 
 P3此前六项要求详见tasks/p3-review2.md：模式/政策代次撤销、每阶段新鲜时刻、请求语义版本贯穿执行到确认、提案/job指针/事件同事务、有界类型预算先于转换递归、必要证据脱敏损失影响完整性。原四漏洞已修，勿回退；shadow不得升级。P3全部业务代码仍未集成main。
 
@@ -29,7 +29,7 @@ P3此前六项要求详见tasks/p3-review2.md：模式/政策代次撤销、每�
 
 ## 接下来执行
 
-最新实际复核：2925cef已独立修好两处最终窗口，但v4对干净实际树完整11条业务门禁exit1：ADV-4 stage后公开decide可直接adopted/任务0（真实权限旁路）；ADV-1A/1B旧bundle参数TypeError、COV脚本旧API崩溃导致缺3case（工具适配错误）。不合入P3。续修任务书分别tasks/p3-adoption-authority-review.md与tasks/p3-audit-public-api-review.md；协调者明确批准ID-only应用绑定接口删除旧原型bundle/allowlists签名，但TypeError不能单独充当业务拒绝。新Task/Dispatch以随后回执为准。
+最新实际复核：2925cef已独立修好两处最终窗口，但v4对干净实际树完整11条业务门禁exit1：ADV-4 stage后公开decide可直接adopted/任务0（真实权限旁路）；ADV-1A/1B旧bundle参数TypeError、COV脚本旧API崩溃导致缺3case（工具适配错误）。不合入P3。续修任务书分别tasks/p3-adoption-authority-review.md与tasks/p3-audit-public-api-review.md；协调者明确批准ID-only应用绑定接口删除旧原型bundle/allowlists签名，但TypeError不能单独充当业务拒绝。新Task/Dispatch见上表；两者已实际读取新交接并工作。采用权限设计msg_57d784fc7c22已审方向可行，代码未验收。
 
 1. 核对P3新交付和当前HEAD，独立重放两项最终窗口与必要旧反例；不把worker自报/Task完成等同验收。
 2. 审核v4审计资产并对实际P3固定代码跑完整11条业务门禁；发现工具接口不匹配交原DSH审计树修，不能改业务迁就错误测试。

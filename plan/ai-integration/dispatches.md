@@ -1,5 +1,9 @@
 # 派发与依赖登记
 
+## 当前P3复核续修（2026-11-14，实际2925cef门禁）
+
+已完成ctx_eafa1dcfdc44交付2925cef，两个最终窗口独立重放修好；v4对实际干净树完整门禁exit1，发现模型提案独立decide采用旁路与旧API工具不适配。原终端确认idle后分别manual dispatch：实现task_33f485cceb49 / ctx_d61ec1f998df，审计task_e8f4d2223d80 / ctx_48d04318ebd8；依赖各自已完成Task，沿用原DSH进程/树，完整新文件preamble已读取执行，不复用旧IDs。所有P3仍未合入；真实Gate A/P4/P5未开启。实现能力设计已收到并审核方向，代码验收另行完成。
+
 ## 最新独立复核续修（2026-11-14）
 
 原DeepSeek P2 task_0a27fc294f37 / ctx_8131d4af9a6d已worker_done交付0a66d5b。协调者独立8/8公开CLI门禁PASS，但Total: Seal Kit缺单价仍3→2且全pass，不集成。原终端idle后manual dispatch新review task_41529181a99d / ctx_46fee4c0f357，依赖已完成原Task；同worktree/进程，短文件完整新preamble已实际读取。发旧完成Dispatch被CLI明确dispatch_inactive拒绝（05e8ea55-b2eb-48ec-b7ea-b38d91dfeb11），无隐藏送达；新任务明确是交付后复核，不重置旧历史。

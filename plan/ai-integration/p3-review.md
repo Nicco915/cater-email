@@ -1,5 +1,15 @@
 # P3 审核记录
 
+## 2026-11-14：2925cef最终窗口修好，实际完整独审仍未通过
+
+协调者以真实AppService/SQLite和fake合成kit独立重放：构块后off现在MappingConfirmationError、context=False、stage成功事件0、任务0；第二次调用授权检查推进601s现在provider调用0/提案0。2925cef这些修复成立，P3仍未集成。
+
+审计树4d0eb81的v4 runner针对干净实际2925cef运行--include-business，exit1。证据ignored runtime/ai-orchestration/p3-2925cef-audit-v4-results.json与.log。环境/102矩阵/契约/工具自检PASS；ADV-1C/2/3/COV-1A/PUB-1 PASS。ADV-4高：stage后独立ProposalStore.decide_proposal(adopt=True)仍adopted/任务0；构块钩内独立决定也adopted，后续stage虽拒绝，采用事实已越过确认权威。没有错误建票/交付，但仍违反采用权限契约。tasks/p3-adoption-authority-review.md交原DSH树修，模型采用须与确认建票同一受控事务，任意conn/布尔参数不是审批。
+
+ADV-1A/1B与COV错误来自审计资产调用已删除的客户端bundle/allowlists原型签名：TypeError不是业务拒绝，脚本rc1导致缺3case。协调者接受应用公共ID-only接口安全变更（本轮无已发布生产模型API兼容承诺），详见tasks/p3-audit-public-api-review.md；工具需证明精确移除的注入面+真实新支持路径/服务端范围/零副作用，不全局白名单TypeError。公共空服务端票域仍须真实ModelJobError+零job/provider写入。审计与实现分别原树续修。
+
+新任务：实现task_33f485cceb49 / ctx_d61ec1f998df；审计task_e8f4d2223d80 / ctx_48d04318ebd8，均同原DSH终端读取新交接并已开始。实现设计msg_57d784fc7c22：公开decide对模型来源fail-closed，确认服务用私有本次能力在同一事务采用；协调者要求能力绑定真实已验权调用/连接/票域，不凭caller字段相等授予权限。设计通过不代表代码验收。未reset/提前P4/P5；主树P2的1190/3与8/8验收保持，无P3合入/push。
+
 ## 初审9b8c576：未通过，尚未集成
 
 源提交a7371cb/82a17a4/623d85e/acb42b2/9b8c576，worker报告离线范围交付和49项新增测试。首次worker_done缺dispatchId被Orca拒绝，随后ctx_f5a4149bddad正确补报succeeded；这是回报参数问题已纠正，不代替代码验收。
