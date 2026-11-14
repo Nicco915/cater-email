@@ -31,27 +31,42 @@ config_versions，actor/reason 必填）：
 升级 shadow → assisted 必须显式设置并留审计理由；不存在"silent
 upgrade"路径。
 
+**授权代次（P3 二审§1）**：每次 `ai.mode` 变更（含 off→assisted 回切）
+都推进 `config_versions` 的审计代次。作业在认领事务内绑定
+`execution_mode/_epoch`；provider 调用前、完成、发布、stage、confirm
+分别比较当前 mode/代次与执行时绑定。调用期间发生 off/shadow 事件（即使
+随后切回 assisted）的在途结果保留安全审计、但降为 `suggestion_status=
+'rejected'`、零提案发布；绝不改旧 `job.mode` 来升级，也不把旧结果套
+当前模式重签。
+
 ## 3. Durable 作业队列（SQLite，migration 18）
 
 `model_jobs` / `model_job_events` / `mapping_stage_events`
 （+ `mapping_proposals.staged_context_json`）：
 
-- **幂等**：默认键 = 规范化上下文（batch/plan id+version+fingerprint/
-  candidate/role/mode/provider+model+provider 修订/prompt+validator+
-  extractor+minimizer+adapter 版本/profile 目录摘要/packet 摘要）的
-  sha256——任何一处代码/配置/目录漂移都会得到新键，绝不静默返回
-  语义不同的旧作业；同显式键 + 不同上下文 → `ModelJobConflict`，
-  零新作业；
+- **幂等与版本绑定**：默认键 = 规范化上下文（batch/plan id+version+
+  fingerprint/candidate/role/mode/provider+model+provider 修订/prompt+
+  validator+extractor+minimizer+adapter 版本/提案与验证 schema 版本/
+  profile 目录摘要/packet 摘要）的 sha256——任何一处代码/配置/目录
+  漂移都会得到新键，绝不静默返回语义不同的旧作业；同显式键 + 不同
+  上下文 → `ModelJobConflict`，零新作业。作业行另存
+  `request_versions_json`（原始受保护请求版本）与 `result_digest`；
+  执行/发布/stage/confirm 逐项与当前代码比较，不匹配显式失效并要求
+  重新分析（历史 NULL 绑定 fail-closed），绝不给旧结果套当前 pin
+  静默重签；
 - **租约**：16 字节随机 token，`UPDATE ... WHERE status='running'
   AND lease_token=?` 原子复核；取消/晚到/旧 token/deadline 过期 →
   `StaleResponseError` + 审计事件，零业务写入；
 - **时效边界（统一有界规则）**：`lease_expires_at > now AND
   deadline_at > now`，**等于截止即过期**——`_guarded_update` 的 Python
   侧检查与落库 SQL 条件一致，不能只验证调用开始时间；
-- **时钟**：complete/fail_attempt 缺省读完成时刻真实时钟（可注入统一
-  时钟），**绝不沿用 pump 入口 now**；长调用协议 = lease 60s 不续租 +
-  deadline 300s 有界：调用返回时已过期的结果一律零写入拒绝，由恢复
-  流程处理（可能重排队重调模型），绝不静默采纳；
+- **时钟权威（P3 二审§2）**：pump 每轮重新读统一时钟做过期收割/恢复/
+  选队；acquire 在 **BEGIN IMMEDIATE 取得写锁之后**再读 `tx_now`（容量
+  只计存活租约、候选选择、租约起算、事件时间）；provider 调用前再读
+  并复核 lease/deadline/mode/代次/版本；complete/fail/reject/cancel 在
+  提交事务**取得锁之后**重读终判时刻。验证、等待事务锁期间推进的时间
+  绝不被旧 now 掩盖；`pump(now=...)` 仅是测试/回放用的“从该时刻起按
+  真实单调时间前进”的模拟时钟，生产路径不固定入口时间；
 - **恢复**：只回收 `lease_expires_at < now` 的租约，绝不抢夺存活
   进程（额度计数/候选选择/认领全在单事务内，跨进程并发也不超
   `max_running`）；restart recovery 不调用 provider；
@@ -76,16 +91,28 @@ upgrade"路径。
   （`authorized_scope_completeness`），不破坏 `complete`；授权集
   **之内**的证据丢失（coverage 不全、值裁剪、预算超限、授权区域
   为空）才是 `incomplete_reasons` → `input_complete=0`；
+- **内容完整性（P3 二审§6）**：授权区域**内**必要证据（cell 的
+  raw/normalized/formula/cached 值）被秘密哨兵脱敏替换时，不只是一条
+  redactions 计数：packet 的版本化 `content_integrity` 记录
+  `definition=authorized_evidence_cells`、`redacted_evidence_ids` 与
+  `complete=false`，`input_complete=0`；授权**外**排除仍只记
+  `scope_exclusion`（不破坏 complete），非必要元数据脱敏只计数。
+  必要证据集合由服务端最小化器定义，绝不由模型自证；
 - **采用侧 fail-closed**：`input_complete=0` 的 document_understanding
   结果可执行留评测，但发布闸拒绝登记提案（原因 + 重分析提示），
   stage/confirm 无对象，截断上下文绝不进入采用链；
-- packet 有界（字节/单元格/字符上限），越界拒绝提交；
+- packet 有界（字节/单元格/字符上限），越界拒绝提交；脱敏后重算
+  packet digest（幂等键绑定最终外发字节）；
 - 输出严格 schema（复用 P1 `parse_proposal` 语义 + 角色模板版本
   PROMPT_VERSIONS），禁止任意表达式/工具/路径/环境键；**有界结构
-  检查（深度/键数/条目/字符）先于任何递归转换/脱敏/序列化**，超限
-  只留有界摘要（preview ≤500 字符 + digest）与原因，服务/队列继续
-  处理；document_understanding 的提案 ID 由服务端换发，模型自设
-  ID 一律替换；
+  检查（深度/键数/条目/字符/整数位宽/有限浮点/允许的 JSON 类型）
+  先于任何递归转换/脱敏/序列化**，超限/未知对象只生成固定有界形状
+  摘要（preview ≤500 字符 + **preview_digest**，明确
+  `digest_scope=bounded_preview_v1`，不冒称完整响应哈希）与原因，
+  服务/队列继续处理；provider metadata（model_id/revision/tokens/
+  latency）只接受白名单 primitive 类型/范围/长度，未知嵌套对象/
+  NaN/Inf 受控拒绝，绝不先 str()/repr() 展开；document_understanding
+  的提案 ID 由服务端换发，模型自设 ID 一律替换；
 - **引用闭包**：模型引用的 region/evidence/source 必须在授权闭包内——
   evidence/question 顶层引用与 identity_link/exclusion 等**任意位置**
   的内联受控 ID 引用同一防线（complete 期统一校验 + record 期
@@ -112,19 +139,29 @@ upgrade"路径。
 
 ## 5b. 两阶段结果发布（原子权威 + 可恢复）
 
-`complete()` 有界校验通过后**单事务**写入受保护结果并置
+`complete()` 有界校验通过后**单事务**写入受保护结果/结果摘要并置
 `suggestion_status='pending_record'`（document_understanding）或
-'recorded'（旁路角色），SQL 守卫 `lease_expires_at > now AND
-deadline_at > now`（等于即过期）——事务外崩溃 → 租约过期 → 重排队
-（允许重调模型）；事务内崩溃 → 由 `publish_pending_records` 扫尾
-补发布。`publish_suggestion` 只读作业落库结果（**绝不接受调用者
-validated**），发布前重推导票域并重跑服务端验证，幂等条件
-`WHERE suggestion_status='pending_record'`（rowcount 守卫）+ 服务端
-签发的确定性 `proposal_id`（INSERT 唯一约束第二道防线）恰好一次；
-发布失败（坏源/旧 plan/验证不过）受控迁移 `rejected` 并审计，绝不
+'recorded'（旁路角色），SQL 守卫在取得写锁后的 `tx_now` 上判定
+`lease_expires_at > tx_now AND deadline_at > tx_now`（等于即过期，
+锁等待后过期同样拒绝）——事务外崩溃 → 租约过期 → 重排队（允许重调
+模型）；事务内崩溃 → 由 `publish_pending_records` 扫尾补发布。
+执行期授权/版本不匹配的在途结果以 `succeeded/rejected` 保留审计，零
+提案发布。
+
+`publish_suggestion` 只读作业落库结果（**绝不接受调用者 validated**）：
+先在事务外重推导票域并重跑服务端验证/适配（不持 DB 锁），随后在**同一
+BEGIN IMMEDIATE 事务**内完成最终权威复核（job 状态/结果摘要/模式代次/
+原始请求版本/当前 plan+fingerprint/候选资产清单）→ 提案 INSERT →
+job 指针 UPDATE（`suggestion_status='pending_record' AND proposal_id
+IS NULL`，rowcount 必须为 1）→ 事件，整体提交或整体回滚。`rowcount=0`
+一律抛错回滚，绝不遗留新提案或错误事件；唯一约束 `IntegrityError`
+只在该既有行确属同 batch/plan/candidate/摘要/资产清单/created_by 时
+安全接管（旧半发布孤儿），任意其它完整性错误绝不盲当幂等。发布失败
+（坏源/旧 plan/验证不过/版本漂移）受控迁移 `rejected` 并审计，绝不
 复活终态。stage lineage 硬绑定：作业必须 `succeeded` + `recorded`
 + `assisted` 且 `job.proposal_id == proposal_id`；confirm 事务再次
-全量复核（digest 三方一致/票域/资产清单/lineage/mode）。
+全量复核（digest 三方一致/票域/资产清单/lineage/mode/执行代次/原始
+请求版本）。
 
 ## 5c. stage 原子性与采用权威（ADV-3/4）
 
@@ -138,7 +175,13 @@ validated**），发布前重推导票域并重跑服务端验证，幂等条件
   `adopted=False`（显式拒绝）保留可审计；
 - confirm 建票前复核冻结块记录的 profile definition digest /
   validator / extractor / adapter 版本 pin：stage 后代码/受控定义
-  漂移显式拒绝（零建票），不拖到 core 重放才失败。
+  漂移显式拒绝（零建票），不拖到 core 重放才失败；
+- **stage/confirm 复核作业原始版本**（P3 二审§3）：除冻结块 pin 外，
+  还比较作业 `request_versions`（含 minimizer/提案与验证 schema/
+  profile 目录摘要/provider 身份）与 `execution_mode_epoch` 同当前
+  代码/模式代次；profile version 2→3、minimizer 或目录摘要在 stage
+  后变化都会显式拒绝，`staged_context.authorization` 记录绑定的
+  mode/代次/版本摘要供审计。
 
 ## 6. v2 兼容
 
