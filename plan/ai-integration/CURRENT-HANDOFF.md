@@ -26,6 +26,8 @@ Run: `run_44a2168ffbe2`。当前协调终端 `term_1ae216ab-fb52-4262-9db4-48052
 
 ## 可信基线和待审核集成
 
+审计树交付工具修正34f82e0、报告/证据32d9348，后续 hardening 仍在提交。协调者独立证明 ADV-2 实际观察器的 submit 正确拒绝无 packet 形状被 judge 误判 FAIL，而自检伪有 packet 得 PASS；ADV-4 还缺正确锁串行化路径。完整续修要求见 tasks/p3-audit-review2.md，审计资产仍未验收集成。
+
 主树已验收 P1/E 与 P2至55dc5f0；完整主树隔离测试1138 passed/3 skipped（缺pwsh），证据 ignored runtime/ai-orchestration/p2-main-full-tests.txt。P2 独审工具至bda6e4c，环境哨兵+16矩阵通过。**P2 后续漏洞修复、全部 P3、P3 审计资产均尚未验收集成。** 不把 worker 自报或 Task completed 当验收。
 
 先审 P2 最终补丁/完整8例/兼容；通过才 cherry-pick其未集成提交。P3 修复完成后独立重放六项反例、审计 runner 对精确新代码、fake 正向链和 genuine v2 archive；审通过再集成，并按变更跑必要主树回归。跨树补丁冲突交原 worker 处理，不私自并行改业务。
