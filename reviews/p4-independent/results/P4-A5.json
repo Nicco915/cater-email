@@ -1,0 +1,127 @@
+[
+  {
+    "probe": "P4-A5a",
+    "concern": 5,
+    "title": "Exception-page source evidence can show a sibling ticket's same-named batch asset",
+    "classification": "security_regression",
+    "expected": "Each ticket's issue evidence is read from that candidate's own source asset (or the trace refuses when the identity is ambiguous); files outside the candidate's scope are never displayed as its evidence.",
+    "observed": {
+      "batch": {
+        "batch_id": "batch_4824b36a12804e62b15b5962",
+        "batch_ready": false,
+        "candidates": 2,
+        "mail_sha_a": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43",
+        "mail_sha_b": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498"
+      },
+      "evidence": {
+        "assets": [
+          {
+            "id": "asset_aee70ab2558b55cc651fd9f9",
+            "sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498"
+          },
+          {
+            "id": "asset_f9ffdc996ba18c91263407cd",
+            "sha256": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43"
+          }
+        ],
+        "first_by_id": "asset_aee70ab2558b55cc651fd9f9",
+        "first_by_id_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+        "evidence_rows": [
+          {
+            "candidate": "cand-74a47caea1278642",
+            "own_weight_row_label": "AUDIT-A-ROW",
+            "own_source_sha256": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43",
+            "issue_code": "WEIGHT_ROW_INCOMPLETE",
+            "displayed_file_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+            "displayed_cell_raw": "AUDIT-B-ROW",
+            "displayed_cell": "A3",
+            "matches_own_file": false
+          },
+          {
+            "candidate": "cand-e57b99b3d062fe5e",
+            "own_weight_row_label": "AUDIT-B-ROW",
+            "own_source_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+            "issue_code": "WEIGHT_ROW_INCOMPLETE",
+            "displayed_file_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+            "displayed_cell_raw": "AUDIT-B-ROW",
+            "displayed_cell": "A3",
+            "matches_own_file": true
+          }
+        ],
+        "any_candidate_shown_sibling_file": true
+      },
+      "review_page": {
+        "status_code": 200,
+        "shows_sibling_label": true,
+        "contains_A_label": true,
+        "contains_B_label": true
+      }
+    },
+    "verdict": "FAIL",
+    "evidence": [
+      "results/P4-A5.json"
+    ],
+    "notes": "review_trace._batch_asset(batch_id, filename) selects 'ORDER BY id LIMIT 1' across the whole batch and _issue_evidence never passes a candidate/asset hash. With two tickets sharing the filename 'invoice.xlsx' but different bytes, one candidate's WEIGHT_ROW_INCOMPLETE evidence displays the other candidate's workbook, and the page presents it as this ticket's original cell (raw value from the sibling file).",
+    "reproducer": "probe_05_source_scope_hash.py",
+    "generated_at": "2026-11-14T16:41:41+00:00",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+  },
+  {
+    "probe": "P4-A5b",
+    "concern": 5,
+    "title": "Template key/hash from the core response is recorded unchecked, then displayed as the artifact's fixed-template contract",
+    "classification": "component_observation",
+    "expected": "The app verifies the template key belongs to ALL_SPECS and that template_sha256 is the hash of the template bytes actually used for this artifact (or marks it unverified); a wrong label must not become the displayed contract nor a 'template changed' warning.",
+    "observed": {
+      "bogus_hash": {
+        "accepted_by_app": true,
+        "recorded_template_key": "parts_ledger",
+        "recorded_template_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "real_parts_template_sha256": "5af46f70b7ce8fd72b6ff5fc98a3425aee665599e547a0c67e72df110de81b16",
+        "trace_template": {
+          "key": "parts_ledger",
+          "filename": "parts_ledger.xlsx",
+          "sheet_name": "导入模板",
+          "available": true,
+          "hash_match": false,
+          "recorded_key": "parts_ledger",
+          "reason": null
+        },
+        "overview_status": 200,
+        "overview_mentions_changed_template": true,
+        "cell_status": 200,
+        "cell_error": false,
+        "cell_page_has_chain": true
+      },
+      "wrong_key": {
+        "accepted_by_app": true,
+        "recorded_template_key": "machine_comm",
+        "recorded_template_sha256": "89f610be599f1f8581d1c9d442da869e8159c07f2102974db9fe1dd5e6200b12",
+        "real_parts_template_sha256": "5af46f70b7ce8fd72b6ff5fc98a3425aee665599e547a0c67e72df110de81b16",
+        "trace_template": {
+          "key": "machine_comm",
+          "filename": "machine_comm.xlsx",
+          "sheet_name": "Sheet1",
+          "available": true,
+          "hash_match": true,
+          "recorded_key": "machine_comm",
+          "reason": null
+        },
+        "overview_status": 200,
+        "overview_mentions_changed_template": false,
+        "cell_status": 200,
+        "cell_error": true,
+        "cell_page_has_chain": false,
+        "cell_error_text": "VALIDATION_ERROR: 产物缺少模板工作表 &#39;Sheet1&#39;"
+      }
+    },
+    "verdict": "FAIL",
+    "evidence": [
+      "results/P4-A5.json"
+    ],
+    "notes": "This is a component trust-boundary probe using an engine double, not a business rejection. validate_core_response accepts any string template/template_sha256; application.py persists it, and review_trace._template_info trusts the recorded key for the displayed contract and compares the recorded hash with the *current* template. A parts ledger labelled machine_comm is therefore shown as machine_comm and cell tracing fails on the wrong sheet; a bogus hash is reported as 'the current template bytes changed'. Real core outputs do produce the correct labels (the writer computes the hash from the template bytes), so this is a defence-in-depth gap rather than evidence of corrupted real output.",
+    "reproducer": "probe_05_source_scope_hash.py",
+    "generated_at": "2026-11-14T16:41:41+00:00",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+  }
+]

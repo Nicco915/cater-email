@@ -1,0 +1,148 @@
+{
+  "probe": "P4-A4",
+  "concern": 1,
+  "title": "Supported stage→confirm→offline execution leaves no registered artifact/provenance, so the P4.3 trace chain cannot be reached",
+  "classification": "acceptance_gap",
+  "expected": "P4.3 must be demonstrable from the supported flow: after explicit staging + confirm + the supported offline execution, a real output artifact can be traced to the frozen mapping/proposal, checks, approval/snapshot and template. A hand-registered test fixture is a component test, not this acceptance.",
+  "observed": {
+    "batch": {
+      "batch_id": "batch_9d1c6336533067882904366a",
+      "plan_id": "plan_d9e907e0717a74ffab4015f2",
+      "plan_version": 1,
+      "fingerprint": "d285c149a268ef55f971e3c15a58be804a4826e2fca9d6451bbafcacb2dbefe5",
+      "candidate": "cand-417a6c6d2923ce60",
+      "preview_ready": true
+    },
+    "analyze_post": 303,
+    "pump": {
+      "provider_calls": 1,
+      "recorded": null,
+      "jobs": [
+        [
+          "succeeded",
+          "recorded"
+        ]
+      ]
+    },
+    "proposal": {
+      "proposal_id": "prop_8aeb68b066a71a6078c04fb1",
+      "status": "pending",
+      "staged": false
+    },
+    "stage_post": 303,
+    "confirm_post": 303,
+    "confirmed_task": {
+      "task_id": "task_4a1cbe4368a1fc0ca632afbb",
+      "status": "RECEIVED",
+      "version": 1,
+      "execution_hold": 1,
+      "artifacts": [],
+      "provenance_rows": 0,
+      "batch_status": "materialized",
+      "outbox_rows": 0
+    },
+    "snapshot_ok": true,
+    "dest_cli": {
+      "argv": [
+        "confirm-batch-destinations",
+        "batch_9d1c6336533067882904366a",
+        "--task-id",
+        "task_4a1cbe4368a1fc0ca632afbb",
+        "--country",
+        "FRA",
+        "--reason",
+        "P4 A4 synthetic destination confirmation",
+        "--config",
+        "/tmp/p4-a4-vd9cj28e/config.toml",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"batch_id\": \"batch_9d1c6336533067882904366a\",\n  \"plan_id\": \"plan_d9e907e0717a74ffab4015f2\",\n  \"reference_version\": 2,\n  \"confirmed\": [\n    {\n      \"task_id\": \"task_4a1cbe4368a1fc0ca632afbb\",\n      \"candidate_key\": \"cand-417a6c6d2923ce60\",\n      \"destination_name\": \"法国\",\n      \"destination_alpha3\": \"FRA\",\n      \"revision\": 2,\n      \"confirmed_by\": \"cli\",\n      \"confirmed_at\": \"2026-11-14T16:41:40Z\",\n      \"task_status\": \"RECEIVED\",\n      \"execution_hold\": 1\n    }\n  ]\n}\n",
+      "stderr": ""
+    },
+    "offline_cli": {
+      "argv": [
+        "run-batch-offline",
+        "task_4a1cbe4368a1fc0ca632afbb",
+        "--output-dir",
+        "/tmp/p4-a4-vd9cj28e/offline-out",
+        "--config",
+        "/tmp/p4-a4-vd9cj28e/config.toml",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"schema\": 1,\n  \"task_id\": \"task_4a1cbe4368a1fc0ca632afbb\",\n  \"batch_id\": \"batch_9d1c6336533067882904366a\",\n  \"plan_id\": \"plan_d9e907e0717a74ffab4015f2\",\n  \"candidate_key\": \"cand-417a6c6d2923ce60\",\n  \"actor\": \"cli-offline\",\n  \"started_at\": \"2026-11-14T16:41:40Z\",\n  \"destination\": {\n    \"name\": \"法国\",\n    \"alpha3\": \"FRA\",\n    \"revision\": 2,\n    \"confirmed_by\": \"cli\",\n    \"confirmed_at\": \"2026-11-14T16:41:40Z\"\n  },\n  \"snapshot\": {\n    \"path\": \"/private/tmp/p4-a4-vd9cj28e/runtime/batches/batch_9d1c6336533067882904366a/snapshots/plan_d9e907e0717a74ffab4015f2/cand-417a6c6d2923ce60-dd9134a6d72e02c6/snapshot.json\",\n    \"trusted_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\",\n    \"verified_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\",\n    \"payload_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\"\n  },\n  \"task_state_before\": {\n    \"status\": \"RECEIVED\",\n    \"version\": 1,\n    \"execution_hold\": true\n  },\n  \"references\": {\n    \"version\": 2,\n    \"sha256\": \"3a3309beda80592a6e39bd25282080587003d1a781fa77708e186947b52130ef\"\n  },\n  \"output_dir\": \"/private/tmp/p4-a4-vd9cj28e/offline-out\",\n  \"status\": \"ready\",\n  \"kind\": \"parts\",\n  \"issues\": [],\n  \"records\": 2,\n  \"content_hash\": \"16f76616817f8dfcd441e784d2ca60c00eaf4c7088876e3dc4617a0d9ea33c22\",\n  \"business_identity\": \"SYN-KITINV-001\",\n  \"artifacts\": [\n    {\n      \"filename\": \"出口台账表体.xlsx\",\n      \"path\": \"/private/tmp/p4-a4-vd9cj28e/offline-out/出口台账表体.xlsx\",\n      \"sha256\": \"b41a1e35ac5d4c3bcd7e459703b7864298699dcca28eafeffa3f1c399dbb0e7f\",\n      \"size_bytes\": 13664,\n      \"kind\": null\n    }\n  ],\n  \"task_state_after\": {\n    \"status\": \"RECEIVED\",\n    \"version\": 1,\n    \"execution_hold\": true\n  },\n  \"state_unchanged\": true,\n  \"finished_at\": \"2026-11-14T16:41:40Z\"\n}\n",
+      "stderr": ""
+    },
+    "report_path": "/tmp/p4-a4-vd9cj28e/offline-out/offline_report.json",
+    "offline_report": {
+      "status": "ready",
+      "kind": "parts",
+      "records": 2,
+      "artifacts": [
+        {
+          "filename": "出口台账表体.xlsx",
+          "path": "/private/tmp/p4-a4-vd9cj28e/offline-out/出口台账表体.xlsx",
+          "sha256": "b41a1e35ac5d4c3bcd7e459703b7864298699dcca28eafeffa3f1c399dbb0e7f",
+          "size_bytes": 13664,
+          "kind": null
+        }
+      ],
+      "error": null,
+      "task_state_before": {
+        "status": "RECEIVED",
+        "version": 1,
+        "execution_hold": true
+      },
+      "task_state_after": {
+        "status": "RECEIVED",
+        "version": 1,
+        "execution_hold": true
+      },
+      "has_provenance": false,
+      "has_template_metadata": false
+    },
+    "after_supported_execution": {
+      "task_status": "RECEIVED",
+      "task_version": 1,
+      "execution_hold": true,
+      "registered_artifacts": [],
+      "provenance_rows": 0,
+      "outbox_rows": 0,
+      "delivered_at": null
+    },
+    "trace_overview": {
+      "version": 1,
+      "artifacts": [],
+      "mapping_origin": "proposal",
+      "snapshot_ok": true,
+      "provenance_count": 0
+    },
+    "trace_page": {
+      "status_code": 200,
+      "shows_no_artifact": true,
+      "mentions_offline_report": false
+    },
+    "trace_record_after_offline": {
+      "status_code": 404,
+      "body_head": "{\"detail\":\"Trace target not found for this task\"}"
+    },
+    "model_jobs_page": {
+      "status_code": 200,
+      "has_job": true
+    },
+    "review_page": {
+      "status_code": 200,
+      "shows_proposal": true,
+      "shows_hold_note": true
+    }
+  },
+  "verdict": "BLOCKED",
+  "evidence": [
+    "results/P4-A4.json"
+  ],
+  "notes": "docs/review-and-trace.md §7 states the limitation: confirmed batch children keep execution_hold=1 and run-batch-offline writes only an isolated offline_report.json; it does not populate task_artifacts or field_provenance. The report itself drops the core response's provenance and template key/hash. The only passing full-chain test (tests/app/test_p4_review_trace.py::test_full_chain_with_confirmed_mapping_and_real_output) registers the artifact and provenance itself, which the test docstring labels a fixture. P4.3's artifact→mapping chain is therefore not reachable on the supported path today; this is a P4 acceptance gap, not a trace-code bug.",
+  "reproducer": "probe_04_batch_trace_gap.py",
+  "generated_at": "2026-11-14T16:41:40+00:00",
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+}

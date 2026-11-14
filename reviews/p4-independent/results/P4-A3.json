@@ -1,0 +1,84 @@
+{
+  "probe": "P4-A3",
+  "concern": 4,
+  "title": "?version= is not bound: record queries show the current version's value and artifact queries accept another version's artifact",
+  "classification": "contract_violation",
+  "expected": "The trace page binds the requested historical version to the whole query, or rejects artifact/record requests that do not belong to it; latest v3 values must never be displayed under the v1 heading.",
+  "observed": {
+    "v2": {
+      "status": "RETRY_PENDING",
+      "version": 2
+    },
+    "after_correction": {
+      "ingest_supplement": true,
+      "ingest_note": null,
+      "status": "READY_TO_SEND",
+      "version": 3
+    },
+    "artifacts": [
+      {
+        "filename": "出口台账表体.xlsx",
+        "version": 3,
+        "id": 2
+      }
+    ],
+    "record_query_direct": {
+      "trace_version": 3,
+      "output_values": [
+        7
+      ],
+      "method_signature": "trace_record(task_id, record_key, field) — no version argument"
+    },
+    "web_version1_record": {
+      "status_code": 200,
+      "heading_version": "1",
+      "displayed_output_values": [
+        "7"
+      ],
+      "note": "v1 output value is 2; v3 output value is 7"
+    },
+    "web_version1_with_v3_artifact": {
+      "status_code": 200,
+      "heading_version": "1",
+      "displayed_output_values": [
+        "7"
+      ],
+      "artifact_badge": [
+        "2",
+        "3"
+      ]
+    },
+    "web_version3_with_v1_artifact": {
+      "status_code": 200,
+      "heading_version": "3",
+      "displayed_output_values": [
+        "2"
+      ],
+      "artifact_badge": [
+        "1",
+        "1"
+      ]
+    },
+    "web_version1_with_v1_artifact": {
+      "status_code": 200,
+      "heading_version": "1",
+      "displayed_output_values": [
+        "2"
+      ]
+    },
+    "task_overview_version1": {
+      "version": 1,
+      "artifact_versions": [
+        1
+      ]
+    }
+  },
+  "verdict": "FAIL",
+  "evidence": [
+    "results/P4-A3.json"
+  ],
+  "notes": "task_overview(task_id, version) filters artifacts by version, but trace_record() hard-codes int(task['version']) and trace_cell() derives the version from the artifact row only. The web route computes 'version' for the overview and then drops it for both trace calls (src/cater/app/web/app.py task_trace_page). Observed on the standard flow: v1 heading, v3 qty=7 displayed.",
+  "reproducer": "probe_03_version_binding.py",
+  "generated_at": "2026-11-14T16:41:39+00:00",
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+}

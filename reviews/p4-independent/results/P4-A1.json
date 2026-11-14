@@ -1,0 +1,78 @@
+{
+  "probe": "P4-A1",
+  "concern": 2,
+  "title": "Legacy duplicate-row provenance: trace degrades with HTTP 500 instead of an honest ambiguity warning",
+  "classification": "contract_violation",
+  "expected": "Historical rows with NULL row_index render both duplicate rows with an explicit 'cannot uniquely locate' warning (or a clear 4xx business error); no unhandled exception / HTTP 500.",
+  "observed": {
+    "task": {
+      "id": "task_81764683f1fac8b31bec516f",
+      "status": "READY_TO_SEND",
+      "artifact": "出口台账表体.xlsx"
+    },
+    "new_rows": {
+      "record_keys": [
+        "SYN-AUDIT-DUP",
+        "SYN-AUDIT-DUP"
+      ],
+      "row_indexes": [
+        0,
+        1
+      ],
+      "values": [
+        2,
+        1
+      ],
+      "ambiguous": [
+        false,
+        false
+      ],
+      "completeness": [
+        "legacy_complete",
+        "legacy_complete"
+      ]
+    },
+    "legacy_seed": {
+      "rows": 25,
+      "row_index_values": [
+        null
+      ],
+      "note": "synthetic pre-P4 row shape; values/source refs unchanged"
+    },
+    "direct_trace_record": {
+      "exception": "UnboundLocalError",
+      "message": "cannot access local variable 'warnings' where it is not associated with a value",
+      "where": [
+        "  File \"/Users/nz/orca/workspaces/cater/cater-ai-p4-audit/src/cater/app/review_trace.py\", line 1001, in _completeness",
+        "    warnings.append(",
+        "    ^^^^^^^^",
+        "UnboundLocalError: cannot access local variable 'warnings' where it is not associated with a value"
+      ]
+    },
+    "web_record_qty": {
+      "status_code": 500,
+      "body_head": "Internal error. See runtime/logs for the matching request id."
+    },
+    "web_record_unit_price": {
+      "status_code": 500,
+      "body_head": "Internal error. See runtime/logs for the matching request id."
+    },
+    "web_cell_D6": {
+      "status_code": 500,
+      "body_head": "Internal error. See runtime/logs for the matching request id."
+    },
+    "legacy_unique_control": {
+      "completeness": "legacy_complete",
+      "missing": [],
+      "ambiguous": false
+    }
+  },
+  "verdict": "FAIL",
+  "evidence": [
+    "results/P4-A1.json"
+  ],
+  "notes": "The new row_index path is correct; the crash is in ReviewTraceService._completeness, which appends to a local 'warnings' list before it is assigned at line 1012, so any ambiguous_provenance chain raises UnboundLocalError. The web route only catches KeyError/CaterError, so this becomes HTTP 500.",
+  "reproducer": "probe_01_ambiguous_legacy.py",
+  "generated_at": "2026-11-14T16:41:37+00:00",
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+}

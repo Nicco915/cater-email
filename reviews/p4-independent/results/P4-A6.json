@@ -1,0 +1,118 @@
+{
+  "probe": "P4-A6",
+  "concern": null,
+  "title": "Permissions/async-state/escaping/rule-separation/cleanup checks for the new P4 surfaces",
+  "classification": "pass",
+  "expected": "New P4 routes keep the established CSRF/Origin/Host and cross-ticket boundaries with zero writes on refusal; pages never pump the provider; off/shadow are explicit refusals; model text is escaped; rule enablement is separate; cleanup degrades to an honest business error/partial chain, never 500.",
+  "observed": {
+    "checks": {
+      "pages_do_not_pump": true,
+      "pages_do_not_pump_after_analyze": true,
+      "off_refused_zero_calls": true,
+      "shadow_stage_refused": true,
+      "security_boundaries": true,
+      "model_text_escaped": true,
+      "rule_separate": true,
+      "missing_artifact_honest": true,
+      "missing_source_partial_not_tampered": true,
+      "artifact_symlink_escape_refused": true,
+      "source_symlink_escape_refused": true
+    },
+    "details": {
+      "pages_after_get": {
+        "provider_calls": 0,
+        "model_jobs": 0
+      },
+      "analyze_status": 303,
+      "after_analyze": {
+        "provider_calls": 0,
+        "jobs": [
+          [
+            "pending",
+            "none"
+          ]
+        ]
+      },
+      "after_pump": {
+        "provider_calls": 1,
+        "jobs": [
+          [
+            "succeeded",
+            true
+          ]
+        ]
+      },
+      "off_analyze": {
+        "status": 303,
+        "location": "/batches/batch_c42bbd55582a3da85d928c63/review?plan=plan_7fe0d519d6ae47ad81fbe61e&candidate=cand-3054ebd877940e71&error=VALIDATION_ERROR:+ai.mode=off：模型分析未启用（零+provider+调用）。需要先在设置页显式切换模式并填写审计理由；已启用的规则路径不受影响。",
+        "jobs_before": 1,
+        "jobs_after": 1,
+        "provider_calls": 1,
+        "mode": "off"
+      },
+      "shadow_stage": {
+        "status": 303,
+        "location": "/batches/batch_c42bbd55582a3da85d928c63/review?plan=plan_7fe0d519d6ae47ad81fbe61e&candidate=cand-3054ebd877940e71&error=VALIDATION_ERROR:+ai.mode=shadow：模型提案的显式本票+staging+仅在+assisted+模式可用（shadow+结果不得静默升级采用，off/shadow+切换后新+stage+按模式策略拒绝）",
+        "stage_events_before": 0,
+        "stage_events_after": 0,
+        "frozen_block": false,
+        "tasks": 0,
+        "mode": "shadow"
+      },
+      "security": {
+        "missing_csrf": 403,
+        "cross_origin": 403,
+        "bad_host": 400,
+        "rule_csrf": 403,
+        "cross_artifact": 404,
+        "cross_record": 404,
+        "mixed_query": 400,
+        "model_jobs": 0
+      },
+      "escaping": {
+        "job_status": "pending",
+        "detail_status": 200,
+        "escaped": true,
+        "raw_script_absent": true,
+        "review_escaped": true,
+        "list_ok": true
+      },
+      "rule_enablement": {
+        "status": 303,
+        "rule_visible_enabled": true,
+        "proposal_pending": null,
+        "tasks": 0,
+        "reviews": 2
+      },
+      "missing_artifact": {
+        "status_code": 200,
+        "business_error": true,
+        "unhandled": false
+      },
+      "missing_source": {
+        "status_code": 200,
+        "mentions_missing": true,
+        "mentions_partial": true,
+        "mentions_untrusted": false
+      },
+      "symlink_artifact": {
+        "status_code": 200,
+        "refused_out_of_bounds": true,
+        "unhandled": false
+      },
+      "symlink_source": {
+        "status_code": 200,
+        "refused_out_of_bounds": true,
+        "mentions_partial": true
+      }
+    }
+  },
+  "verdict": "PASS",
+  "evidence": [
+    "results/P4-A6.json"
+  ],
+  "notes": "All observations use synthetic data, an isolated runtime and the committed fake provider; no real mail/model traffic. A6c deletes synthetic files only to reproduce the documented retention/cleanup situation.",
+  "reproducer": "probe_06_permissions_cleanup.py",
+  "generated_at": "2026-11-14T16:41:42+00:00",
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+}

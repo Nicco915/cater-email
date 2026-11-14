@@ -1,0 +1,150 @@
+{
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0",
+  "note": "Screenshots taken in Orca embedded browser against /tmp/p4-browser-fixture served on 127.0.0.1:8993. Runtime ids are random per fixture build; data is deterministic synthetic and reproducible with browser_fixture.py.",
+  "files": [
+    {
+      "file": "browser-01-review-pending.md",
+      "sha256": "b4c13a9670feb8582b9493048a8cf84fa94cfea4a743f83ccb5e583d6d20d441",
+      "size_bytes": 7037,
+      "description": "Readable page text for browser-01."
+    },
+    {
+      "file": "browser-01-review-pending.png",
+      "sha256": "e9656988444a005efcc5daf4eba6cba67df461a3a4e41c23bc5b0b4c356d3177",
+      "size_bytes": 237583,
+      "description": "P4.1/P4.2 assisted exception page: recognition=suggestion_pending, 0 enabled rules, async job succeeded/recorded, pending proposal, raw evidence, 18 checks, separate analyze/stage/confirm/reject/rule actions."
+    },
+    {
+      "file": "browser-02-review-staged.md",
+      "sha256": "11c3003def4109f18af55997e8bc8c0956732766c2195fe7736759d6d96982c6",
+      "size_bytes": 7232,
+      "description": "Readable page text for browser-02."
+    },
+    {
+      "file": "browser-02-review-staged.png",
+      "sha256": "18f70cd8d5cee006fd00312b97140619b1caecb49e26a0cf8403a839a04d1bc4",
+      "size_bytes": 236869,
+      "description": "Staged (preparation only) proposal: staged badge, mapping digest, adoption still only on confirm page."
+    },
+    {
+      "file": "browser-03-trace-cell-top.png",
+      "sha256": "b834ec76adbf8663ea75d069a1117cb08bcc2fc9c5638b4fd37ead2c7d29e4ec",
+      "size_bytes": 193537,
+      "description": "Trace overview for a real synthetic core output (legacy single-ticket path)."
+    },
+    {
+      "file": "browser-03-trace-cell.md",
+      "sha256": "27309b326d337595b076c1700db260e8e4f5669b4e177b132a0a4ec83497a3ec",
+      "size_bytes": 5046,
+      "description": "Full trace page text including chain steps 1-8."
+    },
+    {
+      "file": "browser-04-trace-chain.png",
+      "sha256": "7e17c59d29a1972f84eeb6297c8932d84d19e85e62005c065d1d6ba356d2b4b4",
+      "size_bytes": 250204,
+      "description": "Trace chain: standard value, source cell/raw/hash, checks, approvals, template contract/hash, explicit no-audit-column statement."
+    },
+    {
+      "file": "browser-05-cross-ticket-404.md",
+      "sha256": "65652afedc461b556d335fc47d6fd1d60603191c06ab270d76be2fd2be66c4cc",
+      "size_bytes": 57,
+      "description": "404 body text."
+    },
+    {
+      "file": "browser-05-cross-ticket-404.png",
+      "sha256": "2b4c2c8fc51b52158a5be3436d637cec1d6df942d885c03494e25ef050bbe3ba",
+      "size_bytes": 15275,
+      "description": "Cross-ticket artifact reference on another task returns 404 JSON (no data leak)."
+    },
+    {
+      "file": "browser-06-model-job-escaped.md",
+      "sha256": "3eee8a0d295422676539551485bd946763d67dc78b368fa9e29d5adf7c52b736",
+      "size_bytes": 28831,
+      "description": "Escaped error text from the job page."
+    },
+    {
+      "file": "browser-06-model-job-escaped.png",
+      "sha256": "fd6f07745937bbd8b5b749bdc7d40518af63b513fe0ef21a942bd1a716f31708",
+      "size_bytes": 254701,
+      "description": "Model job page showing provider error containing <script> as escaped text (not executed)."
+    },
+    {
+      "file": "browser-07-rules.md",
+      "sha256": "40997e305dfd9a4cb42f5d4b7f10f92f97fa935be449375a43ca492036a330b3",
+      "size_bytes": 1717,
+      "description": "Rules page text."
+    },
+    {
+      "file": "browser-07-rules.png",
+      "sha256": "3a7a20a1e1757bbec4ff6147c8dacb4793705cbfbd1d9282a5fb19ea37b12a32",
+      "size_bytes": 290367,
+      "description": "Rule review page: draft enable form with explicit confirm/reason, enabled rule with audit history."
+    },
+    {
+      "file": "browser-08-model-jobs.md",
+      "sha256": "5a76a61ef70947546bac3fda3f3e503d3319e80c7e313597dc6b7d8d2d81f0cb",
+      "size_bytes": 1403,
+      "description": "Model jobs list text."
+    },
+    {
+      "file": "browser-08-model-jobs.png",
+      "sha256": "948c879b956e820d70cfa3c2a8bd8359af8173a290bc30646494b7eb5d0d005f",
+      "size_bytes": 230466,
+      "description": "Model job list: pending/succeeded audit, provider/model/prompt version, no pump on render."
+    },
+    {
+      "file": "browser-09-settings-off-audit.md",
+      "sha256": "1f344310f00ad9eb977ff286674062f8115660a23382d4b1bb54ee7a1ece4ec9",
+      "size_bytes": 2137,
+      "description": "Settings page after switch; audit row."
+    },
+    {
+      "file": "browser-09-settings-off-audit.png",
+      "sha256": "2b3227b278ea7c909a386afad492e867f4726d2692c72804d51a32b0189243cc",
+      "size_bytes": 131258,
+      "description": "Explicit ai.mode switch to off through the settings form, with reason and config_versions audit row."
+    },
+    {
+      "file": "browser-10-review-off-unavailable.md",
+      "sha256": "b08029758ea99fecae52b6b2c9896e00521324c3110fc06afc72651e5119fce7",
+      "size_bytes": 6811,
+      "description": "Off-state page text."
+    },
+    {
+      "file": "browser-10-review-off-unavailable.png",
+      "sha256": "8c495ae89f5c5074019f18d3c8e9428d4af82d803302d376244f0e32716fb90a",
+      "size_bytes": 245857,
+      "description": "ai.mode=off: review page explicitly refuses analysis/stage; zero provider calls; rule path unaffected."
+    },
+    {
+      "file": "browser-11-trace-source-links.txt",
+      "sha256": "ee42e60e10feea7e5be2eb6f4b39bc665bdc8072ce0c3d5f20afa9a74efdf387",
+      "size_bytes": 4370,
+      "description": "Trace page interactive snapshot with URLs: artifact download /artifacts/1, source links, anchor links."
+    },
+    {
+      "file": "browser-12-batch-confirm-page.md",
+      "sha256": "ade193e58d02ffaafbcfea69ded02fd105bcd9a468aad6e671e22514cfd1266d",
+      "size_bytes": 3321,
+      "description": "Batch confirm page text."
+    },
+    {
+      "file": "browser-12-batch-confirm-page.png",
+      "sha256": "1bdb2adf0139f2dacad8efc0b3aaf8ebbb736241c59c11ea6cfe47fd285d686d",
+      "size_bytes": 232174,
+      "description": "Batch confirm page: staged proposal adoption only inside confirm transaction; tasks remain held."
+    },
+    {
+      "file": "browser-13-trace-record.md",
+      "sha256": "0867c8fe8689a95795dde2b9389f814048bc8ce6f0d456646dd72db35e33030a",
+      "size_bytes": 3914,
+      "description": "Record trace text."
+    },
+    {
+      "file": "browser-13-trace-record.png",
+      "sha256": "857811f1cd1160e6e6b4aa48ef765d9944cc32f1c4720e48c82c59c944084865",
+      "size_bytes": 181909,
+      "description": "Record/field trace (record_key + qty) for the legacy output."
+    }
+  ]
+}

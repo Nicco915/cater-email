@@ -1,0 +1,988 @@
+{
+  "audit": "P4 independent (DeepSeek Harness)",
+  "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0",
+  "base": "d215e54",
+  "worktree": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit",
+  "branch": "Nicco915/cater-ai-p4-audit",
+  "generated_at": "2026-11-14T16:41:42+00:00",
+  "environment": {
+    "interpreter": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+    "python_version": "3.13.5",
+    "cwd": "/tmp/p4-audit-run-leqcv6so",
+    "cater_env_file": "/tmp/p4-audit-run-leqcv6so/no-such-env-file.env",
+    "inherited_cater_vars": "removed",
+    "network": "loopback-only synthetic fixture; fake provider; no real services"
+  },
+  "runs": [
+    {
+      "probe": "P4-A1",
+      "script": "probe_01_ambiguous_legacy.py",
+      "exit": 1,
+      "result_count": 1,
+      "verdicts": [
+        "FAIL"
+      ],
+      "stderr_tail": ""
+    },
+    {
+      "probe": "P4-A2",
+      "script": "probe_02_computed_inputs.py",
+      "exit": 1,
+      "result_count": 3,
+      "verdicts": [
+        "FAIL",
+        "FAIL",
+        "FAIL"
+      ],
+      "stderr_tail": ""
+    },
+    {
+      "probe": "P4-A3",
+      "script": "probe_03_version_binding.py",
+      "exit": 1,
+      "result_count": 1,
+      "verdicts": [
+        "FAIL"
+      ],
+      "stderr_tail": ""
+    },
+    {
+      "probe": "P4-A4",
+      "script": "probe_04_batch_trace_gap.py",
+      "exit": 0,
+      "result_count": 1,
+      "verdicts": [
+        "BLOCKED"
+      ],
+      "stderr_tail": ""
+    },
+    {
+      "probe": "P4-A5",
+      "script": "probe_05_source_scope_hash.py",
+      "exit": 1,
+      "result_count": 2,
+      "verdicts": [
+        "FAIL",
+        "FAIL"
+      ],
+      "stderr_tail": ""
+    },
+    {
+      "probe": "P4-A6",
+      "script": "probe_06_permissions_cleanup.py",
+      "exit": 0,
+      "result_count": 1,
+      "verdicts": [
+        "PASS"
+      ],
+      "stderr_tail": ""
+    }
+  ],
+  "verdict_counts": {
+    "PASS": 1,
+    "FAIL": 7,
+    "BLOCKED": 1,
+    "INCONCLUSIVE": 0,
+    "INFO": 0
+  },
+  "results": [
+    {
+      "probe": "P4-A1",
+      "concern": 2,
+      "title": "Legacy duplicate-row provenance: trace degrades with HTTP 500 instead of an honest ambiguity warning",
+      "classification": "contract_violation",
+      "expected": "Historical rows with NULL row_index render both duplicate rows with an explicit 'cannot uniquely locate' warning (or a clear 4xx business error); no unhandled exception / HTTP 500.",
+      "observed": {
+        "task": {
+          "id": "task_81764683f1fac8b31bec516f",
+          "status": "READY_TO_SEND",
+          "artifact": "出口台账表体.xlsx"
+        },
+        "new_rows": {
+          "record_keys": [
+            "SYN-AUDIT-DUP",
+            "SYN-AUDIT-DUP"
+          ],
+          "row_indexes": [
+            0,
+            1
+          ],
+          "values": [
+            2,
+            1
+          ],
+          "ambiguous": [
+            false,
+            false
+          ],
+          "completeness": [
+            "legacy_complete",
+            "legacy_complete"
+          ]
+        },
+        "legacy_seed": {
+          "rows": 25,
+          "row_index_values": [
+            null
+          ],
+          "note": "synthetic pre-P4 row shape; values/source refs unchanged"
+        },
+        "direct_trace_record": {
+          "exception": "UnboundLocalError",
+          "message": "cannot access local variable 'warnings' where it is not associated with a value",
+          "where": [
+            "  File \"/Users/nz/orca/workspaces/cater/cater-ai-p4-audit/src/cater/app/review_trace.py\", line 1001, in _completeness",
+            "    warnings.append(",
+            "    ^^^^^^^^",
+            "UnboundLocalError: cannot access local variable 'warnings' where it is not associated with a value"
+          ]
+        },
+        "web_record_qty": {
+          "status_code": 500,
+          "body_head": "Internal error. See runtime/logs for the matching request id."
+        },
+        "web_record_unit_price": {
+          "status_code": 500,
+          "body_head": "Internal error. See runtime/logs for the matching request id."
+        },
+        "web_cell_D6": {
+          "status_code": 500,
+          "body_head": "Internal error. See runtime/logs for the matching request id."
+        },
+        "legacy_unique_control": {
+          "completeness": "legacy_complete",
+          "missing": [],
+          "ambiguous": false
+        }
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A1.json"
+      ],
+      "notes": "The new row_index path is correct; the crash is in ReviewTraceService._completeness, which appends to a local 'warnings' list before it is assigned at line 1012, so any ambiguous_provenance chain raises UnboundLocalError. The web route only catches KeyError/CaterError, so this becomes HTTP 500.",
+      "reproducer": "probe_01_ambiguous_legacy.py",
+      "generated_at": "2026-11-14T16:41:37+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A2",
+      "concern": 3,
+      "title": "Computed machine value exposes one anchor cell + prose; the quantity input is untraceable yet completeness says complete",
+      "classification": "contract_violation",
+      "expected": "P4.3: a calculated output value lists every calculation input as a real source (or explicitly marks the chain partial); one row-anchor cell plus a Chinese detail string is not full input provenance.",
+      "observed": {
+        "task": {
+          "id": "task_9e6d9361dd3a4fb9d2cf98b4",
+          "status": "READY_TO_SEND",
+          "version": 1
+        },
+        "artifacts": [
+          "SEM发运沟通表 上传.xlsx",
+          "企业物料 上传.xlsx"
+        ],
+        "computed_provenance": [
+          {
+            "field": "so",
+            "value": "0620192963",
+            "source_kind": "mail_text",
+            "source_ref": {
+              "type": "mail_text",
+              "message_id": "audit-a2@example.com",
+              "row": 3
+            }
+          },
+          {
+            "field": "machine_price",
+            "value": "50000",
+            "source_kind": "mail_text",
+            "source_ref": {
+              "type": "mail_text",
+              "message_id": "audit-a2@example.com",
+              "row": 3
+            }
+          },
+          {
+            "field": "second_ratio",
+            "value": "12000",
+            "source_kind": "computed",
+            "source_ref": {
+              "type": "computed",
+              "filename": "machine.xlsx",
+              "sheet": "PL",
+              "cell": "B30",
+              "detail": "箱单组净重24000÷数量2"
+            }
+          },
+          {
+            "field": "unit_net_weight",
+            "value": "12000",
+            "source_kind": "computed",
+            "source_ref": {
+              "type": "computed",
+              "filename": "machine.xlsx",
+              "sheet": "PL",
+              "cell": "B30",
+              "detail": "箱单组净重24000÷数量2"
+            }
+          },
+          {
+            "field": "so",
+            "value": "0620192964",
+            "source_kind": "mail_text",
+            "source_ref": {
+              "type": "mail_text",
+              "message_id": "audit-a2@example.com",
+              "row": 4
+            }
+          },
+          {
+            "field": "machine_price",
+            "value": "50000",
+            "source_kind": "mail_text",
+            "source_ref": {
+              "type": "mail_text",
+              "message_id": "audit-a2@example.com",
+              "row": 4
+            }
+          },
+          {
+            "field": "second_ratio",
+            "value": "12000",
+            "source_kind": "computed",
+            "source_ref": {
+              "type": "computed",
+              "filename": "machine.xlsx",
+              "sheet": "PL",
+              "cell": "B30",
+              "detail": "箱单组净重24000÷数量2"
+            }
+          },
+          {
+            "field": "unit_net_weight",
+            "value": "12000",
+            "source_kind": "computed",
+            "source_ref": {
+              "type": "computed",
+              "filename": "machine.xlsx",
+              "sheet": "PL",
+              "cell": "B30",
+              "detail": "箱单组净重24000÷数量2"
+            }
+          }
+        ],
+        "record_query": {
+          "artifacts": [
+            "企业物料 上传.xlsx",
+            "SEM发运沟通表 上传.xlsx"
+          ],
+          "chains": [
+            {
+              "output_cell": "N6",
+              "output_value": 12000,
+              "standard_value": "12000",
+              "matches_output": true,
+              "match_note": "输出值与标准值一致"
+            },
+            {
+              "output_cell": null,
+              "output_value": null,
+              "standard_value": "12000",
+              "matches_output": false,
+              "match_note": "输出值与标准值不一致：产物可能被改动或版本错配"
+            }
+          ],
+          "warnings": [
+            "字段 unit_net_weight 输出值与标准值不一致"
+          ],
+          "completeness": {
+            "status": "untrusted",
+            "missing": [],
+            "not_applicable": [
+              "冻结映射/确认快照（旧单票路径）"
+            ],
+            "label": "不可信（哈希/值一致性复核失败）"
+          }
+        },
+        "unit_net_weight": {
+          "output_value": 12000,
+          "standard_value": "12000",
+          "expected_value": "12000",
+          "matches_output": true,
+          "source_kind": "computed",
+          "source_available": true,
+          "source_locator": {
+            "type": "computed",
+            "filename": "machine.xlsx",
+            "sheet": "PL",
+            "cell": "B30",
+            "table_index": null,
+            "row": null,
+            "detail": "箱单组净重24000÷数量2",
+            "message_id": null
+          },
+          "one_anchor_cell_value": null,
+          "source_file_verified": true,
+          "completeness": {
+            "status": "untrusted",
+            "missing": [],
+            "not_applicable": [
+              "冻结映射/确认快照（旧单票路径）"
+            ],
+            "label": "不可信（哈希/值一致性复核失败）"
+          },
+          "structured_input_refs": [
+            "cell",
+            "detail",
+            "filename",
+            "sheet",
+            "type"
+          ]
+        },
+        "divisor_qty_input_listed": false,
+        "so": {
+          "output_value": "0620192963",
+          "standard_value": "0620192963",
+          "matches_output": true,
+          "normalization": null,
+          "source_kind": "mail_text",
+          "source_cell_raw": null,
+          "provenance_source_ref": {
+            "type": "mail_text",
+            "message_id": "audit-a2@example.com",
+            "row": 3
+          },
+          "all_chains": [
+            {
+              "output_cell": null,
+              "output_value": null,
+              "matches_output": false
+            },
+            {
+              "output_cell": "F3",
+              "output_value": "0620192963",
+              "matches_output": true
+            }
+          ]
+        },
+        "hs_code_reference": {
+          "output_value": "8429510000",
+          "source_kind": "reference",
+          "source_available": true,
+          "source_locator": {
+            "type": "reference",
+            "filename": null,
+            "sheet": null,
+            "cell": null,
+            "table_index": null,
+            "row": null,
+            "detail": "机型库 Sheet1",
+            "message_id": null
+          },
+          "reference": {
+            "available": false,
+            "reason": "该版本未保存参考快照（历史/旧格式）"
+          },
+          "completeness": "untrusted"
+        },
+        "reference_snapshot_file": {
+          "actual_path": "/tmp/p4-a2-dqmtlvt6/runtime/tasks/task_9e6d9361dd3a4fb9d2cf98b4/v1/references.json",
+          "exists": true,
+          "trace_dir_bug": "review_trace._reference_context builds tasks/<id>/<version> without the 'v' prefix"
+        },
+        "completeness_with_batch_prereqs_placeholder": {
+          "status": "complete",
+          "missing": [],
+          "disclaimer": "snapshot/mapping inputs are labelled placeholders for a pure function evaluation; no approval was created or claimed"
+        },
+        "output_cells": {
+          "materials": "N6",
+          "comm": "F3"
+        },
+        "web_record_status": 200,
+        "web_page_mentions": {
+          "divisor_text": true,
+          "qty_cell_M30": false,
+          "normalization_text": false
+        },
+        "web_cell_status": 200
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A2.json"
+      ],
+      "notes": "core.reconcile records unit_net_weight as Source(type='computed', filename/sheet/cell = the packing-list group row anchor B30, detail='箱单组净重24000÷数量2'). The divisor quantity is not stored as a source ref; the anchor cell is blank in this synthetic workbook while the value 12000 comes from the NET column. review_trace._source_chain marks a computed source available as long as the anchor is readable, and _completeness only checks 'available'. SO normalization ('620192963' -> '0620192963') has no normalization record; its mail_text source also shows only message_id+row, no raw text.",
+      "reproducer": "probe_02_computed_inputs.py",
+      "generated_at": "2026-11-14T16:41:38+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A2c",
+      "concern": 3,
+      "title": "Reference-machine trace looks up the wrong version directory, so a saved references.json is reported as missing",
+      "classification": "contract_violation",
+      "expected": "The reference-source chain shows the per-version reference snapshot (hash/version) at the path the application actually writes (tasks/<task>/v<version>/references.json).",
+      "observed": {
+        "reference_snapshot_file": {
+          "actual_path": "/tmp/p4-a2-dqmtlvt6/runtime/tasks/task_9e6d9361dd3a4fb9d2cf98b4/v1/references.json",
+          "exists": true,
+          "trace_dir_bug": "review_trace._reference_context builds tasks/<id>/<version> without the 'v' prefix"
+        },
+        "trace_reference": {
+          "available": false,
+          "reason": "该版本未保存参考快照（历史/旧格式）"
+        },
+        "hs_code_source_locator": {
+          "type": "reference",
+          "filename": null,
+          "sheet": null,
+          "cell": null,
+          "table_index": null,
+          "row": null,
+          "detail": "机型库 Sheet1",
+          "message_id": null
+        }
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A2.json"
+      ],
+      "notes": "review_trace._reference_context builds Path(config.tasks_dir)/task_id/str(version), while AppService._version_dir writes tasks/<task>/v<version>. The real file exists (observed) yet the page says '该版本未保存参考快照（历史/旧格式）'. The reference-source locator itself is only '机型库 Sheet1' with no row/cell, so even with the snapshot the exact reference row is not traceable.",
+      "reproducer": "probe_02_computed_inputs.py",
+      "generated_at": "2026-11-14T16:41:38+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A2b",
+      "concern": 3,
+      "title": "Record trace over a two-workbook machine task invents a value mismatch and marks a valid task 'untrusted'",
+      "classification": "contract_violation",
+      "expected": "Field trace compares only the output workbook(s) that contain the field, or reports 'not present in this artifact'; a legitimate machine task must not be labelled untrusted.",
+      "observed": {
+        "record_key": "FAKE001",
+        "field": "unit_net_weight",
+        "chains": [
+          {
+            "output_cell": "N6",
+            "output_value": 12000,
+            "standard_value": "12000",
+            "matches_output": true,
+            "match_note": "输出值与标准值一致"
+          },
+          {
+            "output_cell": null,
+            "output_value": null,
+            "standard_value": "12000",
+            "matches_output": false,
+            "match_note": "输出值与标准值不一致：产物可能被改动或版本错配"
+          }
+        ],
+        "warnings": [
+          "字段 unit_net_weight 输出值与标准值不一致"
+        ],
+        "completeness": {
+          "status": "untrusted",
+          "missing": [],
+          "not_applicable": [
+            "冻结映射/确认快照（旧单票路径）"
+          ],
+          "label": "不可信（哈希/值一致性复核失败）"
+        },
+        "so_chains": [
+          {
+            "output_cell": null,
+            "output_value": null,
+            "matches_output": false
+          },
+          {
+            "output_cell": "F3",
+            "output_value": "0620192963",
+            "matches_output": true
+          }
+        ]
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A2.json"
+      ],
+      "notes": "trace_record builds targets for every artifact whose key column matches, then emits a chain for every requested field against every target. In the 'SEM发运沟通表 上传.xlsx' target the field has no column, so _field_chain compares output=None with standard_value='12000' and reports a mismatch; _completeness turns that into 'untrusted'. Machine tasks always have two output workbooks, so this affects the normal machine record trace.",
+      "reproducer": "probe_02_computed_inputs.py",
+      "generated_at": "2026-11-14T16:41:38+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A3",
+      "concern": 4,
+      "title": "?version= is not bound: record queries show the current version's value and artifact queries accept another version's artifact",
+      "classification": "contract_violation",
+      "expected": "The trace page binds the requested historical version to the whole query, or rejects artifact/record requests that do not belong to it; latest v3 values must never be displayed under the v1 heading.",
+      "observed": {
+        "v2": {
+          "status": "RETRY_PENDING",
+          "version": 2
+        },
+        "after_correction": {
+          "ingest_supplement": true,
+          "ingest_note": null,
+          "status": "READY_TO_SEND",
+          "version": 3
+        },
+        "artifacts": [
+          {
+            "filename": "出口台账表体.xlsx",
+            "version": 3,
+            "id": 2
+          }
+        ],
+        "record_query_direct": {
+          "trace_version": 3,
+          "output_values": [
+            7
+          ],
+          "method_signature": "trace_record(task_id, record_key, field) — no version argument"
+        },
+        "web_version1_record": {
+          "status_code": 200,
+          "heading_version": "1",
+          "displayed_output_values": [
+            "7"
+          ],
+          "note": "v1 output value is 2; v3 output value is 7"
+        },
+        "web_version1_with_v3_artifact": {
+          "status_code": 200,
+          "heading_version": "1",
+          "displayed_output_values": [
+            "7"
+          ],
+          "artifact_badge": [
+            "2",
+            "3"
+          ]
+        },
+        "web_version3_with_v1_artifact": {
+          "status_code": 200,
+          "heading_version": "3",
+          "displayed_output_values": [
+            "2"
+          ],
+          "artifact_badge": [
+            "1",
+            "1"
+          ]
+        },
+        "web_version1_with_v1_artifact": {
+          "status_code": 200,
+          "heading_version": "1",
+          "displayed_output_values": [
+            "2"
+          ]
+        },
+        "task_overview_version1": {
+          "version": 1,
+          "artifact_versions": [
+            1
+          ]
+        }
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A3.json"
+      ],
+      "notes": "task_overview(task_id, version) filters artifacts by version, but trace_record() hard-codes int(task['version']) and trace_cell() derives the version from the artifact row only. The web route computes 'version' for the overview and then drops it for both trace calls (src/cater/app/web/app.py task_trace_page). Observed on the standard flow: v1 heading, v3 qty=7 displayed.",
+      "reproducer": "probe_03_version_binding.py",
+      "generated_at": "2026-11-14T16:41:39+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A4",
+      "concern": 1,
+      "title": "Supported stage→confirm→offline execution leaves no registered artifact/provenance, so the P4.3 trace chain cannot be reached",
+      "classification": "acceptance_gap",
+      "expected": "P4.3 must be demonstrable from the supported flow: after explicit staging + confirm + the supported offline execution, a real output artifact can be traced to the frozen mapping/proposal, checks, approval/snapshot and template. A hand-registered test fixture is a component test, not this acceptance.",
+      "observed": {
+        "batch": {
+          "batch_id": "batch_9d1c6336533067882904366a",
+          "plan_id": "plan_d9e907e0717a74ffab4015f2",
+          "plan_version": 1,
+          "fingerprint": "d285c149a268ef55f971e3c15a58be804a4826e2fca9d6451bbafcacb2dbefe5",
+          "candidate": "cand-417a6c6d2923ce60",
+          "preview_ready": true
+        },
+        "analyze_post": 303,
+        "pump": {
+          "provider_calls": 1,
+          "recorded": null,
+          "jobs": [
+            [
+              "succeeded",
+              "recorded"
+            ]
+          ]
+        },
+        "proposal": {
+          "proposal_id": "prop_8aeb68b066a71a6078c04fb1",
+          "status": "pending",
+          "staged": false
+        },
+        "stage_post": 303,
+        "confirm_post": 303,
+        "confirmed_task": {
+          "task_id": "task_4a1cbe4368a1fc0ca632afbb",
+          "status": "RECEIVED",
+          "version": 1,
+          "execution_hold": 1,
+          "artifacts": [],
+          "provenance_rows": 0,
+          "batch_status": "materialized",
+          "outbox_rows": 0
+        },
+        "snapshot_ok": true,
+        "dest_cli": {
+          "argv": [
+            "confirm-batch-destinations",
+            "batch_9d1c6336533067882904366a",
+            "--task-id",
+            "task_4a1cbe4368a1fc0ca632afbb",
+            "--country",
+            "FRA",
+            "--reason",
+            "P4 A4 synthetic destination confirmation",
+            "--config",
+            "/tmp/p4-a4-vd9cj28e/config.toml",
+            "--json"
+          ],
+          "exit": 0,
+          "stdout": "{\n  \"batch_id\": \"batch_9d1c6336533067882904366a\",\n  \"plan_id\": \"plan_d9e907e0717a74ffab4015f2\",\n  \"reference_version\": 2,\n  \"confirmed\": [\n    {\n      \"task_id\": \"task_4a1cbe4368a1fc0ca632afbb\",\n      \"candidate_key\": \"cand-417a6c6d2923ce60\",\n      \"destination_name\": \"法国\",\n      \"destination_alpha3\": \"FRA\",\n      \"revision\": 2,\n      \"confirmed_by\": \"cli\",\n      \"confirmed_at\": \"2026-11-14T16:41:40Z\",\n      \"task_status\": \"RECEIVED\",\n      \"execution_hold\": 1\n    }\n  ]\n}\n",
+          "stderr": ""
+        },
+        "offline_cli": {
+          "argv": [
+            "run-batch-offline",
+            "task_4a1cbe4368a1fc0ca632afbb",
+            "--output-dir",
+            "/tmp/p4-a4-vd9cj28e/offline-out",
+            "--config",
+            "/tmp/p4-a4-vd9cj28e/config.toml",
+            "--json"
+          ],
+          "exit": 0,
+          "stdout": "{\n  \"schema\": 1,\n  \"task_id\": \"task_4a1cbe4368a1fc0ca632afbb\",\n  \"batch_id\": \"batch_9d1c6336533067882904366a\",\n  \"plan_id\": \"plan_d9e907e0717a74ffab4015f2\",\n  \"candidate_key\": \"cand-417a6c6d2923ce60\",\n  \"actor\": \"cli-offline\",\n  \"started_at\": \"2026-11-14T16:41:40Z\",\n  \"destination\": {\n    \"name\": \"法国\",\n    \"alpha3\": \"FRA\",\n    \"revision\": 2,\n    \"confirmed_by\": \"cli\",\n    \"confirmed_at\": \"2026-11-14T16:41:40Z\"\n  },\n  \"snapshot\": {\n    \"path\": \"/private/tmp/p4-a4-vd9cj28e/runtime/batches/batch_9d1c6336533067882904366a/snapshots/plan_d9e907e0717a74ffab4015f2/cand-417a6c6d2923ce60-dd9134a6d72e02c6/snapshot.json\",\n    \"trusted_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\",\n    \"verified_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\",\n    \"payload_hash\": \"86f2d292789b36a13945300c21cd4117949505dbf30d5ca99cd0110ea6b84723\"\n  },\n  \"task_state_before\": {\n    \"status\": \"RECEIVED\",\n    \"version\": 1,\n    \"execution_hold\": true\n  },\n  \"references\": {\n    \"version\": 2,\n    \"sha256\": \"3a3309beda80592a6e39bd25282080587003d1a781fa77708e186947b52130ef\"\n  },\n  \"output_dir\": \"/private/tmp/p4-a4-vd9cj28e/offline-out\",\n  \"status\": \"ready\",\n  \"kind\": \"parts\",\n  \"issues\": [],\n  \"records\": 2,\n  \"content_hash\": \"16f76616817f8dfcd441e784d2ca60c00eaf4c7088876e3dc4617a0d9ea33c22\",\n  \"business_identity\": \"SYN-KITINV-001\",\n  \"artifacts\": [\n    {\n      \"filename\": \"出口台账表体.xlsx\",\n      \"path\": \"/private/tmp/p4-a4-vd9cj28e/offline-out/出口台账表体.xlsx\",\n      \"sha256\": \"b41a1e35ac5d4c3bcd7e459703b7864298699dcca28eafeffa3f1c399dbb0e7f\",\n      \"size_bytes\": 13664,\n      \"kind\": null\n    }\n  ],\n  \"task_state_after\": {\n    \"status\": \"RECEIVED\",\n    \"version\": 1,\n    \"execution_hold\": true\n  },\n  \"state_unchanged\": true,\n  \"finished_at\": \"2026-11-14T16:41:40Z\"\n}\n",
+          "stderr": ""
+        },
+        "report_path": "/tmp/p4-a4-vd9cj28e/offline-out/offline_report.json",
+        "offline_report": {
+          "status": "ready",
+          "kind": "parts",
+          "records": 2,
+          "artifacts": [
+            {
+              "filename": "出口台账表体.xlsx",
+              "path": "/private/tmp/p4-a4-vd9cj28e/offline-out/出口台账表体.xlsx",
+              "sha256": "b41a1e35ac5d4c3bcd7e459703b7864298699dcca28eafeffa3f1c399dbb0e7f",
+              "size_bytes": 13664,
+              "kind": null
+            }
+          ],
+          "error": null,
+          "task_state_before": {
+            "status": "RECEIVED",
+            "version": 1,
+            "execution_hold": true
+          },
+          "task_state_after": {
+            "status": "RECEIVED",
+            "version": 1,
+            "execution_hold": true
+          },
+          "has_provenance": false,
+          "has_template_metadata": false
+        },
+        "after_supported_execution": {
+          "task_status": "RECEIVED",
+          "task_version": 1,
+          "execution_hold": true,
+          "registered_artifacts": [],
+          "provenance_rows": 0,
+          "outbox_rows": 0,
+          "delivered_at": null
+        },
+        "trace_overview": {
+          "version": 1,
+          "artifacts": [],
+          "mapping_origin": "proposal",
+          "snapshot_ok": true,
+          "provenance_count": 0
+        },
+        "trace_page": {
+          "status_code": 200,
+          "shows_no_artifact": true,
+          "mentions_offline_report": false
+        },
+        "trace_record_after_offline": {
+          "status_code": 404,
+          "body_head": "{\"detail\":\"Trace target not found for this task\"}"
+        },
+        "model_jobs_page": {
+          "status_code": 200,
+          "has_job": true
+        },
+        "review_page": {
+          "status_code": 200,
+          "shows_proposal": true,
+          "shows_hold_note": true
+        }
+      },
+      "verdict": "BLOCKED",
+      "evidence": [
+        "results/P4-A4.json"
+      ],
+      "notes": "docs/review-and-trace.md §7 states the limitation: confirmed batch children keep execution_hold=1 and run-batch-offline writes only an isolated offline_report.json; it does not populate task_artifacts or field_provenance. The report itself drops the core response's provenance and template key/hash. The only passing full-chain test (tests/app/test_p4_review_trace.py::test_full_chain_with_confirmed_mapping_and_real_output) registers the artifact and provenance itself, which the test docstring labels a fixture. P4.3's artifact→mapping chain is therefore not reachable on the supported path today; this is a P4 acceptance gap, not a trace-code bug.",
+      "reproducer": "probe_04_batch_trace_gap.py",
+      "generated_at": "2026-11-14T16:41:40+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A5a",
+      "concern": 5,
+      "title": "Exception-page source evidence can show a sibling ticket's same-named batch asset",
+      "classification": "security_regression",
+      "expected": "Each ticket's issue evidence is read from that candidate's own source asset (or the trace refuses when the identity is ambiguous); files outside the candidate's scope are never displayed as its evidence.",
+      "observed": {
+        "batch": {
+          "batch_id": "batch_4824b36a12804e62b15b5962",
+          "batch_ready": false,
+          "candidates": 2,
+          "mail_sha_a": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43",
+          "mail_sha_b": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498"
+        },
+        "evidence": {
+          "assets": [
+            {
+              "id": "asset_aee70ab2558b55cc651fd9f9",
+              "sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498"
+            },
+            {
+              "id": "asset_f9ffdc996ba18c91263407cd",
+              "sha256": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43"
+            }
+          ],
+          "first_by_id": "asset_aee70ab2558b55cc651fd9f9",
+          "first_by_id_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+          "evidence_rows": [
+            {
+              "candidate": "cand-74a47caea1278642",
+              "own_weight_row_label": "AUDIT-A-ROW",
+              "own_source_sha256": "a53eb29291b447ad3afe4f9b7c433522d6dbef1eda47d1323f1b929f81aaba43",
+              "issue_code": "WEIGHT_ROW_INCOMPLETE",
+              "displayed_file_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+              "displayed_cell_raw": "AUDIT-B-ROW",
+              "displayed_cell": "A3",
+              "matches_own_file": false
+            },
+            {
+              "candidate": "cand-e57b99b3d062fe5e",
+              "own_weight_row_label": "AUDIT-B-ROW",
+              "own_source_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+              "issue_code": "WEIGHT_ROW_INCOMPLETE",
+              "displayed_file_sha256": "606ce1da0bdee4fae0674d2b63edba99b80bd7b42fe2003b04a47a9b2aeb0498",
+              "displayed_cell_raw": "AUDIT-B-ROW",
+              "displayed_cell": "A3",
+              "matches_own_file": true
+            }
+          ],
+          "any_candidate_shown_sibling_file": true
+        },
+        "review_page": {
+          "status_code": 200,
+          "shows_sibling_label": true,
+          "contains_A_label": true,
+          "contains_B_label": true
+        }
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A5.json"
+      ],
+      "notes": "review_trace._batch_asset(batch_id, filename) selects 'ORDER BY id LIMIT 1' across the whole batch and _issue_evidence never passes a candidate/asset hash. With two tickets sharing the filename 'invoice.xlsx' but different bytes, one candidate's WEIGHT_ROW_INCOMPLETE evidence displays the other candidate's workbook, and the page presents it as this ticket's original cell (raw value from the sibling file).",
+      "reproducer": "probe_05_source_scope_hash.py",
+      "generated_at": "2026-11-14T16:41:41+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A5b",
+      "concern": 5,
+      "title": "Template key/hash from the core response is recorded unchecked, then displayed as the artifact's fixed-template contract",
+      "classification": "component_observation",
+      "expected": "The app verifies the template key belongs to ALL_SPECS and that template_sha256 is the hash of the template bytes actually used for this artifact (or marks it unverified); a wrong label must not become the displayed contract nor a 'template changed' warning.",
+      "observed": {
+        "bogus_hash": {
+          "accepted_by_app": true,
+          "recorded_template_key": "parts_ledger",
+          "recorded_template_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "real_parts_template_sha256": "5af46f70b7ce8fd72b6ff5fc98a3425aee665599e547a0c67e72df110de81b16",
+          "trace_template": {
+            "key": "parts_ledger",
+            "filename": "parts_ledger.xlsx",
+            "sheet_name": "导入模板",
+            "available": true,
+            "hash_match": false,
+            "recorded_key": "parts_ledger",
+            "reason": null
+          },
+          "overview_status": 200,
+          "overview_mentions_changed_template": true,
+          "cell_status": 200,
+          "cell_error": false,
+          "cell_page_has_chain": true
+        },
+        "wrong_key": {
+          "accepted_by_app": true,
+          "recorded_template_key": "machine_comm",
+          "recorded_template_sha256": "89f610be599f1f8581d1c9d442da869e8159c07f2102974db9fe1dd5e6200b12",
+          "real_parts_template_sha256": "5af46f70b7ce8fd72b6ff5fc98a3425aee665599e547a0c67e72df110de81b16",
+          "trace_template": {
+            "key": "machine_comm",
+            "filename": "machine_comm.xlsx",
+            "sheet_name": "Sheet1",
+            "available": true,
+            "hash_match": true,
+            "recorded_key": "machine_comm",
+            "reason": null
+          },
+          "overview_status": 200,
+          "overview_mentions_changed_template": false,
+          "cell_status": 200,
+          "cell_error": true,
+          "cell_page_has_chain": false,
+          "cell_error_text": "VALIDATION_ERROR: 产物缺少模板工作表 &#39;Sheet1&#39;"
+        }
+      },
+      "verdict": "FAIL",
+      "evidence": [
+        "results/P4-A5.json"
+      ],
+      "notes": "This is a component trust-boundary probe using an engine double, not a business rejection. validate_core_response accepts any string template/template_sha256; application.py persists it, and review_trace._template_info trusts the recorded key for the displayed contract and compares the recorded hash with the *current* template. A parts ledger labelled machine_comm is therefore shown as machine_comm and cell tracing fails on the wrong sheet; a bogus hash is reported as 'the current template bytes changed'. Real core outputs do produce the correct labels (the writer computes the hash from the template bytes), so this is a defence-in-depth gap rather than evidence of corrupted real output.",
+      "reproducer": "probe_05_source_scope_hash.py",
+      "generated_at": "2026-11-14T16:41:41+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    },
+    {
+      "probe": "P4-A6",
+      "concern": null,
+      "title": "Permissions/async-state/escaping/rule-separation/cleanup checks for the new P4 surfaces",
+      "classification": "pass",
+      "expected": "New P4 routes keep the established CSRF/Origin/Host and cross-ticket boundaries with zero writes on refusal; pages never pump the provider; off/shadow are explicit refusals; model text is escaped; rule enablement is separate; cleanup degrades to an honest business error/partial chain, never 500.",
+      "observed": {
+        "checks": {
+          "pages_do_not_pump": true,
+          "pages_do_not_pump_after_analyze": true,
+          "off_refused_zero_calls": true,
+          "shadow_stage_refused": true,
+          "security_boundaries": true,
+          "model_text_escaped": true,
+          "rule_separate": true,
+          "missing_artifact_honest": true,
+          "missing_source_partial_not_tampered": true,
+          "artifact_symlink_escape_refused": true,
+          "source_symlink_escape_refused": true
+        },
+        "details": {
+          "pages_after_get": {
+            "provider_calls": 0,
+            "model_jobs": 0
+          },
+          "analyze_status": 303,
+          "after_analyze": {
+            "provider_calls": 0,
+            "jobs": [
+              [
+                "pending",
+                "none"
+              ]
+            ]
+          },
+          "after_pump": {
+            "provider_calls": 1,
+            "jobs": [
+              [
+                "succeeded",
+                true
+              ]
+            ]
+          },
+          "off_analyze": {
+            "status": 303,
+            "location": "/batches/batch_c42bbd55582a3da85d928c63/review?plan=plan_7fe0d519d6ae47ad81fbe61e&candidate=cand-3054ebd877940e71&error=VALIDATION_ERROR:+ai.mode=off：模型分析未启用（零+provider+调用）。需要先在设置页显式切换模式并填写审计理由；已启用的规则路径不受影响。",
+            "jobs_before": 1,
+            "jobs_after": 1,
+            "provider_calls": 1,
+            "mode": "off"
+          },
+          "shadow_stage": {
+            "status": 303,
+            "location": "/batches/batch_c42bbd55582a3da85d928c63/review?plan=plan_7fe0d519d6ae47ad81fbe61e&candidate=cand-3054ebd877940e71&error=VALIDATION_ERROR:+ai.mode=shadow：模型提案的显式本票+staging+仅在+assisted+模式可用（shadow+结果不得静默升级采用，off/shadow+切换后新+stage+按模式策略拒绝）",
+            "stage_events_before": 0,
+            "stage_events_after": 0,
+            "frozen_block": false,
+            "tasks": 0,
+            "mode": "shadow"
+          },
+          "security": {
+            "missing_csrf": 403,
+            "cross_origin": 403,
+            "bad_host": 400,
+            "rule_csrf": 403,
+            "cross_artifact": 404,
+            "cross_record": 404,
+            "mixed_query": 400,
+            "model_jobs": 0
+          },
+          "escaping": {
+            "job_status": "pending",
+            "detail_status": 200,
+            "escaped": true,
+            "raw_script_absent": true,
+            "review_escaped": true,
+            "list_ok": true
+          },
+          "rule_enablement": {
+            "status": 303,
+            "rule_visible_enabled": true,
+            "proposal_pending": null,
+            "tasks": 0,
+            "reviews": 2
+          },
+          "missing_artifact": {
+            "status_code": 200,
+            "business_error": true,
+            "unhandled": false
+          },
+          "missing_source": {
+            "status_code": 200,
+            "mentions_missing": true,
+            "mentions_partial": true,
+            "mentions_untrusted": false
+          },
+          "symlink_artifact": {
+            "status_code": 200,
+            "refused_out_of_bounds": true,
+            "unhandled": false
+          },
+          "symlink_source": {
+            "status_code": 200,
+            "refused_out_of_bounds": true,
+            "mentions_partial": true
+          }
+        }
+      },
+      "verdict": "PASS",
+      "evidence": [
+        "results/P4-A6.json"
+      ],
+      "notes": "All observations use synthetic data, an isolated runtime and the committed fake provider; no real mail/model traffic. A6c deletes synthetic files only to reproduce the documented retention/cleanup situation.",
+      "reproducer": "probe_06_permissions_cleanup.py",
+      "generated_at": "2026-11-14T16:41:42+00:00",
+      "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+    }
+  ]
+}

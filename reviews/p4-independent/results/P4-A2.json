@@ -1,0 +1,347 @@
+[
+  {
+    "probe": "P4-A2",
+    "concern": 3,
+    "title": "Computed machine value exposes one anchor cell + prose; the quantity input is untraceable yet completeness says complete",
+    "classification": "contract_violation",
+    "expected": "P4.3: a calculated output value lists every calculation input as a real source (or explicitly marks the chain partial); one row-anchor cell plus a Chinese detail string is not full input provenance.",
+    "observed": {
+      "task": {
+        "id": "task_9e6d9361dd3a4fb9d2cf98b4",
+        "status": "READY_TO_SEND",
+        "version": 1
+      },
+      "artifacts": [
+        "SEM发运沟通表 上传.xlsx",
+        "企业物料 上传.xlsx"
+      ],
+      "computed_provenance": [
+        {
+          "field": "so",
+          "value": "0620192963",
+          "source_kind": "mail_text",
+          "source_ref": {
+            "type": "mail_text",
+            "message_id": "audit-a2@example.com",
+            "row": 3
+          }
+        },
+        {
+          "field": "machine_price",
+          "value": "50000",
+          "source_kind": "mail_text",
+          "source_ref": {
+            "type": "mail_text",
+            "message_id": "audit-a2@example.com",
+            "row": 3
+          }
+        },
+        {
+          "field": "second_ratio",
+          "value": "12000",
+          "source_kind": "computed",
+          "source_ref": {
+            "type": "computed",
+            "filename": "machine.xlsx",
+            "sheet": "PL",
+            "cell": "B30",
+            "detail": "箱单组净重24000÷数量2"
+          }
+        },
+        {
+          "field": "unit_net_weight",
+          "value": "12000",
+          "source_kind": "computed",
+          "source_ref": {
+            "type": "computed",
+            "filename": "machine.xlsx",
+            "sheet": "PL",
+            "cell": "B30",
+            "detail": "箱单组净重24000÷数量2"
+          }
+        },
+        {
+          "field": "so",
+          "value": "0620192964",
+          "source_kind": "mail_text",
+          "source_ref": {
+            "type": "mail_text",
+            "message_id": "audit-a2@example.com",
+            "row": 4
+          }
+        },
+        {
+          "field": "machine_price",
+          "value": "50000",
+          "source_kind": "mail_text",
+          "source_ref": {
+            "type": "mail_text",
+            "message_id": "audit-a2@example.com",
+            "row": 4
+          }
+        },
+        {
+          "field": "second_ratio",
+          "value": "12000",
+          "source_kind": "computed",
+          "source_ref": {
+            "type": "computed",
+            "filename": "machine.xlsx",
+            "sheet": "PL",
+            "cell": "B30",
+            "detail": "箱单组净重24000÷数量2"
+          }
+        },
+        {
+          "field": "unit_net_weight",
+          "value": "12000",
+          "source_kind": "computed",
+          "source_ref": {
+            "type": "computed",
+            "filename": "machine.xlsx",
+            "sheet": "PL",
+            "cell": "B30",
+            "detail": "箱单组净重24000÷数量2"
+          }
+        }
+      ],
+      "record_query": {
+        "artifacts": [
+          "企业物料 上传.xlsx",
+          "SEM发运沟通表 上传.xlsx"
+        ],
+        "chains": [
+          {
+            "output_cell": "N6",
+            "output_value": 12000,
+            "standard_value": "12000",
+            "matches_output": true,
+            "match_note": "输出值与标准值一致"
+          },
+          {
+            "output_cell": null,
+            "output_value": null,
+            "standard_value": "12000",
+            "matches_output": false,
+            "match_note": "输出值与标准值不一致：产物可能被改动或版本错配"
+          }
+        ],
+        "warnings": [
+          "字段 unit_net_weight 输出值与标准值不一致"
+        ],
+        "completeness": {
+          "status": "untrusted",
+          "missing": [],
+          "not_applicable": [
+            "冻结映射/确认快照（旧单票路径）"
+          ],
+          "label": "不可信（哈希/值一致性复核失败）"
+        }
+      },
+      "unit_net_weight": {
+        "output_value": 12000,
+        "standard_value": "12000",
+        "expected_value": "12000",
+        "matches_output": true,
+        "source_kind": "computed",
+        "source_available": true,
+        "source_locator": {
+          "type": "computed",
+          "filename": "machine.xlsx",
+          "sheet": "PL",
+          "cell": "B30",
+          "table_index": null,
+          "row": null,
+          "detail": "箱单组净重24000÷数量2",
+          "message_id": null
+        },
+        "one_anchor_cell_value": null,
+        "source_file_verified": true,
+        "completeness": {
+          "status": "untrusted",
+          "missing": [],
+          "not_applicable": [
+            "冻结映射/确认快照（旧单票路径）"
+          ],
+          "label": "不可信（哈希/值一致性复核失败）"
+        },
+        "structured_input_refs": [
+          "cell",
+          "detail",
+          "filename",
+          "sheet",
+          "type"
+        ]
+      },
+      "divisor_qty_input_listed": false,
+      "so": {
+        "output_value": "0620192963",
+        "standard_value": "0620192963",
+        "matches_output": true,
+        "normalization": null,
+        "source_kind": "mail_text",
+        "source_cell_raw": null,
+        "provenance_source_ref": {
+          "type": "mail_text",
+          "message_id": "audit-a2@example.com",
+          "row": 3
+        },
+        "all_chains": [
+          {
+            "output_cell": null,
+            "output_value": null,
+            "matches_output": false
+          },
+          {
+            "output_cell": "F3",
+            "output_value": "0620192963",
+            "matches_output": true
+          }
+        ]
+      },
+      "hs_code_reference": {
+        "output_value": "8429510000",
+        "source_kind": "reference",
+        "source_available": true,
+        "source_locator": {
+          "type": "reference",
+          "filename": null,
+          "sheet": null,
+          "cell": null,
+          "table_index": null,
+          "row": null,
+          "detail": "机型库 Sheet1",
+          "message_id": null
+        },
+        "reference": {
+          "available": false,
+          "reason": "该版本未保存参考快照（历史/旧格式）"
+        },
+        "completeness": "untrusted"
+      },
+      "reference_snapshot_file": {
+        "actual_path": "/tmp/p4-a2-dqmtlvt6/runtime/tasks/task_9e6d9361dd3a4fb9d2cf98b4/v1/references.json",
+        "exists": true,
+        "trace_dir_bug": "review_trace._reference_context builds tasks/<id>/<version> without the 'v' prefix"
+      },
+      "completeness_with_batch_prereqs_placeholder": {
+        "status": "complete",
+        "missing": [],
+        "disclaimer": "snapshot/mapping inputs are labelled placeholders for a pure function evaluation; no approval was created or claimed"
+      },
+      "output_cells": {
+        "materials": "N6",
+        "comm": "F3"
+      },
+      "web_record_status": 200,
+      "web_page_mentions": {
+        "divisor_text": true,
+        "qty_cell_M30": false,
+        "normalization_text": false
+      },
+      "web_cell_status": 200
+    },
+    "verdict": "FAIL",
+    "evidence": [
+      "results/P4-A2.json"
+    ],
+    "notes": "core.reconcile records unit_net_weight as Source(type='computed', filename/sheet/cell = the packing-list group row anchor B30, detail='箱单组净重24000÷数量2'). The divisor quantity is not stored as a source ref; the anchor cell is blank in this synthetic workbook while the value 12000 comes from the NET column. review_trace._source_chain marks a computed source available as long as the anchor is readable, and _completeness only checks 'available'. SO normalization ('620192963' -> '0620192963') has no normalization record; its mail_text source also shows only message_id+row, no raw text.",
+    "reproducer": "probe_02_computed_inputs.py",
+    "generated_at": "2026-11-14T16:41:38+00:00",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+  },
+  {
+    "probe": "P4-A2c",
+    "concern": 3,
+    "title": "Reference-machine trace looks up the wrong version directory, so a saved references.json is reported as missing",
+    "classification": "contract_violation",
+    "expected": "The reference-source chain shows the per-version reference snapshot (hash/version) at the path the application actually writes (tasks/<task>/v<version>/references.json).",
+    "observed": {
+      "reference_snapshot_file": {
+        "actual_path": "/tmp/p4-a2-dqmtlvt6/runtime/tasks/task_9e6d9361dd3a4fb9d2cf98b4/v1/references.json",
+        "exists": true,
+        "trace_dir_bug": "review_trace._reference_context builds tasks/<id>/<version> without the 'v' prefix"
+      },
+      "trace_reference": {
+        "available": false,
+        "reason": "该版本未保存参考快照（历史/旧格式）"
+      },
+      "hs_code_source_locator": {
+        "type": "reference",
+        "filename": null,
+        "sheet": null,
+        "cell": null,
+        "table_index": null,
+        "row": null,
+        "detail": "机型库 Sheet1",
+        "message_id": null
+      }
+    },
+    "verdict": "FAIL",
+    "evidence": [
+      "results/P4-A2.json"
+    ],
+    "notes": "review_trace._reference_context builds Path(config.tasks_dir)/task_id/str(version), while AppService._version_dir writes tasks/<task>/v<version>. The real file exists (observed) yet the page says '该版本未保存参考快照（历史/旧格式）'. The reference-source locator itself is only '机型库 Sheet1' with no row/cell, so even with the snapshot the exact reference row is not traceable.",
+    "reproducer": "probe_02_computed_inputs.py",
+    "generated_at": "2026-11-14T16:41:38+00:00",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+  },
+  {
+    "probe": "P4-A2b",
+    "concern": 3,
+    "title": "Record trace over a two-workbook machine task invents a value mismatch and marks a valid task 'untrusted'",
+    "classification": "contract_violation",
+    "expected": "Field trace compares only the output workbook(s) that contain the field, or reports 'not present in this artifact'; a legitimate machine task must not be labelled untrusted.",
+    "observed": {
+      "record_key": "FAKE001",
+      "field": "unit_net_weight",
+      "chains": [
+        {
+          "output_cell": "N6",
+          "output_value": 12000,
+          "standard_value": "12000",
+          "matches_output": true,
+          "match_note": "输出值与标准值一致"
+        },
+        {
+          "output_cell": null,
+          "output_value": null,
+          "standard_value": "12000",
+          "matches_output": false,
+          "match_note": "输出值与标准值不一致：产物可能被改动或版本错配"
+        }
+      ],
+      "warnings": [
+        "字段 unit_net_weight 输出值与标准值不一致"
+      ],
+      "completeness": {
+        "status": "untrusted",
+        "missing": [],
+        "not_applicable": [
+          "冻结映射/确认快照（旧单票路径）"
+        ],
+        "label": "不可信（哈希/值一致性复核失败）"
+      },
+      "so_chains": [
+        {
+          "output_cell": null,
+          "output_value": null,
+          "matches_output": false
+        },
+        {
+          "output_cell": "F3",
+          "output_value": "0620192963",
+          "matches_output": true
+        }
+      ]
+    },
+    "verdict": "FAIL",
+    "evidence": [
+      "results/P4-A2.json"
+    ],
+    "notes": "trace_record builds targets for every artifact whose key column matches, then emits a chain for every requested field against every target. In the 'SEM发运沟通表 上传.xlsx' target the field has no column, so _field_chain compares output=None with standard_value='12000' and reports a mismatch; _completeness turns that into 'untrusted'. Machine tasks always have two output workbooks, so this affects the normal machine record trace.",
+    "reproducer": "probe_02_computed_inputs.py",
+    "generated_at": "2026-11-14T16:41:38+00:00",
+    "candidate": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0"
+  }
+]
