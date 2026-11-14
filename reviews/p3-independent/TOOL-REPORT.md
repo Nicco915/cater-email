@@ -5,7 +5,8 @@
 - **参考模板（只读）**：主树 `reviews/p2-independent/run_audit.py`。
 - **工具修正提交**：`34f82e0`（typed observations / verified business
   rejections）、`7ecf6a0`（ADV-4 写归因、pump 故障顺序）、`252d903`
-  （review2：真实提交前 packet/对照 + 锁/串行化结局）；均只改
+  （review2：真实提交前 packet/对照 + 锁/串行化结局）、`bfa1a8a`
+  （ADV-4 错误分支自检隔离）；均只改
   `reviews/p3-independent/`。
 - **历史保留**：`REPORT.md`、`evidence/`、`results-9b8-business.json` 为
   9b8c576 首轮审核历史，未改写；本报告不将其改写成修复后 PASS。
@@ -178,7 +179,7 @@ adopted+context 只在 C 见证中，不据此判竞态。
 ```
 
 结果（`selfcheck-v2-results.json`，**exit 0**，快照时 checkout HEAD
-`252d903`，src/tests clean，`audit_assets_dirty=false`）：
+`bfa1a8a`，src/tests clean，`audit_assets_dirty=false`）：
 
 - **ENV-SENTINEL PASS**：父进程 CATER_* 毒值 + case 目录毒 `.env`
   （`CATER_IMAP_PASSWORD=LOCAL_POISON`）下，公共 CLI `ai status` 离线
