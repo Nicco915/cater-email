@@ -1,0 +1,130 @@
+{
+  "schema_version": 3,
+  "profile": "p4-v2-compat (historical v2 probe coverage; NOT the final rework2 acceptance manifest)",
+  "import_module": "cater.app.application",
+  "probes": [
+    {
+      "id": "V2-00",
+      "script": "../../v2/probe_00_tests.py",
+      "required_checks": [
+        "app_suite_705_pass_7_skip",
+        "app_suite_exit_zero",
+        "config_14_pass",
+        "imports_are_from_selected_checkout",
+        "targeted_p4_tests_38_pass",
+        "targeted_p4_tests_exit_zero"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-01",
+      "script": "../../v2/probe_01_f1_f3.py",
+      "required_checks": [
+        "cross_version_refusal_no_data_leak",
+        "legacy_duplicate_honest_partial",
+        "legacy_duplicate_no_500",
+        "legacy_unique_control_honest",
+        "new_duplicate_row_identity_exact",
+        "old_callers_omitting_version_compatible",
+        "version_record_binds_historical",
+        "version_web_binds_and_refuses"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-02",
+      "script": "../../v2/probe_02_f4_f9_f10.py",
+      "required_checks": [
+        "allocated_final_inputs_arithmetic",
+        "merged_sources_structured",
+        "net_inputs_structured_values_and_cells",
+        "record_view_expands_structured_inputs",
+        "reference_exact_row_value_and_v_prefix_snapshot",
+        "so_normalization_and_mail_raw",
+        "so_structured_input_resolved",
+        "tampered_reference_not_complete_or_current_fallback",
+        "wrong_input_value_not_complete"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-03",
+      "script": "../../v2/probe_03_f5_f6.py",
+      "required_checks": [
+        "f5_absent_field_is_na_not_mismatch",
+        "f5_cell_views_both_workbooks",
+        "f6_downloads_candidate_scoped",
+        "f6_issue_evidence_candidate_scoped",
+        "f6_page_shows_own_origin"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-04",
+      "script": "../../v2/probe_04_f7_template.py",
+      "required_checks": [
+        "adversarial_labels_unverified_no_false_claim",
+        "history_current_template_change_not_false_corruption",
+        "real_output_template_verified"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-05",
+      "script": "../../v2/probe_05_f8_preview.py",
+      "required_checks": [
+        "duplicate_rows_refused_not_fabricated",
+        "preview_page_before_after_no_adopt",
+        "preview_projects_real_values",
+        "preview_zero_write",
+        "stale_proposal_not_projected"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-06",
+      "script": "../../v2/probe_06_f2_e2e.py",
+      "required_checks": [
+        "artifact_and_record_trace_complete_chain",
+        "catalog_and_retained_bytes_bound",
+        "cli_destination_confirmed",
+        "default_cli_no_registration",
+        "offline_register_trace_supported_and_isolated",
+        "public_import_analyze_preview_stage_confirm",
+        "ui_labels_offline_unreleased_no_download"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-07",
+      "script": "../../v2/probe_07_publication.py",
+      "required_checks": [
+        "changed_inputs_zero_publication",
+        "cli_has_no_generic_import_payload",
+        "corrupt_replay_refused_not_success",
+        "in_process_forged_context_rejected",
+        "positive_registration_verified",
+        "same_key_changed_metadata_explicit",
+        "symlink_escapes_refused"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V2-08",
+      "script": "../../v2/probe_08_security.py",
+      "required_checks": [
+        "clear_baseline_without_batch_tasks",
+        "clear_test_data_guard_refuses_symlink_and_unconfirmed",
+        "clear_test_data_offline_rows_files_consistent",
+        "csrf_origin_host_cross_ticket",
+        "missing_artifact_honest",
+        "model_text_escaped",
+        "off_refused_zero_side_effects",
+        "pages_do_not_pump",
+        "rule_enablement_separate",
+        "shadow_stage_refused_zero_side_effects"
+      ],
+      "required_cases": []
+    }
+  ]
+}
