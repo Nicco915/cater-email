@@ -21,7 +21,7 @@
 | `GET /rules`、`POST /rules/{key}/{version}/review` | 通用规则启用/停用（独立 actor/role/理由/确认） | 与模型提案、本票采用严格分离；模型路径绝不自动改规则 |
 | `POST /batches/{id}/confirm`（既有） | **唯一采用路径**：确认建票事务内复核并原子采用 staged 提案 | 未 staged/越权/旧 plan/fingerprint/资产漂移零采用 |
 | `GET /tasks/{id}/trace` | 输出 artifact/sheet/cell 或 record/field 的完整追溯 | 只读、按 task **和显式 version** 限定；跨任务/不存在 404，版本不匹配 400 |
-| `run-batch-offline --register-trace`（CLI，可选） | 把**刚执行完**的批次离线运行登记为独立、未发布 trace 运行（产物/参考快照/报告/manifest 复制到 `runtime/offline-runs/<run_id>/`） | 只接受 runner 创建的服务端执行上下文，不提供任意 provenance/approval 导入；默认命令行为不变；不改 task_artifacts/状态/版本/hold/outbox/mail；最终发布事务内复核绑定，失败 zero publication；重复同 run 复核后幂等复用 |
+| `run-batch-offline --register-trace`（CLI，可选） | 把**刚执行完**的批次离线运行登记为独立、未发布 trace 运行（产物/参考快照/报告/manifest 复制到 `runtime/offline-runs/<run_id>/`） | 只由 runner 实际 core 流程内的局部 registrar 闭包发布，不提供任何可导入的 session/capability/factory 或任意 provenance/approval 导入；默认命令行为不变；不改 task_artifacts/状态/版本/hold/outbox/mail；最终发布事务内复核绑定，失败 zero publication；重复同 run 复核完整 truth 后复用/拒绝 |
 | `GET /tasks/{id}/trace`（离线运行表单） | 从已登记离线产物/记录追溯 | 先复核 manifest/报告/参考/产物字节哈希；失败明确拒绝，不把离线运行称为已发布/已采用 |
 
 三层权限动作保持分离：
