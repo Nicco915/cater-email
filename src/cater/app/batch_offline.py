@@ -29,7 +29,10 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
+import tempfile
 import tomllib
+import types
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,11 +51,12 @@ from .engine import CoreProcessEngine
 from .errors import ConfigurationError, ValidationError
 from .logging import JsonlLogger
 from .mail_store import MailStore
-from .offline_trace import OfflineTraceRegistry, _RunnerExecution
+from .offline_trace import OfflineTraceError, OfflineTraceRegistry
 from .reference import ReferenceService
 from .response import validate_core_response
 from .tasks import TaskRepository
-from .util import utc_now
+from .util import (is_within, sha256_bytes, sha256_file, sha256_text,
+                   stored_filename, utc_now)
 
 REPORT_NAME = "offline_report.json"
 REPORT_SCHEMA = 1
@@ -158,7 +162,6 @@ class BatchOfflineRunner:
         )
         self.trace_registry = OfflineTraceRegistry(
             self.db, config, self.batches, self.tasks, self.logger)
-        self._trace_session = self.trace_registry._open_runner_session()
         self._process_job = process_job
 
     def close(self) -> None:
@@ -239,18 +242,6 @@ class BatchOfflineRunner:
                 pass
         return target
 
-    def _execution_capability(self, **actual: Any) -> _RunnerExecution:
-        """Build the opaque capability for the execution just performed.
-
-        Only this runner owns the session opened by the registry; the registry
-        never constructs a capability from a caller-supplied rich payload.
-        """
-        return _RunnerExecution(
-            session=self._trace_session,
-            token=secrets.token_hex(32),
-            **actual,
-        )
-
     # ------------------------------------------------------------------
     # public entry
     # ------------------------------------------------------------------
@@ -310,6 +301,11 @@ class BatchOfflineRunner:
         task_id = str(task_id).strip()
         if not task_id:
             raise ValidationError("task_id 缺失")
+        if register_trace and self._process_job is not None:
+            raise ValidationError(
+                "register_trace=True 不接受注入的 process_job/callback："
+                "离线 trace 注册只能使用真实 CoreProcessEngine 执行；"
+                "未创建输出、未调用 callback、未发布 catalog")
         task = self.tasks.require(task_id)  # KeyError：任务不存在
         boundary_before = (
             self.trace_registry.boundary(task_id) if register_trace else None)
@@ -463,22 +459,396 @@ class BatchOfflineRunner:
         report["finished_at"] = utc_now()
         report_path = self._write_report(out_dir, report)
         if register_trace:
-            # Explicit opt-in: publish a separate, immutable offline-run trace
-            # catalog. Not task_artifacts; no status/hold/outbox/mail changes.
-            boundary_after = self.trace_registry.boundary(task_id)
+            # Explicit opt-in. All authority/publication is a local closure
+            # created only after this runner actually invoked/validated core;
+            # there is no registry/runner capability, session, factory or
+            # publish symbol accepting caller-supplied execution facts.
+            registry = self.trace_registry
             report_bytes = report_path.read_bytes()
-            capability = self._execution_capability(
-                task_id=task_id, task_version=int(task["version"]),
-                report=report, report_bytes=report_bytes,
-                normalized=response, output_dir=out_dir,
-                reference_payload=references,
-                reference_version=int(reference_version),
-                destination=destination_confirmation,
-                boundary_before=boundary_before,
-                boundary_after=boundary_after, actor=actor)
-            registered = self.trace_registry.publish(capability)
-            # Returned to the CLI only; the canonical report file stays as
-            # the run-bound bytes (never rewritten after publication).
+            normalized = response
+            if normalized is not None:
+                try:
+                    normalized = validate_core_response(
+                        normalized, output_dir=out_dir)
+                except Exception as exc:
+                    raise OfflineTraceError(
+                        f"发布前核心响应/产物复核失败：{exc}") from exc
+                if str(normalized.get("status")) != str(report.get("status")):
+                    raise OfflineTraceError(
+                        "核心响应状态与离线报告不一致：拒绝发布")
+            verification = self.batches.verify_batch_task_snapshot(task_id)
+            if not verification.get("ok"):
+                raise OfflineTraceError("发布前确认快照复核失败")
+            snapshot_hash = str(verification.get("trusted_hash") or "")
+            if not snapshot_hash or str(
+                    report.get("snapshot", {}).get("trusted_hash") or ""
+            ) != snapshot_hash:
+                raise OfflineTraceError("发布前快照哈希绑定不一致")
+            plan = self.batches.require_plan(str(batch_link["plan_id"]))
+            if str(plan.get("batch_id")) != str(batch_link["batch_id"]):
+                raise OfflineTraceError("发布前方案不属于该批次")
+            if registry.destination(task_id) != destination_confirmation:
+                raise OfflineTraceError("发布前目的国确认已变化")
+            reference_bytes = registry._reference_bytes(references)
+            reference_sha = sha256_bytes(reference_bytes)
+            if registry._reference_bytes(
+                    self.references.core_references()) != reference_bytes \
+                    or int(self.references.reference_version()) \
+                    != int(reference_version):
+                raise OfflineTraceError("发布前参考数据已变化")
+            report_ref = report.get("references") or {}
+            if int(report_ref.get("version") or -1) != int(reference_version):
+                raise OfflineTraceError("发布前 reference version 不一致")
+            if str(report_ref.get("sha256") or "") != reference_sha:
+                raise OfflineTraceError("发布前 reference 哈希不一致")
+            boundary_after = registry.boundary(task_id)
+            if boundary_after != boundary_before:
+                raise OfflineTraceError(
+                    "发布前任务内容边界已变化：零 catalog 发布")
+            report_sha = sha256_bytes(report_bytes)
+            registry._report_bytes_check(report, report_bytes)
+            try:
+                report_file = json.loads(report_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise OfflineTraceError(
+                    f"offline_report 不可解析：{exc}") from exc
+            if normalized is not None:
+                for key in ("status", "kind", "content_hash",
+                            "business_identity"):
+                    if report_file.get(key) != normalized.get(key):
+                        raise OfflineTraceError(
+                            f"offline_report.{key} 与真实 core response 不一致")
+                if report_file.get("records") != len(
+                        normalized.get("records") or []):
+                    raise OfflineTraceError(
+                        "offline_report.records 与真实 core response 不一致")
+
+            artifact_bindings = []
+            for index, artifact in enumerate(
+                    list((normalized or {}).get("artifacts") or []), 1):
+                path = Path(str(artifact["path"]))
+                artifact_bindings.append({
+                    "key": f"artifact_{index}",
+                    "filename": str(artifact["filename"]),
+                    "sha256": str(artifact["sha256"]),
+                    "size_bytes": int(artifact["size_bytes"]),
+                    "template_key": artifact.get("template"),
+                    "template_sha256": artifact.get("template_sha256"),
+                    "template_verified": artifact.get("template_verified"),
+                    "template_error": artifact.get("template_error"),
+                    "_source_path": str(path),
+                })
+            provenance = [
+                registry._normalized_provenance(row)
+                for row in ((normalized or {}).get("provenance") or [])
+                if isinstance(row, dict)
+            ]
+            issues = list((normalized or {}).get("issues") or [])
+            layout = (normalized or {}).get("layout") or {}
+            status = str((normalized or {}).get("status")
+                         or report.get("status") or "unknown")
+
+            def _canonical(value: Any) -> str:
+                return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                  default=str, separators=(",", ":"))
+
+            run_key = sha256_text(_canonical({
+                "task_id": task_id,
+                "task_version": int(task["version"]),
+                "snapshot_hash": snapshot_hash,
+                "report_sha256": report_sha,
+                "reference_sha256": reference_sha,
+                "artifacts": [[item["key"], item["sha256"],
+                               item["template_key"],
+                               item["template_sha256"],
+                               item["template_verified"]]
+                              for item in artifact_bindings],
+                "status": status,
+            }))
+            run_id = "offrun_" + run_key[:24]
+
+            def _publish_actual() -> dict:
+                execution = types.SimpleNamespace(
+                    task_id=task_id, task_version=int(task["version"]),
+                    report=report, report_bytes=report_bytes,
+                    normalized=normalized, output_dir=Path(out_dir),
+                    reference_payload=references,
+                    reference_version=int(reference_version),
+                    reference_bytes=reference_bytes,
+                    reference_sha=reference_sha,
+                    destination=destination_confirmation,
+                    boundary_before=boundary_before,
+                    boundary_after=boundary_after,
+                    actor=actor, status=status,
+                    artifact_bindings=artifact_bindings,
+                    provenance=provenance, issues=issues, layout=layout,
+                    truth={}, truth_sha="", run_key=run_key, run_id=run_id)
+                catalog = registry._catalog_root(create=True)
+                staging = Path(tempfile.mkdtemp(
+                    prefix=f".staging-{run_id}-", dir=str(catalog))).resolve()
+                if not is_within(staging, catalog) or staging == catalog:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise OfflineTraceError("离线运行暂存目录越界")
+                renamed = False
+                run_dir = registry._run_dir(run_id)
+                try:
+                    stored_artifacts = []
+                    for item in execution.artifact_bindings:
+                        source = Path(str(item["_source_path"]))
+                        output_root = execution.output_dir.resolve()
+                        if not is_within(source.resolve(), output_root):
+                            raise OfflineTraceError("artifact 路径越界")
+                        if not source.is_file() or sha256_file(
+                                source) != item["sha256"]:
+                            raise OfflineTraceError(
+                                f"artifact {item['filename']} 哈希校验失败")
+                        stored_name = stored_filename(
+                            item["sha256"], item["filename"])
+                        target = staging / stored_name
+                        shutil.copyfile(source, target)
+                        if sha256_file(target) != item["sha256"]:
+                            raise OfflineTraceError(
+                                f"artifact {item['filename']} 复制后哈希不一致")
+                        item["relative_path"] = stored_name
+                        stored_artifacts.append({
+                            key: value for key, value in item.items()
+                            if key != "_source_path"})
+                    (staging / "references.json").write_bytes(
+                        execution.reference_bytes)
+                    (staging / "offline_report.json").write_bytes(
+                        execution.report_bytes)
+                    truth = registry._truth(
+                        task_id=execution.task_id,
+                        task_version=execution.task_version,
+                        batch_id=str(execution.boundary_before.get(
+                            "batch_id") or ""),
+                        plan_id=str(execution.boundary_before.get(
+                            "plan_id") or ""),
+                        candidate_key=str(execution.boundary_before.get(
+                            "candidate_key") or ""),
+                        snapshot_hash=snapshot_hash,
+                        status=execution.status, normalized=normalized,
+                        artifacts=stored_artifacts,
+                        provenance=execution.provenance,
+                        issues=execution.issues, layout=execution.layout,
+                        destination=execution.destination,
+                        reference_version=execution.reference_version,
+                        reference_sha=execution.reference_sha,
+                        report=execution.report)
+                    truth_sha = sha256_text(_canonical(truth))
+                    execution.truth = truth
+                    execution.truth_sha = truth_sha
+
+                    def _existing_verified(result):
+                        old_manifest = (result.get("_verified") or {}).get(
+                            "manifest") or {}
+                        if str(old_manifest.get(
+                                "trace_truth_sha256") or "") != truth_sha:
+                            raise OfflineTraceError(
+                                "同一 run_key 的归一化 trace truth 已改变："
+                                "拒绝复用既有成功（不静默混用旧 "
+                                "provenance/checks/layout）")
+                        return result
+
+                    existing = self.db.fetchone(
+                        "SELECT * FROM offline_trace_runs WHERE run_key = ?",
+                        (run_key,))
+                    if existing is not None:
+                        result = _existing_verified(
+                            registry._verified_existing(
+                                str(existing["id"]), execution.task_id,
+                                execution.task_version))
+                        shutil.rmtree(staging, ignore_errors=True)
+                        return result
+                    directory_relative = f"offline-runs/{run_id}"
+                    manifest = {
+                        "schema": 1,
+                        "run_id": run_id,
+                        "run_key": run_key,
+                        "task_id": execution.task_id,
+                        "task_version": execution.task_version,
+                        "batch_id": str(execution.boundary_before.get(
+                            "batch_id") or ""),
+                        "plan_id": str(execution.boundary_before.get(
+                            "plan_id") or ""),
+                        "candidate_key": str(execution.boundary_before.get(
+                            "candidate_key") or ""),
+                        "source_fingerprint": plan.get("source_fingerprint"),
+                        "snapshot_hash": snapshot_hash,
+                        "status": execution.status,
+                        "kind": truth["kind"],
+                        "content_hash": truth["content_hash"],
+                        "business_identity": truth["business_identity"],
+                        "records_count": truth["records_count"],
+                        "report": {"filename": "offline_report.json",
+                                   "sha256": report_sha},
+                        "reference": {"filename": "references.json",
+                                      "version": execution.reference_version,
+                                      "sha256": execution.reference_sha},
+                        "artifacts": stored_artifacts,
+                        "destination": execution.destination,
+                        "trace_truth": truth,
+                        "trace_truth_sha256": truth_sha,
+                        "boundary_before": execution.boundary_before,
+                        "boundary_after": execution.boundary_after,
+                        "created_at": utc_now(),
+                    }
+                    manifest_bytes = _canonical(manifest).encode("utf-8")
+                    (staging / "manifest.json").write_bytes(manifest_bytes)
+                    manifest_sha = sha256_bytes(manifest_bytes)
+                    now = utc_now()
+                    existing_id = None
+                    with self.db.transaction() as conn:
+                        row = conn.execute(
+                            "SELECT id FROM offline_trace_runs"
+                            " WHERE run_key = ?", (run_key,)).fetchone()
+                        if row is not None:
+                            existing_id = str(row["id"])
+                        else:
+                            registry._verify_staging(
+                                staging, stored_artifacts,
+                                execution.reference_sha, report_sha,
+                                manifest_sha)
+                            registry._assert_publish_authority(execution)
+                            if run_dir.exists():
+                                if conn.execute(
+                                        "SELECT 1 FROM offline_trace_runs"
+                                        " WHERE id = ?", (run_id,)).fetchone():
+                                    existing_id = run_id
+                                else:
+                                    if run_dir.is_symlink():
+                                        raise OfflineTraceError(
+                                            "离线运行目录是符号链接：拒绝")
+                                    shutil.rmtree(run_dir)
+                            if existing_id is None:
+                                os.replace(staging, run_dir)
+                                renamed = True
+                                columns = [
+                                    "id", "run_key", "task_id",
+                                    "task_version", "batch_id", "plan_id",
+                                    "candidate_key", "source_fingerprint",
+                                    "snapshot_hash", "destination_json",
+                                    "reference_version", "reference_sha256",
+                                    "reference_relative_path", "status",
+                                    "kind", "content_hash",
+                                    "business_identity", "records_count",
+                                    "report_sha256", "report_relative_path",
+                                    "manifest_sha256",
+                                    "directory_relative_path", "issues_json",
+                                    "layout_json", "boundary_before_json",
+                                    "boundary_after_json", "state_unchanged",
+                                    "task_status_before", "task_status_after",
+                                    "execution_hold_before",
+                                    "execution_hold_after", "error",
+                                    "created_by", "created_at",
+                                ]
+                                values = [
+                                    run_id, run_key, execution.task_id,
+                                    execution.task_version,
+                                    manifest["batch_id"], manifest["plan_id"],
+                                    manifest["candidate_key"],
+                                    manifest["source_fingerprint"],
+                                    snapshot_hash,
+                                    json.dumps(execution.destination,
+                                               ensure_ascii=False,
+                                               default=str),
+                                    execution.reference_version,
+                                    execution.reference_sha,
+                                    "references.json", execution.status,
+                                    truth["kind"], truth["content_hash"],
+                                    truth["business_identity"],
+                                    truth["records_count"], report_sha,
+                                    "offline_report.json", manifest_sha,
+                                    directory_relative,
+                                    json.dumps(execution.issues,
+                                               ensure_ascii=False,
+                                               default=str),
+                                    json.dumps(execution.layout,
+                                               ensure_ascii=False,
+                                               default=str),
+                                    json.dumps(execution.boundary_before,
+                                               ensure_ascii=False,
+                                               sort_keys=True),
+                                    json.dumps(execution.boundary_after,
+                                               ensure_ascii=False,
+                                               sort_keys=True),
+                                    1 if execution.report.get(
+                                        "state_unchanged") else 0,
+                                    (execution.report.get(
+                                        "task_state_before") or {}).get(
+                                            "status"),
+                                    (execution.report.get(
+                                        "task_state_after") or {}).get(
+                                            "status"),
+                                    1 if (execution.report.get(
+                                        "task_state_before") or {}).get(
+                                            "execution_hold") else 0,
+                                    1 if (execution.report.get(
+                                        "task_state_after") or {}).get(
+                                            "execution_hold") else 0,
+                                    execution.report.get("error"),
+                                    execution.actor, now,
+                                ]
+                                conn.execute(
+                                    "INSERT INTO offline_trace_runs ("
+                                    + ", ".join(columns) + ") VALUES ("
+                                    + ", ".join("?" for _ in columns) + ")",
+                                    values)
+                                for item in stored_artifacts:
+                                    conn.execute(
+                                        "INSERT INTO offline_trace_artifacts ("
+                                        "run_id, artifact_key, filename,"
+                                        " relative_path, sha256, size_bytes,"
+                                        " template_key, template_sha256,"
+                                        " template_verified, template_error)"
+                                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                        (run_id, item["key"], item["filename"],
+                                         item["relative_path"], item["sha256"],
+                                         item["size_bytes"],
+                                         item["template_key"],
+                                         item["template_sha256"],
+                                         item["template_verified"],
+                                         item["template_error"]))
+                                for item in execution.provenance:
+                                    conn.execute(
+                                        "INSERT INTO offline_trace_provenance ("
+                                        "run_id, record_key, field, value_json,"
+                                        " source_kind, source_ref_json, mail_id,"
+                                        " row_index, created_at)"
+                                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                        (run_id, item.get("record_key"),
+                                         item.get("field"),
+                                         json.dumps(item.get("value"),
+                                                    ensure_ascii=False,
+                                                    default=str),
+                                         item.get("source_kind"),
+                                         json.dumps(item.get("source_ref"),
+                                                    ensure_ascii=False,
+                                                    default=str),
+                                         item.get("mail_id"),
+                                         item.get("row_index"), now))
+                    if existing_id is not None:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        return _existing_verified(
+                            registry._verified_existing(
+                                str(existing_id), execution.task_id,
+                                execution.task_version))
+                except Exception:
+                    if renamed:
+                        try:
+                            row = self.db.fetchone(
+                                "SELECT 1 FROM offline_trace_runs WHERE id = ?",
+                                (run_id,))
+                            if row is None:
+                                shutil.rmtree(run_dir, ignore_errors=True)
+                        except Exception:
+                            pass
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+                return registry._verified_existing(
+                    run_id, execution.task_id, execution.task_version)
+
+            registered = _publish_actual()
             report["trace_registration"] = {
                 "run_id": registered["id"],
                 "status": registered["status"],

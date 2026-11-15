@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from cater.app.application import AppService
 from cater.app.batch_destinations import BatchDestinationService
 from cater.app.batch_offline import BatchOfflineRunner
+from cater.app.errors import ValidationError
 from cater.app.engine import CoreProcessEngine, CoreUnavailable
 from cater.app.mail.simulator import SimulatorMailGateway
 from cater.app.offline_trace import OfflineTraceError
@@ -540,63 +541,47 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     assert "trace_registration" not in plain
     assert len(service.offline_trace.list_runs(task_id, 1)) == 1
 
-    # A failed run is still registered honestly (no artifacts). Replaying the
-    # server-owned execution token is idempotent and does not duplicate rows.
-    class _RecordingRunner(BatchOfflineRunner):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.capabilities = []
+    # A failed run is still registered honestly (no artifacts). The core
+    # failure injection is an internal subclass for negative coverage, not a
+    # public constructor/factory authority.
+    class _FailingRunner(BatchOfflineRunner):
+        def _engine_process_job(self):
+            def _fail(_request):
+                raise RuntimeError("synthetic browser-flow failure")
+            return _fail
 
-        def _execution_capability(self, **kwargs):
-            cap = super()._execution_capability(**kwargs)
-            self.capabilities.append(cap)
-            return cap
-
-    def _fail(_request):
-        raise RuntimeError("synthetic browser-flow failure")
-
-    failed_runner = _RecordingRunner(config, process_job=_fail)
+    failed_runner = _FailingRunner(config)
     try:
         failed_report = failed_runner.run_task(
             task_id, tmp_path / "offline-failed", actor="tester",
             register_trace=True)
-        assert failed_report["status"] == "failed"
-        failed_run_id = failed_report["trace_registration"]["run_id"]
-        rows_before_replay = service.db.scalar(
-            "SELECT COUNT(*) FROM offline_trace_runs")
-        replay = failed_runner.trace_registry.publish(
-            failed_runner.capabilities[-1])
     finally:
         failed_runner.close()
-    assert replay["id"] == failed_run_id
-    assert replay["integrity_ok"] is True
-    assert service.db.scalar(
-        "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
+    assert failed_report["status"] == "failed"
+    failed_run = service.offline_trace.get_run(
+        failed_report["trace_registration"]["run_id"],
+        task_id=task_id, version=1)
+    assert failed_run["integrity_ok"] is True
 
-    # A second server-owned context for the same semantic run reuses the
-    # existing catalog row (no duplicate publication).
-    failed_bytes = (Path(tmp_path / "offline-failed")
-                    / "offline_report.json").read_bytes()
-    cap_runner = BatchOfflineRunner(config)
+    # An injected callback is compatible for non-register runs but must be
+    # refused before output/callback/catalog for register_trace=True.
+    callback_calls = []
+
+    def _callback(_request):
+        callback_calls.append(1)
+        raise RuntimeError("must not be called")
+
+    callback_runner = BatchOfflineRunner(config, process_job=_callback)
+    callback_output = tmp_path / "callback-refused"
     try:
-        duplicate_cap = cap_runner._execution_capability(
-            task_id=task_id, task_version=1, report=failed_report,
-            report_bytes=failed_bytes, normalized=None,
-            output_dir=Path(tmp_path / "offline-failed"),
-            reference_payload=service.references.core_references(),
-            reference_version=service.references.reference_version(),
-            destination=service.offline_trace.destination(task_id),
-            boundary_before=service.offline_trace.boundary(task_id),
-            boundary_after=service.offline_trace.boundary(task_id),
-            actor="tester")
-        duplicate = cap_runner.trace_registry.publish(duplicate_cap)
+        with pytest.raises(ValidationError):
+            callback_runner.run_task(
+                "any-task-id", callback_output, actor="tester",
+                register_trace=True)
     finally:
-        cap_runner.close()
-    assert duplicate["id"] == failed_run_id
-    assert service.db.scalar(
-        "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
-    catalog = service.offline_trace._catalog_root()
-    assert not list(catalog.glob(".staging-*"))
+        callback_runner.close()
+    assert callback_calls == []
+    assert not callback_output.exists()
 
     # A changed report is rejected by the real runner before publication.
     class _BadReportRunner(BatchOfflineRunner):
@@ -616,98 +601,6 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
         bad_runner.close()
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == run_rows
-
-    # Crash/retry shape: an orphan run directory with no catalog row is
-    # removed under the serializing transaction and the retry publishes once.
-    def _fail_orphan(_request):
-        raise RuntimeError("synthetic orphan run")
-
-    orphan_runner = BatchOfflineRunner(config, process_job=_fail_orphan)
-    try:
-        orphan_report = orphan_runner.run_task(
-            task_id, tmp_path / "offline-orphan-source", actor="tester")
-    finally:
-        orphan_runner.close()
-    orphan_bytes = (Path(tmp_path / "offline-orphan-source")
-                    / "offline_report.json").read_bytes()
-    orphan_cap_runner = BatchOfflineRunner(config)
-    try:
-        orphan_cap = orphan_cap_runner._execution_capability(
-            task_id=task_id, task_version=1, report=orphan_report,
-            report_bytes=orphan_bytes, normalized=None,
-            output_dir=Path(tmp_path / "offline-orphan-source"),
-            reference_payload=service.references.core_references(),
-            reference_version=service.references.reference_version(),
-            destination=service.offline_trace.destination(task_id),
-            boundary_before=service.offline_trace.boundary(task_id),
-            boundary_after=service.offline_trace.boundary(task_id),
-            actor="tester")
-        orphan_execution = orphan_cap_runner.trace_registry._validate_capability(
-            orphan_cap)
-        orphan_id = orphan_execution.run_id
-        orphan_dir = orphan_cap_runner.trace_registry._run_dir(orphan_id)
-        orphan_dir.mkdir(parents=True, exist_ok=True)
-        (orphan_dir / "orphan.txt").write_text(
-            "incomplete", encoding="utf-8")
-        orphan = orphan_cap_runner.trace_registry.publish(orphan_cap)
-    finally:
-        orphan_cap_runner.close()
-    assert orphan["id"] == orphan_id
-    assert orphan["integrity_ok"] is True
-    assert not (orphan_dir / "orphan.txt").exists()
-    assert (orphan_dir / "manifest.json").is_file()
-
-    # Two concurrent server-owned contexts for the same run serialize on the
-    # catalog transaction: one publishes, the other verifies/reuses it.
-    concurrent_runner = BatchOfflineRunner(config, process_job=_fail_orphan)
-    try:
-        concurrent_report = concurrent_runner.run_task(
-            task_id, tmp_path / "offline-concurrent-source", actor="tester")
-    finally:
-        concurrent_runner.close()
-    concurrent_bytes = (Path(tmp_path / "offline-concurrent-source")
-                        / "offline_report.json").read_bytes()
-    import concurrent.futures
-    import threading
-
-    concurrent_cap_runner = BatchOfflineRunner(config)
-    try:
-        capabilities = [
-            concurrent_cap_runner._execution_capability(
-                task_id=task_id, task_version=1,
-                report=concurrent_report, report_bytes=concurrent_bytes,
-                normalized=None,
-                output_dir=Path(tmp_path / "offline-concurrent-source"),
-                reference_payload=service.references.core_references(),
-                reference_version=service.references.reference_version(),
-                destination=service.offline_trace.destination(task_id),
-                boundary_before=service.offline_trace.boundary(task_id),
-                boundary_after=service.offline_trace.boundary(task_id),
-                actor="tester")
-            for _ in range(2)
-        ]
-        barrier = threading.Barrier(2)
-
-        def _publish(registry, capability):
-            barrier.wait(timeout=5)
-            return registry.publish(capability)
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [
-                pool.submit(_publish, concurrent_cap_runner.trace_registry,
-                            capability)
-                for capability in capabilities
-            ]
-            concurrent_results = [future.result(timeout=10)
-                                for future in futures]
-    finally:
-        concurrent_cap_runner.close()
-    assert concurrent_results[0]["id"] == concurrent_results[1]["id"]
-    assert all(item["integrity_ok"] is True
-               for item in concurrent_results)
-    assert service.db.scalar(
-        "SELECT COUNT(*) FROM offline_trace_runs WHERE id = ?",
-        (concurrent_results[0]["id"],)) == 1
 
     # A source artifact changed after the validated run is rejected at the
     # final publication boundary, with zero catalog rows.
@@ -1222,7 +1115,15 @@ def test_clear_test_data_restores_files_when_db_transaction_fails(tmp_path):
 # V2-E — no registry rich-payload factory; only runner capability publishes
 # ---------------------------------------------------------------------------
 def test_registry_has_no_public_payload_minting_primitive(service):
+    from cater.app import offline_trace
+    from cater.app.batch_offline import BatchOfflineRunner
+
     assert not hasattr(service.offline_trace, "_begin_execution")
+    assert not hasattr(service.offline_trace, "_open_runner_session")
+    assert not hasattr(service.offline_trace, "publish")
+    assert not hasattr(service.offline_trace, "_validate_capability")
+    assert not hasattr(offline_trace, "_RunnerExecution")
+    assert not hasattr(BatchOfflineRunner, "_execution_capability")
     with pytest.raises(Exception):
         service.offline_trace.publish(object())
     with pytest.raises(Exception):

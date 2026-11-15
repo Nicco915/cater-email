@@ -150,17 +150,23 @@ partial。验证只证明响应产物符合执行时固定契约，不反推历�
   重算 sha256 与登记值比对。
 - 页面不展示 `.env`、凭据、lease token；作业输入/结果在入库前已做
   服务端脱敏，展示层再做一次有界/脱敏处理。
-- 离线运行登记不是公开导入原语：`BatchOfflineRunner` 构造自己的 opaque
-  runner capability（私有 session + 本次实际 task/version/plan/candidate/
-  snapshot/report/reference/destination/response）；registry **没有**接受
-  调用方 rich payload 的 `_begin_execution`/工厂，只消费 runner session
-  授权的 capability。发布时在串行化 SQLite 事务内再次复核
+- 离线运行登记不是公开导入原语，也没有 registry/runner 的 capability、
+  session、`_RunnerExecution`、`_validate_capability`、`publish` 或
+  `_execution_capability` 工厂。唯一普通入口是
+  `BatchOfflineRunner.run_task(task_id, output_dir, register_trace=True)`：
+  runner 自己构造请求、调用真实 `CoreProcessEngine`、验证响应/产物/模板、
+  写报告后，才在**同一方法内的局部 registrar 闭包**中发布；闭包捕获本次
+  request/response/report/reference/destination/boundary 真实局部值，不接受
+  任何外部 fact，也不暴露为实例/模块可调用符号。registry 只保留只读
+  boundary/destination/get_run/verify 辅助。发布时在串行化 SQLite 事务内再次复核
   task/version/hold/plan/candidate/snapshot/destination/reference、
   输出源文件哈希和 task/output/outbox/mail **行内容摘要**，而不是只比
   COUNT(*)。复制期间或注册前发生变化则零 catalog 行发布，且不回写/恢复
   已被外部改变的状态。
-- registry capability 校验由 runner 私有 session 授权；直接在普通 in-process
-  API 提交伪造 provenance/response 不构成受支持路径。
+- 普通 in-process API 没有可传入 provenance/response/report/boundary 的
+  发布符号；`run_task(register_trace=True)` 也不接受 `process_job` callback
+  （在创建输出/调用 core 前拒绝）。任意内存反射/源码 monkeypatch 不属于
+  该威胁模型；测试内的私有 core 注入只作为负例标注。
 - 每个 attempt 使用独立暂存目录，最终原子 rename 到
   `runtime/offline-runs/<run_id>/`；已存在行必须复核通过才复用，损坏
   行不会被当作成功；无 catalog 行的崩溃残留目录在写事务内清理。catalog
@@ -195,7 +201,7 @@ partial。验证只证明响应产物符合执行时固定契约，不反推历�
 | 任务文件保留期 `task_file_retention_days` | 只清理终态（COMPLETED/CANCELLED）且早于保留期的 `runtime/tasks/<task>` 目录，DB 行保留；之后 artifact 文件/来源副本/`references.json` 可能不可读，追溯显示“文件缺失/部分”，但字段来源与登记哈希仍可核对。 |
 | `runtime/offline-runs/<run_id>/` | 显式 `--register-trace` 的独立离线运行目录（产物、references.json、offline_report.json、manifest.json）。删除/改动任一文件会使该运行不可信/拒绝读取；DB 目录行仍保留登记哈希。目录不由默认离线命令创建。 |
 | 永久清理任务文件（回收站、显式确认） | 删除该任务所有 runtime 文件（含输出、输入副本、reference/request 快照），DB 摘要（task/versions/events/provenance/artifacts 行）保留；追溯仍能显示登记值与哈希，但无法再打开产物/来源字节。 |
-| 测试数据清空（仅测试身份、二次确认、先备份） | 支持的非批次运行：将任务/邮件/`offline-runs` 文件移入可恢复隔离区，DB 事务提交后才丢弃隔离区；DB/约束失败会恢复文件，不覆盖并发新文件。存在 `batch_tasks`（已确认批次）时在**任何文件改动前 preflight 拒绝**，因为不可变批次历史不在删除范围；因此不会出现文件已删而 FK 失败的部分删除。**当前实现不删除 batch/`mapping_*`/`model_*`/`source_reviews`/`rule_*` 表**，生产 runtime 不应依赖该操作做归档。 |
+| 测试数据清空（仅测试身份、二次确认、先备份） | 支持的非批次运行：任务/邮件/`offline-runs` 文件先进入可恢复隔离区，DB 事务提交后才丢弃；移动中途失败或 DB/约束失败时集中回滚，全部恢复则删除隔离区，任何未恢复/并发冲突则**保留整个隔离区与 recovery-manifest.json**（原路径→保留路径/hash），DB 不变并返回可操作恢复路径。存在 `batch_tasks`（已确认批次）时在**任何文件改动前 preflight 拒绝**。**当前实现不删除 batch/`mapping_*`/`model_*`/`source_reviews`/`rule_*` 表**，生产 runtime 不应依赖该操作做归档。 |
 | 日志保留期 `retention_days` | 仅删除 JSONL 日志文件；不影响 DB/快照追溯。日志中也不保存完整正文/凭据。 |
 | 参考机型库编辑 | 任务版本若已保存 `references.json`，追溯显示该版本快照；P4 之前/未保存快照的版本只能显示当前参考值并明确“无历史快照”，不冒充历史。 |
 | 快照目录 | 已确认快照目录永不覆盖；未被引用的失败发布目录由既有 sweep 清理。清理快照/批次资产会使 batch 任务无法再证明映射/来源，即使 DB 行仍在。 |
