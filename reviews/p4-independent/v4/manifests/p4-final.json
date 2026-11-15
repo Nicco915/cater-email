@@ -1,0 +1,144 @@
+{
+  "schema_version": 3,
+  "profile": "p4-final-948f86f-v4",
+  "import_module": "cater.app.application",
+  "probes": [
+    {
+      "id": "V4-00",
+      "script": "../probe_00_tests.py",
+      "required_checks": [
+        "targeted_selected_files_exit_zero",
+        "targeted_selected_files_pass",
+        "app_suite_exit_zero",
+        "app_suite_no_failures",
+        "config_suite_exit_zero",
+        "config_suite_pass",
+        "skipped_tests_have_recorded_reasons",
+        "imports_are_from_selected_checkout"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-01",
+      "script": "../probe_01_f1_f3.py",
+      "required_checks": [
+        "new_duplicate_row_identity_exact",
+        "legacy_duplicate_no_500",
+        "legacy_duplicate_honest_partial",
+        "legacy_unique_control_honest",
+        "version_record_binds_historical",
+        "old_callers_omitting_version_compatible",
+        "version_web_binds_and_refuses",
+        "cross_version_refusal_no_data_leak"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-02",
+      "script": "../probe_02_inputs.py",
+      "required_checks": [
+        "net_inputs_structured_values_and_cells",
+        "so_normalization_and_mail_raw",
+        "so_structured_input_resolved",
+        "reference_exact_row_value_and_v_prefix_snapshot",
+        "tampered_reference_not_complete_or_current_fallback",
+        "merged_sources_structured",
+        "record_view_expands_structured_inputs",
+        "wrong_input_value_not_complete",
+        "wrong_unit_not_complete",
+        "blank_input_not_complete",
+        "wrong_ref_not_complete",
+        "wrong_mail_field_not_complete",
+        "tampered_mail_not_complete",
+        "missing_mail_not_complete",
+        "formula_without_cache_not_proof",
+        "allocated_final_inputs_arithmetic"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-03",
+      "script": "../probe_03_scope.py",
+      "required_checks": [
+        "f5_absent_field_is_na_not_mismatch",
+        "f5_cell_views_both_workbooks",
+        "f6_issue_evidence_candidate_scoped",
+        "f6_page_shows_own_origin",
+        "f6_review_page_links_candidate_scoped"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-04",
+      "script": "../probe_04_template.py",
+      "required_checks": [
+        "real_output_template_verified",
+        "adversarial_labels_unverified_no_false_claim",
+        "history_current_template_change_not_false_corruption",
+        "artifact_tamper_still_untrusted"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-05",
+      "script": "../probe_05_preview.py",
+      "required_checks": [
+        "preview_projects_real_values",
+        "preview_zero_write",
+        "preview_page_before_after_no_adopt",
+        "stale_proposal_not_projected",
+        "duplicate_rows_refused_not_fabricated"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-06",
+      "script": "../probe_06_e2e.py",
+      "required_checks": [
+        "public_import_analyze_preview_stage_confirm",
+        "cli_destination_confirmed",
+        "offline_register_trace_supported_and_isolated",
+        "catalog_and_retained_bytes_bound",
+        "ui_labels_offline_unreleased_no_download",
+        "artifact_and_record_trace_complete_chain",
+        "default_cli_no_registration"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-07",
+      "script": "../probe_07_authority.py",
+      "required_checks": [
+        "positive_cli_registration_verified",
+        "same_key_changed_truth_rejected",
+        "no_public_payload_minting",
+        "session_dataclass_forgery_rejected",
+        "runner_factory_forgery_rejected",
+        "same_token_altered_rejected",
+        "changed_inputs_zero_publication",
+        "corrupt_replay_refused",
+        "symlink_escapes_refused"
+      ],
+      "required_cases": []
+    },
+    {
+      "id": "V4-08",
+      "script": "../probe_08_clear_controls.py",
+      "required_checks": [
+        "pages_do_not_pump",
+        "off_refused_zero_side_effects",
+        "shadow_stage_refused_zero_side_effects",
+        "csrf_origin_host_cross_ticket",
+        "model_text_escaped",
+        "rule_enablement_separate",
+        "missing_artifact_honest",
+        "clear_batch_dependency_preflight_before_files",
+        "clear_nonbatch_success",
+        "clear_db_failure_restores_originals",
+        "clear_quarantine_restore_failure_preserves_originals",
+        "clear_symlink_refused_without_deletion"
+      ],
+      "required_cases": []
+    }
+  ]
+}

@@ -1,0 +1,320 @@
+{
+  "tool": "P4 audit v3",
+  "generated_at": "2026-11-15T13:50:13+00:00",
+  "candidate": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+  "expected_head": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+  "branch": "Nicco915/cater-ai-p4",
+  "profile": "p4-final-948f86f-v4",
+  "manifest_path": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit/reviews/p4-independent/v4/manifests/p4-final.json",
+  "manifest_sha256": "3066bf8593f5c4db8b6908cc74218fa2d89ead2018638f30583f21f92a51235f",
+  "mode": "strict",
+  "diagnostic": false,
+  "diagnostic_scoped_pass": false,
+  "acceptance_complete": false,
+  "gate_pass": false,
+  "exit_code": 1,
+  "coverage": {
+    "required_probes": [
+      "V4-00",
+      "V4-01",
+      "V4-02",
+      "V4-03",
+      "V4-04",
+      "V4-05",
+      "V4-06",
+      "V4-07",
+      "V4-08"
+    ],
+    "selected_probes": [
+      "V4-00",
+      "V4-01",
+      "V4-02",
+      "V4-03",
+      "V4-04",
+      "V4-05",
+      "V4-06",
+      "V4-07",
+      "V4-08"
+    ],
+    "executed_probes": [
+      "V4-00",
+      "V4-01",
+      "V4-02",
+      "V4-03",
+      "V4-04",
+      "V4-05",
+      "V4-06",
+      "V4-07",
+      "V4-08"
+    ],
+    "missing_probes": [],
+    "required_checks": 74,
+    "observed_checks": 37,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "full_selection": true,
+    "complete_required_coverage": false
+  },
+  "judge_selfcheck": {
+    "ok": true,
+    "cases": {
+      "ok": {
+        "expected": "PASS",
+        "actual": "PASS",
+        "ok": true
+      },
+      "nonzero_valid_payload": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "missing_check": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "false_check": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "partial_cases": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "wrong_probe": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "reject_plus_unauthorized_write": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "reject_missing_no_write": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      }
+    }
+  },
+  "binding_before": {
+    "head": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+    "branch": "Nicco915/cater-ai-p4",
+    "tracked_status": "",
+    "src_tree_sha256": "ecb7dfb1a9479c8c294e91217a6f07f21b774224a43d1b8f16b4c1a55bf1f4f3",
+    "tests_tree_sha256": "cd4b2c47eeb771733dac3216e716f1b08c5565eb42a14afdfc43bb9ea91d87d6",
+    "import_module": "cater.app.application",
+    "import_exit": 0,
+    "import_file": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src/cater/app/application.py",
+    "import_ok": true,
+    "captured_at": "2026-11-15T13:48:53+00:00"
+  },
+  "binding_after": {
+    "head": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+    "branch": "Nicco915/cater-ai-p4",
+    "tracked_status": "",
+    "src_tree_sha256": "ecb7dfb1a9479c8c294e91217a6f07f21b774224a43d1b8f16b4c1a55bf1f4f3",
+    "tests_tree_sha256": "cd4b2c47eeb771733dac3216e716f1b08c5565eb42a14afdfc43bb9ea91d87d6",
+    "import_module": "cater.app.application",
+    "import_exit": 0,
+    "import_file": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src/cater/app/application.py",
+    "import_ok": true,
+    "captured_at": "2026-11-15T13:50:13+00:00"
+  },
+  "binding_errors_final": [],
+  "target_error": null,
+  "probes": [
+    {
+      "probe": "V4-00",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "a43b59a68bc2513a5d5f9de37c491266461fc32ab9fe6b0a0eef856b62b18816",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 8,
+        "observed_checks": 8,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-01",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "4c1ec4191c5fffe2857e0343c87fade30bdc8967ac24e3d28033c5ed62c3ea7e",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 8,
+        "observed_checks": 8,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-02",
+      "verdict": "FAIL",
+      "reasons": [
+        "child exit code 1 is not success (0); a PASS payload cannot override a failed child"
+      ],
+      "raw_sha256": "8a860e7adb7b46b0e7a87230b19e0694a1e9cf94112ecdcbbb2d1c506017c18d",
+      "child_exit": 1,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 16,
+        "observed_checks": 0,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": false
+      }
+    },
+    {
+      "probe": "V4-03",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "484d12e88b46c0a6a2f98413fa872122a3703e7c7d842517c955a55cd4ed6622",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 5,
+        "observed_checks": 5,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-04",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "0dc39ba1410377ccb927acd5da7db2390175977adf21ce38d6fb7668f2d3eb67",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 4,
+        "observed_checks": 4,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-05",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "b45f57cac7820444374e201d202343f6372fe62b066b6605a9a189cc212063e9",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 5,
+        "observed_checks": 5,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-06",
+      "verdict": "PASS",
+      "reasons": [],
+      "raw_sha256": "7551e618bd9252d49c431d9c68393cc5b6a02adc1e8f93a61bbe14edf04e65f2",
+      "child_exit": 0,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 7,
+        "observed_checks": 7,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": true
+      }
+    },
+    {
+      "probe": "V4-07",
+      "verdict": "FAIL",
+      "reasons": [
+        "child exit code 1 is not success (0); a PASS payload cannot override a failed child"
+      ],
+      "raw_sha256": "7593e3b0348148f234e76bfebc65d8b98d815bebd3d39a1707490946f9fa7362",
+      "child_exit": 1,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 9,
+        "observed_checks": 0,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": false
+      }
+    },
+    {
+      "probe": "V4-08",
+      "verdict": "FAIL",
+      "reasons": [
+        "child exit code 1 is not success (0); a PASS payload cannot override a failed child"
+      ],
+      "raw_sha256": "7a8ceda6dd6e62ee5873066835c7f9f4ee9147dfd194d4534efd59e48e21f9de",
+      "child_exit": 1,
+      "child_timed_out": false,
+      "coverage": {
+        "required_checks": 12,
+        "observed_checks": 0,
+        "required_cases": 0,
+        "observed_cases": 0,
+        "complete_required_coverage": false
+      }
+    }
+  ],
+  "raw_integrity": [
+    {
+      "probe": "V4-00",
+      "sha256": "a43b59a68bc2513a5d5f9de37c491266461fc32ab9fe6b0a0eef856b62b18816",
+      "error": null
+    },
+    {
+      "probe": "V4-01",
+      "sha256": "4c1ec4191c5fffe2857e0343c87fade30bdc8967ac24e3d28033c5ed62c3ea7e",
+      "error": null
+    },
+    {
+      "probe": "V4-02",
+      "sha256": "8a860e7adb7b46b0e7a87230b19e0694a1e9cf94112ecdcbbb2d1c506017c18d",
+      "error": null
+    },
+    {
+      "probe": "V4-03",
+      "sha256": "484d12e88b46c0a6a2f98413fa872122a3703e7c7d842517c955a55cd4ed6622",
+      "error": null
+    },
+    {
+      "probe": "V4-04",
+      "sha256": "0dc39ba1410377ccb927acd5da7db2390175977adf21ce38d6fb7668f2d3eb67",
+      "error": null
+    },
+    {
+      "probe": "V4-05",
+      "sha256": "b45f57cac7820444374e201d202343f6372fe62b066b6605a9a189cc212063e9",
+      "error": null
+    },
+    {
+      "probe": "V4-06",
+      "sha256": "7551e618bd9252d49c431d9c68393cc5b6a02adc1e8f93a61bbe14edf04e65f2",
+      "error": null
+    },
+    {
+      "probe": "V4-07",
+      "sha256": "7593e3b0348148f234e76bfebc65d8b98d815bebd3d39a1707490946f9fa7362",
+      "error": null
+    },
+    {
+      "probe": "V4-08",
+      "sha256": "7a8ceda6dd6e62ee5873066835c7f9f4ee9147dfd194d4534efd59e48e21f9de",
+      "error": null
+    }
+  ]
+}

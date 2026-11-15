@@ -1,0 +1,41 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V4-05",
+    "expected_checks": [
+      "preview_projects_real_values",
+      "preview_zero_write",
+      "preview_page_before_after_no_adopt",
+      "stale_proposal_not_projected",
+      "duplicate_rows_refused_not_fabricated"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "duplicate_rows_refused_not_fabricated",
+      "preview_page_before_after_no_adopt",
+      "preview_projects_real_values",
+      "preview_zero_write",
+      "stale_proposal_not_projected"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 5,
+    "observed_checks": 5,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V4-05",
+  "raw_sha256": "b45f57cac7820444374e201d202343f6372fe62b066b6605a9a189cc212063e9"
+}

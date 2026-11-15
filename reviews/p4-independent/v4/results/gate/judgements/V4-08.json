@@ -1,0 +1,44 @@
+{
+  "verdict": "FAIL",
+  "reasons": [
+    "child exit code 1 is not success (0); a PASS payload cannot override a failed child"
+  ],
+  "evidence": {
+    "probe": "V4-08",
+    "expected_checks": [
+      "pages_do_not_pump",
+      "off_refused_zero_side_effects",
+      "shadow_stage_refused_zero_side_effects",
+      "csrf_origin_host_cross_ticket",
+      "model_text_escaped",
+      "rule_enablement_separate",
+      "missing_artifact_honest",
+      "clear_batch_dependency_preflight_before_files",
+      "clear_nonbatch_success",
+      "clear_db_failure_restores_originals",
+      "clear_quarantine_restore_failure_preserves_originals",
+      "clear_symlink_refused_without_deletion"
+    ],
+    "expected_cases": [],
+    "child_exit": 1,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 12,
+    "observed_checks": 0,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": false
+  },
+  "child_exit": 1,
+  "child_timed_out": false,
+  "probe": "V4-08",
+  "raw_sha256": "7a8ceda6dd6e62ee5873066835c7f9f4ee9147dfd194d4534efd59e48e21f9de"
+}

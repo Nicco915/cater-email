@@ -125,7 +125,11 @@ def _result(verdict: str, reasons: list[str], evidence: dict) -> dict:
             "required_cases": len(evidence["expected_cases"]),
             "observed_cases": len(evidence["observed_cases"]),
             "complete_required_coverage": (
-                not evidence["missing_checks"]
+                evidence["child_exit"] == 0
+                and not evidence["child_timed_out"]
+                and not evidence["parse_error"]
+                and bool(evidence["observed_checks"])
+                and not evidence["missing_checks"]
                 and not evidence["missing_cases"]),
         },
         "child_exit": evidence["child_exit"],
@@ -164,6 +168,20 @@ def selfcheck_judge() -> dict:
     }
     results = {}
     ok = True
+    # A failed/timed-out/invalid child has no observed coverage and must not
+    # be reported as complete merely because no key was missing.
+    for label, proc in (
+            ("nonzero", {"exit": 7, "timed_out": False,
+                         "parse_error": None}),
+            ("timeout", {"exit": None, "timed_out": True,
+                         "parse_error": None}),
+            ("invalid", {"exit": 0, "timed_out": False,
+                         "parse_error": "empty stdout"})):
+        judged = judge_payload(
+            {"probe": "S", "checks": {"a": True}, "cases": {}},
+            expected(["a"], []), proc)
+        if judged["coverage"]["complete_required_coverage"] is not False:
+            ok = False
     for name, (payload, exp, exit_code, want) in cases.items():
         got = judge_payload(payload, exp, {"exit": exit_code,
                                            "timed_out": False,

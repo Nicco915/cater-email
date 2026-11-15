@@ -1,0 +1,80 @@
+{
+  "fixture": "synthetic SQLite/core outputs; no coordinator/runtime, credentials, commercial mail or network",
+  "captured_at": "2026-11-15T13:48:34+00:00",
+  "servers": {
+    "main": "http://127.0.0.1:8996",
+    "rollback": "http://127.0.0.1:8997"
+  },
+  "scenarios": {
+    "e2e_record": {
+      "url": "/tasks/task_7526f34497ee5ee735692857/trace?version=1&run_id=offrun_3b32a1a5574032488a51bbf3&record_key=SYN-P001&field=unit_price",
+      "complete_chain": true,
+      "template_verified": true,
+      "has_snapshot": true,
+      "no_audit_columns": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/e2e-record.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/e2e-record-full.png"
+    },
+    "e2e_cell": {
+      "url": "/tasks/task_7526f34497ee5ee735692857/trace?version=1&run_id=offrun_3b32a1a5574032488a51bbf3&artifact=artifact_1&cell=B6",
+      "complete_chain": true,
+      "cell": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/e2e-cell.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/e2e-cell-full.png"
+    },
+    "machine_wrong_unit": {
+      "url": "/tasks/task_2af37d2126824a2f571e6de7/trace?record_key=FAKE001&field=unit_net_weight",
+      "label": true,
+      "wrong_unit_visible": true,
+      "structured_inputs": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/machine-unit-wrong.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/machine-unit-wrong-full.png"
+    },
+    "machine_missing_mail": {
+      "url": "/tasks/task_2af37d2126824a2f571e6de7/trace?record_key=FAKE001&field=so",
+      "label": true,
+      "missing_reason": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/machine-mail-missing.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/machine-mail-missing-full.png"
+    },
+    "template_drift": {
+      "url": "/tasks/task_efdddcc7a259740ac24b9887/trace?artifact_id=3&cell=B6",
+      "label": true,
+      "drift_message": true,
+      "not_untrusted": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/template-drift.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/template-drift-full.png"
+    },
+    "artifact_tamper": {
+      "url": "/tasks/task_b9d21d6723f78f14b378fd96/trace?artifact_id=4&cell=B6",
+      "label": true,
+      "hash_message": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/artifact-tamper.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/artifact-tamper-full.png"
+    },
+    "batch_clear_preflight": {
+      "url": "http://127.0.0.1:8996/health",
+      "message": true,
+      "batch_tasks_visible": true,
+      "submit_disabled": true,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/health-batch-preflight-refusal.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/preflight-full.png"
+    },
+    "rollback_message": {
+      "url": "http://127.0.0.1:8997/health",
+      "error_visible": true,
+      "explicit_restore_message": false,
+      "screenshot": "reviews/p4-independent/v4/evidence/browser/health-clear-db-failure.png",
+      "full_screenshot": "reviews/p4-independent/v4/evidence/browser/health-clear-db-failure.png",
+      "component_restore_verified": true,
+      "restore_detail": "tasks=1, field_provenance=14, task/mail files present after browser failure; verified by clear probe and post-browser sqlite/file inspection"
+    }
+  },
+  "page_text_files": {},
+  "notes": [
+    "The wrong-unit page renders the WRONG_UNIT value while still labeling the chain complete; this is the UI consequence of the unit-validation finding.",
+    "The batch preflight page disables the submit button and explains batch_tasks before any file change.",
+    "The forced DB-failure page shows the raw IntegrityError; explicit restoration is verified by the service-level clear probe, not by this text.",
+    "Full-page screenshots were captured with Orca browser; synthetic servers were stopped afterward (ports 8996/8997 refused)."
+  ]
+}
