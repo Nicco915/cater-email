@@ -111,6 +111,20 @@
     "spec": "tasks/p4-audit-tool-review3.md",
     "prompt_request": "8d5cd54e-c8f9-43b1-b1e1-4acc597ee984",
     "prompt_accepted": true,
-    "business_reaudit": false
+    "business_reaudit": false,
+    "source_commits": [
+      "61e0a80",
+      "a29f157",
+      "1aa83a2"
+    ],
+    "worker_done_message": "msg_ddcb3448a91d",
+    "accepted_tool_reliability": true,
+    "coordinator_selfcheck": {
+      "passed": 26,
+      "total": 26,
+      "exit": 0
+    },
+    "main_end": "29fea97520354e9bc24194dc04282c607323b9e1",
+    "integration_map": "p4-audit-integration.json"
   }
 }

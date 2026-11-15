@@ -22,9 +22,9 @@ P4始终未验收/未集成。原86738bb独审513b1db失败历史完整保留。
 
 六项剩余：结构化输入错值仍complete、mail输入未解析、record UI不展开inputs、当前模板变化误判历史untrusted、rich _begin_execution可伪造verified run、clear_test_data先删文件再FK失败导致不一致。真实mapped public E2E/默认vs显式UNRELEASED catalog/hold/outbox及原多项防线已通过，不能覆盖这六项失败。
 
-当前两项DeepSeek并行，均复用原idle终端/树（无新协调者/Run/terminal）：
+当前实施DeepSeek继续返工，独立工具任务已完成，均复用原终端/树（无新协调者/Run/terminal）：
 - 实施返工2 task_198b9059cf9a / ctx_911c9f6c5df1，term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d，/Users/nz/orca/workspaces/cater/cater-ai-p4，base8705e35，任务书tasks/p4-review2.md。全部六项必须修；不能靠扩大清理权限删除不可变batch历史绕FK；来源真实值、runner-owned capability、双UI输入和历史模板语义均需验证。当前ignored文件p4-review2-current-task.md含fresh preamble/旧约束/独审报告。
-- 独立审计工具补强 task_e8d626ac48b0 / ctx_62313dafca35，term_26b90619-222f-44e7-b359-b1d6ec55c423，/Users/nz/orca/workspaces/cater/cater-ai-p4-audit，based2bac21，任务书tasks/p4-audit-tool-review3.md。只改版本化reviews/p4-independent工具/测试：修PASS JSON+child nonzero仍pass、empty/unmatched --only可空门禁pass等缺口；实际子进程/覆盖率/校验测试，保留v1/v2证据，不跑移动候选。ignored文件p4-audit-tool-v3-current-task.md含current IDs。
+- 独立审计工具补强 task_e8d626ac48b0 / ctx_62313dafca35已worker_done（msg_ddcb3448a91d）：source61e0a80/a29f157/1aa83a2，原审计tree/term_26b90619-222f-44e7-b359-b1d6ec55c423保留idle。协调者代码复核+临时合成git26子进程自检26/26PASS/exit0，v3工具可靠性通过；历史v1/v2失败报告与v3工具ONLY已集成main至29fea97，精确6commit映射p4-audit-integration.json。全部变更只在reviews/p4-independent，P4业务src/tests仍未集成。新候选须另行分配v3固定manifest/probes独立门禁，工具自检不构成业务验收。
 
 两短提示均accepted；DSH不支持turn_started观测，不重复提示。后续新候选冻结后再独立复审，工具完成≠P4验收。P5 task_f97cb6249b87仍明确blocked。用户已再次提醒routine提交权限由协调者核对owned文件后allow once，不能改全局权限。GateA/B/C和P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
 

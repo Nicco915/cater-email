@@ -214,3 +214,10 @@ v2复审启动后screenef246a41-d3a4-4eb6-aeea-e00b16d22003证明读取actual870
 用户确认任务继续并手动allow once。消费三条mail：两历史needs-input，正式msg_1c52e0afb5ee交付audit924a61d/d2bac21、5PASS/4FAIL/exit1、6findings。exact两terminal screen证实idle且无权限菜单；主树/原审计source preserved。协调者阅读报告/runner/judge，定向复跑V2-02/04/07/08全部FAIL且六问题完全复现（ignored p4-8705e35-coordinator-v2），无main集成/P5。
 
 基于completed任务历史创建明确follow-ups（不send已完成邮箱/复用旧IDs）：实施task_198b9059cf9a（parent原P4，deps返工1+独审v2）/ctx_911c9f6c5df1，SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d/tree cater-ai-p4/base8705e35；完整tasks/p4-review2.md+旧约束+独审报告在ignored p4-review2-current-task.md，promptaccepted0d9f52f6-fc05-417c-8978-c6e88998eb3b。工具独立task_e8d626ac48b0（parent原audit，deps独审v2）/ctx_62313dafca35，SAME term_26b90619-222f-44e7-b359-b1d6ec55c423/tree cater-ai-p4-audit/based2bac21；tasks/p4-audit-tool-review3.md在ignored p4-audit-tool-v3-current-task.md，promptaccepted8d5cd54e-c8f9-43b1-b1e1-4acc597ee984。两个manualdispatch injectedfalse回执各保存在主树ignored runtime/ai-orchestration/*dispatch-receipt.json。工具仅补强nonzero/覆盖率/实际子进程门禁，不跑正在返工候选；新候选后续另派独立复审。Gate/P3/权限不变，等待Orca正式消息。
+
+
+## 2026-11-15 v3工具正式验收归档，业务继续返工
+
+msg_ddcb3448a91d交付tool-only61e0a80/a29f157/1aa83a2；协调者读runner/judge/selfcheck+report，独立临时fixture复跑26/26/exit0，证据ignored p4-audit-tool-v3-coordinator-selfcheck，未跑moving candidate。审核后精确cherry-pick独审历史/工具6commits，仅reviews/p4-independent变更，source1aa83a2资产与main完全相同；main29fea97，映射p4-audit-integration.json。P4业务代码未合入，P3accepted不变，P5blocked，无push。
+
+随后用户指定check收到实施task_198b9059cf9a/ctx_911c9f6c5df1提交权限：exactscreen核对10个owned文件、diff--checkclean后allowonce，receipt26c3e9cf-cd67-4f68-8193-fbcd89eba482。未执行生产清理/未验收业务。工具worker已正式完成且保留，下一冻结候选再明确fresh复审任务。等待Orca唤醒。

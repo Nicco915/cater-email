@@ -1,0 +1,43 @@
+{
+  "scope": "P4 independent audit tools and historical failed evidence ONLY",
+  "accepted_tool_source": "1aa83a2",
+  "accepted_tool_main": "29fea97520354e9bc24194dc04282c607323b9e1",
+  "commits": [
+    {
+      "source": "513b1db",
+      "main": "b86ec9f3eccafea4eba1e2c3c73b74219eb39e5f"
+    },
+    {
+      "source": "924a61d",
+      "main": "0cf0e5fa9d2a37e0a60d0e84fd2704726545686b"
+    },
+    {
+      "source": "d2bac21",
+      "main": "e616713624f1d5f43ae3f1aa6a34b53fff9c5b69"
+    },
+    {
+      "source": "61e0a80",
+      "main": "9bf07176de869ab88597a5f3194e2b6a6c174cfe"
+    },
+    {
+      "source": "a29f157",
+      "main": "154f3fc8e6837e5c19285723666f9a304c39282f"
+    },
+    {
+      "source": "1aa83a2",
+      "main": "29fea97520354e9bc24194dc04282c607323b9e1"
+    }
+  ],
+  "coordinator_selfcheck": {
+    "cases": 26,
+    "passed": 26,
+    "exit": 0,
+    "evidence": "runtime/ai-orchestration/p4-audit-tool-v3-coordinator-selfcheck/results/selfcheck.json"
+  },
+  "audit_source_matches_main": true,
+  "production_code_changed": false,
+  "p4_business_accepted": false,
+  "business_integrated": false,
+  "p5_status": "blocked",
+  "pushed": false
+}
