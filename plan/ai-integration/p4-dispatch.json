@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "candidate86738bb rejected by independent audit and coordinator reproductions; original-tree rework dispatched",
+  "status": "rework8705e35 delivered; independent v2 dispatched; not accepted/integrated",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -54,7 +54,36 @@
     "base": "86738bb",
     "spec": "tasks/p4-review1.md",
     "prompt_request": "725e0d88-d425-4ad0-9650-d993c3114eb2",
-    "prompt_accepted": true
+    "prompt_accepted": true,
+    "source_end": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+    "commits": [
+      "1115ba3",
+      "809ec14",
+      "e9b5589",
+      "696eb6a",
+      "3ac6d87",
+      "8705e35"
+    ],
+    "worker_done_message": "msg_304eb7029129"
   },
-  "p5_status": "blocked"
+  "p5_status": "blocked",
+  "independent_audit_v2": {
+    "task": "task_20177037e4b4",
+    "dispatch": "ctx_52abf092ff22",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "own_worktree": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit",
+    "candidate_checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+    "candidate": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+    "spec": "tasks/p4-audit-review2.md",
+    "prompt_request": "280b4843-a9b8-4236-a2c7-7be3d2696fb2",
+    "prompt_accepted": true,
+    "launch_observed": true,
+    "last_event": {
+      "kind": "stream_idle_timeout",
+      "message": "msg_stop_8347b74b74e95713e19bd3ec",
+      "dispatch_open": true,
+      "resume_guidance": "msg_4289e736fc74",
+      "resume_observed": false
+    }
+  }
 }

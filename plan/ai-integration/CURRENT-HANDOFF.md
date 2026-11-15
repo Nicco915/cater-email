@@ -18,11 +18,11 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 ## P4最新审核状态（2026-11-15）
 
-实施source86738bb5c6af（原task_dd57d3f2ffa8/ctx_89c637efef79）被独审拒绝，未集成。独审source513b1db（task_b191a6ad094b/ctx_3fd0e3e087d3）已worker_done；报告/合成probes/browser证据在原cater-ai-p4-audit树reviews/p4-independent，原提交完整保留。协调者复跑全部六probe，7FAIL/1BLOCKED/1PASS，ignored runtime/ai-orchestration/p4-86738bb-coordinator-probes/保存。F2确认批次offline无产物追溯链、F1歧义500/F3旧版本错配及其余来源/计算/模板/前后差异等必须修；完整p4-review.md。
+原始实施86738bb被独审513b1db拒绝，协调者全部六probe复跑7FAIL/1BLOCKED/1PASS，原报告/commits/evidence保留。已派原树DeepSeek返工task_01eb3abcf2df/ctx_81e820134108，现msg_304eb7029129正式交付1115ba3/809ec14/e9b5589/696eb6a/3ac6d87/8705e35；exact candidate8705e353f1ae71e99e3db407a001a234c4a714b5，cater-ai-p4树tracked干净，原实施term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d停止等新任务。仍未验收/集成。报告38P4+migration、691app/7+14config、386core/1missingfixture、17合成browser截图；完整商业fixture回归待主树，不能称已通过。
 
-已明确选择P4内补显式opt-in offline/unreleased追溯元数据登记，原CLI默认/正式状态/version/hold/outbox/mail权限不变，独立不可变run scope+严格所有权/原子发布。此为原P4.3范围，无业务/外发权限扩大，不推迟P5或降低验收；全部F1–F10须修，任务书tasks/p4-review1.md。
+F2已采用协调者授权显式`run-batch-offline --register-trace`独立UNRELEASED catalog，原默认CLI/正式状态/version/hold/task_artifacts/outbox/mail权限不变。F1–F10结构化输入/版本/票域/模板/前后差异及设计checkpoint addendum的最终事务/manifest/路径/真实execution context/并发重复守卫均待独审核实，不以实现自报修好验收。完整p4-review.md和tasks/p4-review1.md。
 
-当前实施返工task_01eb3abcf2df / ctx_81e820134108，在SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d、/Users/nz/orca/workspaces/cater/cater-ai-p4、Nicco915/cater-ai-p4、base86738bb；旧dispatch send为dispatch_inactive后创建明确follow-up，parent原P4、依赖P4/独审，未复用已完成IDs/reset。完整新protocol/task/audit报告appendix写worker ignored runtime/ai-orchestration/p4-review1-current-task.md，读文件提示accepted。最新设计checkpoint msg_4cdd316e05e6方向已接受但未验收；协调者代码复核发现最终发布事务/完整metadata manifest/根symlink/真实execution context/并发重复/模板绑定尚需补，msg_55bac0ba3173及tasks/p4-review1.md末尾addendum已给当前dispatch。独审term_26b90619-222f-44e7-b359-b1d6ec55c423保留供后续具体复审，不自行拉新实现树。P5 task_f97cb6249b87已显式blocked：待返工+独审+协调者验收释放。Gate A/B/C/P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
+当前独立复审v2 task_20177037e4b4 / ctx_52abf092ff22，在SAME独审term_26b90619-222f-44e7-b359-b1d6ec55c423、/Users/nz/orca/workspaces/cater/cater-ai-p4-audit（HEAD513b1db）执行；只读审核实际实施tree8705e35，禁止切分支/merge/cherry-pick，候选保持idle冻结。task书tasks/p4-audit-review2.md，要求显式--checkout/--expected-head/--output和严格nonzero失败gate，版本化新tools/results保留原报告，真实新公共browser E2E与全部guard反例。新protocol/current IDs及最新约束/作者报告appendix写审计worker ignored runtime/ai-orchestration/p4-audit-v2-current-task.md，短读文件提示accepted；无新Run/协调者/terminal，不复用已完成IDs。独审v2启动后已读actual候选；最新DeepSeek stream idle timeout导致errored turn（无worker_done，dispatch仍open），v2未跟踪文件完整保留。exact screen核实后当前dispatch send msg_4289e736fc74给单次resume指引，禁止重复旧树整套/循环重试；仅send accepted，尚未观察resume。恢复同Task/Dispatch/terminal，无reset/新Run/模型切换。P5 task_f97cb6249b87仍明确blocked：待独审+协调者验收释放。Gate A/B/C/P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
 
 ## 已完成worker与保留资源
 

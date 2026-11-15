@@ -197,3 +197,13 @@ msg_317819b8c5b2正式交付独审513b1db：P4不接受，1blocker+2high+6medium
 
 
 P4返工设计checkpoint msg_4cdd316e05e6：方案方向（显式--register-trace、独立未发布catalog、可选结构化provenance）接受，非代码验收。协调者读working diff/offline_trace实现后，msg_55bac0ba3173在当前dispatch要求补最终事务内权威复核、全trace truth manifest/row digest、运行时根目录锚定、真实执行上下文、并发/重复/清理和实际模板绑定；完整精确addendum版本化进tasks/p4-review1.md，并附worker当前ignored任务文件。未重派新worker，不poll，等待正式证据。
+
+
+## 2026-11-15 P4返工交付与独立v2
+
+msg_304eb7029129正式交付source1115ba3/809ec14/e9b5589/696eb6a/3ac6d87/8705e35，树干净；stage commits单次权限按owned范围分别放行，无全局许可/生产清理操作。协调者读完整report/browser-flow及source，未将未更新A2/A2c/A4当PASS；P4仍不集成，P5 blocked。
+
+新独立follow-up task_20177037e4b4（parent原独审，deps返工+原独审）/ctx_52abf092ff22，复用idle-proven原审计term_26b90619-222f-44e7-b359-b1d6ec55c423与cater-ai-p4-audit513b1db；只读目标实际/Users/nz/orca/workspaces/cater/cater-ai-p4 exact8705e353f1ae71e99e3db407a001a234c4a714b5，不切audit分支或私下merge。任务书tasks/p4-audit-review2.md必须版本化显式candidate runner/nonzero严格gate并复核全部F1–F10及新catalog发布守卫。manual injected=false，完整protocol/task/rework+作者claims appendix在ignored p4-audit-v2-current-task.md，短提示accepted/request280b4843-a9b8-4236-a2c7-7be3d2696fb2。全dispatch回执ignored runtime/ai-orchestration/p4-audit-v2-dispatch-receipt.json。无重复实施/协调者/Run，等待Orca唤醒。
+
+
+v2复审启动后screenef246a41-d3a4-4eb6-aeea-e00b16d22003证明读取actual8705e35。随后msg_stop_8347b74b74e95713e19bd3ec为DeepSeek Messages stream idle timeout/errored，尚无worker_done。当前dispatch仍open，v2未跟踪文件保留，候选树clean8705e35。读版本匹配recovery指南及exact screen后，用当前dispatch send msg_4289e736fc74要求单次从持久步骤resume，先核对已存在background结果、不重复旧树整套、重现服务错误则如实报告不循环；send ok，不声称已resume/完成。无reset/新Run/Task/terminal/模型变化。等待Orca唤醒。
