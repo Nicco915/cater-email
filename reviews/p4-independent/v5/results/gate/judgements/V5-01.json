@@ -1,0 +1,47 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-01",
+    "expected_checks": [
+      "new_duplicate_row_identity_exact",
+      "legacy_duplicate_no_500",
+      "legacy_duplicate_honest_partial",
+      "legacy_unique_control_honest",
+      "version_record_binds_historical",
+      "old_callers_omitting_version_compatible",
+      "version_web_binds_and_refuses",
+      "cross_version_refusal_no_data_leak"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "cross_version_refusal_no_data_leak",
+      "legacy_duplicate_honest_partial",
+      "legacy_duplicate_no_500",
+      "legacy_unique_control_honest",
+      "new_duplicate_row_identity_exact",
+      "old_callers_omitting_version_compatible",
+      "version_record_binds_historical",
+      "version_web_binds_and_refuses"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 8,
+    "observed_checks": 8,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-01",
+  "raw_sha256": "4984649f8254c9977b267672862a61af99aa8763d71c3bb7a8bdcb7ea5021518"
+}

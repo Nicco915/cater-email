@@ -1,0 +1,45 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-06",
+    "expected_checks": [
+      "public_import_analyze_preview_stage_confirm",
+      "cli_destination_confirmed",
+      "offline_register_trace_supported_and_isolated",
+      "catalog_and_retained_bytes_bound",
+      "ui_labels_offline_unreleased_no_download",
+      "artifact_and_record_trace_complete_chain",
+      "default_cli_no_registration"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "artifact_and_record_trace_complete_chain",
+      "catalog_and_retained_bytes_bound",
+      "cli_destination_confirmed",
+      "default_cli_no_registration",
+      "offline_register_trace_supported_and_isolated",
+      "public_import_analyze_preview_stage_confirm",
+      "ui_labels_offline_unreleased_no_download"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 7,
+    "observed_checks": 7,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-06",
+  "raw_sha256": "b1542a5506b9bba0f8b919da164a19d2ceaf8967ca8762669008acf7e87bb78e"
+}

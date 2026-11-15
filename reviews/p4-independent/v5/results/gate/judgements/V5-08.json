@@ -1,0 +1,63 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-08",
+    "expected_checks": [
+      "pages_do_not_pump",
+      "off_refused_zero_side_effects",
+      "shadow_stage_refused_zero_side_effects",
+      "csrf_origin_host_cross_ticket",
+      "model_text_escaped",
+      "rule_enablement_separate",
+      "missing_artifact_honest",
+      "clear_batch_dependency_preflight_before_files",
+      "clear_nonbatch_success",
+      "clear_db_failure_restores_originals",
+      "clear_transient_failure_restores_all",
+      "clear_later_root_failure_restores_all",
+      "clear_persistent_failure_retains_recoverable_bytes",
+      "clear_conflict_preserves_new_bytes_and_originals",
+      "clear_manifest_failure_preserves_raw_recovery",
+      "clear_symlink_refused_without_deletion"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "clear_batch_dependency_preflight_before_files",
+      "clear_conflict_preserves_new_bytes_and_originals",
+      "clear_db_failure_restores_originals",
+      "clear_later_root_failure_restores_all",
+      "clear_manifest_failure_preserves_raw_recovery",
+      "clear_nonbatch_success",
+      "clear_persistent_failure_retains_recoverable_bytes",
+      "clear_symlink_refused_without_deletion",
+      "clear_transient_failure_restores_all",
+      "csrf_origin_host_cross_ticket",
+      "missing_artifact_honest",
+      "model_text_escaped",
+      "off_refused_zero_side_effects",
+      "pages_do_not_pump",
+      "rule_enablement_separate",
+      "shadow_stage_refused_zero_side_effects"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 16,
+    "observed_checks": 16,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-08",
+  "raw_sha256": "85eb7639349a31f2f42d0ede1a4f29415155d2de7fad141c607246962f84f58e"
+}

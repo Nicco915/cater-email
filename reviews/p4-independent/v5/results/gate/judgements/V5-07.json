@@ -1,0 +1,49 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-07",
+    "expected_checks": [
+      "positive_real_registration_verified",
+      "old_minting_surface_removed",
+      "detached_helpers_do_not_publish",
+      "nonregister_injected_callback_compatible",
+      "register_callback_refused_before_side_effects",
+      "same_key_changed_truth_refused",
+      "publication_tamper_zero_rows",
+      "corrupt_replay_refused",
+      "symlink_catalog_refused"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "corrupt_replay_refused",
+      "detached_helpers_do_not_publish",
+      "nonregister_injected_callback_compatible",
+      "old_minting_surface_removed",
+      "positive_real_registration_verified",
+      "publication_tamper_zero_rows",
+      "register_callback_refused_before_side_effects",
+      "same_key_changed_truth_refused",
+      "symlink_catalog_refused"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 9,
+    "observed_checks": 9,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-07",
+  "raw_sha256": "154a5fb6a6f2f4a2df2af8009fc1dec52d36364fd4264af3330135869ec45a59"
+}

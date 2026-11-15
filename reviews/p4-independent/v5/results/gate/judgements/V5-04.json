@@ -1,0 +1,39 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-04",
+    "expected_checks": [
+      "real_output_template_verified",
+      "adversarial_labels_unverified_no_false_claim",
+      "history_current_template_change_not_false_corruption",
+      "artifact_tamper_still_untrusted"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "adversarial_labels_unverified_no_false_claim",
+      "artifact_tamper_still_untrusted",
+      "history_current_template_change_not_false_corruption",
+      "real_output_template_verified"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 4,
+    "observed_checks": 4,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-04",
+  "raw_sha256": "d04f6c7c0a6908af0f3d5991955e64f5b3e773a290694cc7b9260a53f7f66fd3"
+}

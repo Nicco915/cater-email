@@ -1,0 +1,111 @@
+{
+  "fixture": "synthetic SQLite/core outputs and fake model provider; own loopback runtime; no author runtime/browser/evidence, commercial data, credentials or network",
+  "captured_at": "2026-11-15T14:46:07+00:00",
+  "servers": {
+    "main": 8996,
+    "restored_rollback": 8997,
+    "retained_recovery": 8998,
+    "off_mode": 8999
+  },
+  "screenshots": {
+    "e2e-record": "reviews/p4-independent/v5/evidence/browser/e2e-record.png",
+    "e2e-cell": "reviews/p4-independent/v5/evidence/browser/e2e-cell.png",
+    "machine-good-record": "reviews/p4-independent/v5/evidence/browser/machine-good-record.png",
+    "machine-good-cell": "reviews/p4-independent/v5/evidence/browser/machine-good-cell.png",
+    "machine-missing-mail": "reviews/p4-independent/v5/evidence/browser/machine-missing-mail.png",
+    "machine-wrong-record": "reviews/p4-independent/v5/evidence/browser/machine-wrong-record.png",
+    "machine-wrong-cell": "reviews/p4-independent/v5/evidence/browser/machine-wrong-cell.png",
+    "template-drift": "reviews/p4-independent/v5/evidence/browser/template-drift.png",
+    "artifact-tamper": "reviews/p4-independent/v5/evidence/browser/artifact-tamper.png",
+    "health-preflight": "reviews/p4-independent/v5/evidence/browser/health-preflight.png",
+    "cross-ticket": "reviews/p4-independent/v5/evidence/browser/cross-ticket.png",
+    "off-batch": "reviews/p4-independent/v5/evidence/browser/off-batch.png",
+    "off-settings": "reviews/p4-independent/v5/evidence/browser/off-settings.png",
+    "clear-restored": "reviews/p4-independent/v5/evidence/browser/clear-restored.png",
+    "clear-retained": "reviews/p4-independent/v5/evidence/browser/clear-retained.png"
+  },
+  "scenarios": {
+    "e2e_record": {
+      "complete": true,
+      "template_verified": true,
+      "no_audit_columns": true
+    },
+    "e2e_cell": {
+      "complete": true,
+      "cell": true
+    },
+    "machine_good_record": {
+      "complete": true,
+      "structured_inputs": true,
+      "units": true
+    },
+    "machine_good_cell": {
+      "complete": true,
+      "structured_inputs": true
+    },
+    "machine_missing_mail": {
+      "partial": true,
+      "reason": true
+    },
+    "machine_wrong_record": {
+      "untrusted": true,
+      "wrong_unit": true,
+      "unit_reason": true
+    },
+    "machine_wrong_cell": {
+      "untrusted": true,
+      "wrong_unit": true,
+      "unit_reason": true
+    },
+    "template_drift": {
+      "partial": true,
+      "drift": true,
+      "not_untrusted": true
+    },
+    "artifact_tamper": {
+      "untrusted": true,
+      "hash_mismatch": true
+    },
+    "batch_preflight": {
+      "blocked": true,
+      "batch_tasks": true,
+      "submit_disabled": true
+    },
+    "cross_ticket": {
+      "refused": true
+    },
+    "off_mode": {
+      "ai_mode_off": true,
+      "no_analysis": true
+    },
+    "restored_recovery": {
+      "message": true,
+      "raw_integrity_error_still_visible": true
+    },
+    "retained_recovery": {
+      "message": true,
+      "manifest": true,
+      "quarantine_path": true
+    }
+  },
+  "retained_actual_state": {
+    "db_tasks": 1,
+    "db_provenance": 14,
+    "original_task_files": 0,
+    "quarantine_manifest_exists": true,
+    "mapped_files": 5,
+    "retained_hashes_verified": true,
+    "note": "Post-UI sqlite/file inspection; actual clear service result, not a mock page"
+  },
+  "restored_actual_state": {
+    "db_tasks": 1,
+    "db_provenance": 14,
+    "task_files": 4,
+    "quarantine": []
+  },
+  "notes": [
+    "Batch preflight page shows the blocker and the submit button is disabled; no POST is needed.",
+    "Retained recovery UI is driven by a synthetic persistent-restore-failure service subclass plus a real DB trigger; the page renders the actual service ValidationError, and the quarantine/manifest bytes were inspected after capture.",
+    "Servers were stopped after capture (8996/8997/8998/8999 refused)."
+  ]
+}

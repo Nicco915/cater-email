@@ -1,0 +1,188 @@
+{
+  "passed": true,
+  "case_count": 26,
+  "cases": [
+    {
+      "case": "full_positive",
+      "passed": true,
+      "expected_exit": 0,
+      "actual_exit": 0,
+      "failed_checks": []
+    },
+    {
+      "case": "pass_payload_exit7",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "pass_payload_signal",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "pass_payload_exception",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "timeout",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "no_json",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "trailing_garbage",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "missing_required_check",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "required_case_partial",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "false_required_check",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "refusal_plus_unauthorized_write",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "refusal_missing_no_write",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "wrong_result_probe",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "raw_tamper",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "source_changed_during_probe",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "head_changed_during_probe",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "dirty_before_start",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "wrong_head",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "wrong_checkout",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "strict_only_rejected",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "diagnostic_unknown_only",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "diagnostic_empty_only",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "diagnostic_subset_pass",
+      "passed": true,
+      "expected_exit": 3,
+      "actual_exit": 3,
+      "failed_checks": []
+    },
+    {
+      "case": "duplicate_manifest_ids",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "empty_manifest",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    },
+    {
+      "case": "duplicate_only_selection",
+      "passed": true,
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "failed_checks": []
+    }
+  ]
+}

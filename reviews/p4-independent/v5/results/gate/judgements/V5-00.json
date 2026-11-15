@@ -1,0 +1,47 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-00",
+    "expected_checks": [
+      "targeted_selected_files_exit_zero",
+      "targeted_selected_files_pass",
+      "app_suite_exit_zero",
+      "app_suite_no_failures",
+      "config_suite_exit_zero",
+      "config_suite_pass",
+      "skipped_tests_have_recorded_reasons",
+      "imports_are_from_selected_checkout"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "app_suite_exit_zero",
+      "app_suite_no_failures",
+      "config_suite_exit_zero",
+      "config_suite_pass",
+      "imports_are_from_selected_checkout",
+      "skipped_tests_have_recorded_reasons",
+      "targeted_selected_files_exit_zero",
+      "targeted_selected_files_pass"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 8,
+    "observed_checks": 8,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-00",
+  "raw_sha256": "085566c3b4b886c1f0a63a76af32faa06d3e1c9d6edc57788819bc4bf62194eb"
+}

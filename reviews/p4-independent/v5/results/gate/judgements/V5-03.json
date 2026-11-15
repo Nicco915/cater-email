@@ -1,0 +1,41 @@
+{
+  "verdict": "PASS",
+  "reasons": [],
+  "evidence": {
+    "probe": "V5-03",
+    "expected_checks": [
+      "f5_absent_field_is_na_not_mismatch",
+      "f5_cell_views_both_workbooks",
+      "f6_issue_evidence_candidate_scoped",
+      "f6_page_shows_own_origin",
+      "f6_review_page_links_candidate_scoped"
+    ],
+    "expected_cases": [],
+    "child_exit": 0,
+    "child_timed_out": false,
+    "parse_error": null,
+    "observed_checks": [
+      "f5_absent_field_is_na_not_mismatch",
+      "f5_cell_views_both_workbooks",
+      "f6_issue_evidence_candidate_scoped",
+      "f6_page_shows_own_origin",
+      "f6_review_page_links_candidate_scoped"
+    ],
+    "observed_cases": [],
+    "missing_checks": [],
+    "missing_cases": [],
+    "failed_checks": [],
+    "nonpass_cases": []
+  },
+  "coverage": {
+    "required_checks": 5,
+    "observed_checks": 5,
+    "required_cases": 0,
+    "observed_cases": 0,
+    "complete_required_coverage": true
+  },
+  "child_exit": 0,
+  "child_timed_out": false,
+  "probe": "V5-03",
+  "raw_sha256": "7e7284693bde16a85e2260aaec2001c9a6ccbbd05527104ad5aa68e8b0a120c9"
+}

@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:8998",
+  "task_id": "task_6c9cc60430fffef8afdb9115",
+  "health_url": "/health",
+  "trigger": "p4_v5_retained_fail"
+}
