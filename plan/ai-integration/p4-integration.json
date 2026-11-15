@@ -1,0 +1,139 @@
+{
+  "stage": "P4 review UI and trace querying",
+  "status": "code reviewed/integrated; full main regressions PASS; final visual evidence pending",
+  "accepted": false,
+  "business_source_end": "aca92a777ee9ecca4de3923805d2012419b84d66",
+  "business_main_end": "6ea6df352e2bc654b0a28c0559b521f84a2851bd",
+  "audit_source": "529a9021faaa64bea44c5437ab6f7a2a4fc143fd",
+  "audit_main": "82710e771343c7d63b7e9de6ddbdde5c06617ead",
+  "business_commits": [
+    {
+      "source": "86738bb5c6af6618b7f0c95b2e908a0ae80d1cd0",
+      "main": "5fa6a3c854f0f043711706afe74657d6330a5558"
+    },
+    {
+      "source": "1115ba3c3eb7d122ef267e7a8957335fa5cd8b35",
+      "main": "4131d7e409878932c7246503cea0f46a11b2e3b6"
+    },
+    {
+      "source": "809ec140539d960182d48a733c5623095309b5a3",
+      "main": "521836b333b463bd245cd1e64b24b30741fc435c"
+    },
+    {
+      "source": "e9b558989861689f1f87596bb63fd54a4ca2e929",
+      "main": "685df2e2fb23c69d076b5b88e61d6770f0e720e2"
+    },
+    {
+      "source": "696eb6ac7bfb53123516536b800dfca9fecb42f6",
+      "main": "07c1fda0f1162188a41d7db6871837a253f1b0cc"
+    },
+    {
+      "source": "3ac6d87325a0d51629fe591e3eb21665fb888180",
+      "main": "6d7c1d6a13a7c7d5362612b780313307a57ecb35"
+    },
+    {
+      "source": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+      "main": "a284c03e6aed6d63a2f7d73313452e825ee69059"
+    },
+    {
+      "source": "afef09e60e8b25fc4f56e5047c6fc3644bd1da7b",
+      "main": "f32729802b818331f19389afbbbbe165b2970646"
+    },
+    {
+      "source": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+      "main": "bdacbbf11df460a054bea4ceaba3394f420364bb"
+    },
+    {
+      "source": "0e36d25fef4f841ed998c1d70d1698e615de5591",
+      "main": "3f1a4173df563c9be176ee5fc9746c577b174390"
+    },
+    {
+      "source": "7402545e58fd84a19438c00eacec1f9c6f8d4da0",
+      "main": "5bbfc46937fec57bab4fe99a632b068883c9523d"
+    },
+    {
+      "source": "f391bbc395a2977b071eb1a1bcb66acbf7a2bf64",
+      "main": "c3e317a3d652b56d8d281defc5c9a81a50cdf4bb"
+    },
+    {
+      "source": "6678546ea1f62920b7be93f3f1e32eb41a0e03b9",
+      "main": "c7460512e2ae8a37a65a1954399143bc1d7a0b21"
+    },
+    {
+      "source": "94f4aeffbc0560f976942a5351e40388969eaa4d",
+      "main": "abe3a22de3502303e7e660b74b085e75a2cc42da"
+    },
+    {
+      "source": "aca92a777ee9ecca4de3923805d2012419b84d66",
+      "main": "6ea6df352e2bc654b0a28c0559b521f84a2851bd"
+    }
+  ],
+  "source_tests_docs_equal_candidate": true,
+  "full_tests_start_main": "82710e771343c7d63b7e9de6ddbdde5c06617ead",
+  "regression_recorded_main": "697451c5388f38a04ad950c9f295bee47862bacd",
+  "during_test_change": "697451c adds only browser evidence follow-up task specification; src/tests/docs and audit runners unchanged",
+  "validation": {
+    "independent_v5": {
+      "task": "task_cdf4602bd7ea",
+      "dispatch": "ctx_16e9e6006bee",
+      "worker_done": "msg_3fa3f8c74f90",
+      "probes": 9,
+      "fixed_checks": 84,
+      "exit": 0,
+      "gate_pass": true,
+      "acceptance_complete": true,
+      "evidence": "reviews/p4-independent/v5/results/gate/summary.json"
+    },
+    "coordinator_full_v5": {
+      "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
+      "probes": 9,
+      "fixed_checks": 84,
+      "exit": 0,
+      "gate_pass": true,
+      "acceptance_complete": true,
+      "evidence": "runtime/ai-orchestration/p4-aca92a7-coordinator-v5/summary.json"
+    },
+    "main_full_tests": {
+      "passed": 1345,
+      "skipped": 3,
+      "skip_reason": "pwsh missing only",
+      "exit": 0,
+      "breakdown": "1331 passed/3 skipped excluding test_config.py, plus 14 config passed separately; no overlap",
+      "evidence": "runtime/ai-orchestration/p4-82710e7-main-regression/execution.json"
+    },
+    "p3_post_p4": {
+      "business_cases": 11,
+      "matrix_cases": 117,
+      "all_pass": true,
+      "exit": 0,
+      "evidence": "runtime/ai-orchestration/p4-82710e7-main-regression/p3-results.json"
+    },
+    "p2_post_p4": {
+      "cases": 8,
+      "all_pass": true,
+      "exit": 0,
+      "evidence": "runtime/ai-orchestration/p4-82710e7-main-regression/p2-results.json"
+    }
+  },
+  "visual_evidence": {
+    "status": "pending repair",
+    "finding": "Several historical full-page images repeat top viewport and do not prove below-fold layout; text and full strict gate remain valid, images preserved unchanged",
+    "followup_task": "task_c959b5854fef",
+    "followup_dispatch": "ctx_4b55054c5291",
+    "spec": "tasks/p4-browser-evidence-followup.md"
+  },
+  "open_gates": [
+    "A real provider / endpoint / data scope / budget",
+    "B real shipment business decisions",
+    "C actual target upload and user acceptance"
+  ],
+  "p5_status": "blocked",
+  "real_provider_connected": false,
+  "real_mail_or_feishu_sent": false,
+  "pushed": false,
+  "commercial_fixtures": "main local regression only, never sent or copied to workers",
+  "retained_resources": [
+    "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+    "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit"
+  ]
+}

@@ -10,7 +10,7 @@
 |P2 DeepSeek|E.4后续修复已验收集成|source6704871→main2e51699；独立主树1190 passed/3 skipped，公开8/8 PASS；Task已完成，精确终端已关闭/ptyKilled=true，见p2-review.md|
 |P3 DeepSeek|离线阶段已验收集成|source ba8088b→main7f9b22a；主树1301 passed/3 skipped，真实provider仍Gate A，见p3-review.md|
 |P3独立审核 DeepSeek|v5已验收集成|source cb8db66→main1e8473a；实际main11/11业务+117矩阵PASS；历史2925cef发现保留；两worker已关闭ptyKilled=true|
-|P4 DeepSeek|返工3 sourceaca92a7已交付，独立finalv5已派，业务未验收/集成|task_cdf4602bd7ea/ctx_16e9e6006bee只读actualaca92a7，完整strictv3+新API/恢复协议反例；历史失败及工具ONLY归档|
+|P4 DeepSeek|代码审核集成/主树回归通过，最终视觉证据待补|sourceaca92a7→main6ea6df3；v5 9/9+84/84，主树1345/3，P3 11+117/P2 8PASS；浏览器follow-up task_c959b5854fef|
 |E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|
 |P5 DeepSeek|明确blocked，未启动|task_f97cb6249b87等待P4返工/独审/协调者验收，不以原P4 completed越门禁|
 
@@ -21,3 +21,14 @@
 2026-11-13：用户明确“先暂停，等待续接”。所有开发/后续派发暂停；P2进程已确认关闭，工作树/提交保留。原P2继续Claude、后续新阶段DeepSeek的分工不变。
 
 最新用户指令覆盖暂停与夜间分工：本轮白天所有开发/返工任务Claude，P2在原Task/原树恢复。旧夜间DeepSeek pending阶段记录被替代，不启动重复worker。
+
+
+## 2026-11-15 v5 full strict gate PASS; integrated regression PASS; visual evidence follow-up
+
+Formal msg_3fa3f8c74f90 delivers independent audit529a9021faaa64bea44c5437ab6f7a2a4fc143fd: exactaca92a7,9/9probes,84/84fixedchecks,exit0/gate_pass/acceptance_complete. Coordinator read report, manifest, critical authority/recovery/unit probes and actual code; reran the FULL strict v3 manifest without --only, exit0/9PASS/84checks, exact HEAD/import/src+tests and raw integrity clean. Evidence ignored runtime/ai-orchestration/p4-aca92a7-coordinator-v5/summary.json. Existing 26/26 tool selfchecks unchanged; no redundant rerun.
+
+Actual run_task local registrar/trusted core/callback refusal, same-key truth/publication tamper/replay, safe clear preflight/restored-or-retained inventory/manifest, authoritative typed input units and both HTML renderings passed. Review accepted the fixed runtime candidate for integration. All15 business source commits86738bb..aca92a7 were cherry-picked to5fa6a3c..6ea6df3 in order; audit529a902→82710e7 separately. Exact source/main mapping p4-integration.json. Main src/tests/docs byte-identical to frozen candidate; forbidden docs/testing-and-production.md unchanged. Failed history and source trees/commits preserved; no push.
+
+Main-local full regression, clean inherited CATER_* and isolated temp cwd:1331passed/3pwshskips/exit0 excluding config (117.11s), plus14configpassed/exit0 separately (0.80s), total1345passed/3skipped. Original full suite baseline1301/3 is preserved, now44additional tests. P3 actualmain11business+117matrix/environment/contracts/tool allPASS/exit0 (5.38s); P2 publicCLI8/8PASS/exit0 (10.57s), including4.39/4.25 prices, fee once, row/security/snapshot compatibility. Evidence ignored p4-82710e7-main-regression/{execution.json,full-tests.log,config-tests.log,p3-results.json,p2-results.json}. Tests began82710e7; during test only697451c added a task-spec document. No src/tests/docs/runner change; subsequent actual P3/P2 metadata records697451c and clean source/tests/assets. No real provider/mail/Feishu, commercial fixtures stay main-local. Programmatic tests are not actual Excel/user/target upload acceptance.
+
+Visual review found e2e-record.png and clear-retained.png (and likely other claimed full-page captures) repeat top viewports, so they do not prove below-fold visual layout. Gate/raw/text evidence remains valid; historical images/report kept unchanged. P4 final acceptance is pending this visual evidence gap, not a waived obligation. Fresh task_c959b5854fef/ctx_4b55054c5291 reuses idle-proven original DeepSeek audit terminal/tree, owns new v5-browser-followup assets only; requirements tasks/p4-browser-evidence-followup.md. Actual scrolled viewport captures, both trace modes/units and full chain/preview/security/failure states required; no full test/gate rerun or production edits. Current preamble/spec in ignored p4-browser-followup-current-task.md; prompt accepted8c762b1d-6fd5-458f-ad88-d64941a05534, screen e5788b4f-0541-4fd5-867f-3ae990d8a8c6 proves active reading/fixture preparation. Same Run/coordinator, no new terminal/reset. P5 blocked and GateA/B/C open. Await Orca wake, no polling.

@@ -1,5 +1,5 @@
 {
-  "scope": "P4 independent audit tools and historical failed evidence ONLY",
+  "scope": "P4 independent audit tools and versioned evidence ONLY; business integration tracked separately in p4-integration.json",
   "accepted_tool_source": "e72da396cff55628cc1bf0234d67bb5145e9b784",
   "accepted_tool_main": "fcef374cace2da3a0e9ea3c5d4717d0e08726ce2",
   "commits": [
@@ -30,6 +30,10 @@
     {
       "source": "e72da396cff55628cc1bf0234d67bb5145e9b784",
       "main": "fcef374cace2da3a0e9ea3c5d4717d0e08726ce2"
+    },
+    {
+      "source": "529a9021faaa64bea44c5437ab6f7a2a4fc143fd",
+      "main": "82710e771343c7d63b7e9de6ddbdde5c06617ead"
     }
   ],
   "coordinator_selfcheck": {
@@ -41,7 +45,7 @@
   "audit_source_matches_main": true,
   "production_code_changed": false,
   "p4_business_accepted": false,
-  "business_integrated": false,
+  "business_integrated": true,
   "p5_status": "blocked",
   "pushed": false,
   "v4_failed_audit_archived": true,
@@ -58,5 +62,12 @@
     "total": 26,
     "exit": 0,
     "evidence": "runtime/ai-orchestration/p4-e72da39-tool-selfcheck/results/selfcheck.json"
-  }
+  },
+  "final_v5_gate": {
+    "PASS": 9,
+    "checks_true": 84,
+    "checks_required": 84,
+    "exit": 0
+  },
+  "browser_evidence_status": "historical full-page composites partly repeat viewports; separate DeepSeek capture follow-up pending"
 }

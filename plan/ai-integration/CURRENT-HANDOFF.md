@@ -18,15 +18,15 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 ## P4最新审核状态（2026-11-15）
 
-P4业务未验收/未集成。86738bb/8705e35/948f86f各轮失败证据全保留；最新v4 sourcee72da39已归档mainfcef374（仅reviews/tool，非P4runtime），严格6PASS/3FAIL/69of74，三阻断协调者复现。主树src/tests/docs业务仍acceptedP3，P4业务全部在原实施树；无push。v3工具及coverage最小修正均26/26子进程自检复核通过，精确映射p4-audit-integration.json。
+代码已审核集成，最终P4验收待浏览器视觉证据补齐。独审finalv5 source529a902（msg_3fa3f8c74f90）对exactaca92a7严格9/9probes、84/84fixedchecks、exit0。协调者完整复跑同manifest也9/9+84/84、exit0，binding/raw校验干净；证据ignored runtime/ai-orchestration/p4-aca92a7-coordinator-v5/summary.json。三轮失败原报告/复现全保留，accepted v3工具26/26历史不变。
 
-第三轮返工task_1169dd531cda/ctx_f6f90c4afdc2已worker_done（msg_b4496bfb24ac）：source0e36d25/7402545/f391bbc/6678546/94f4aef/aca92a7，exactaca92a777ee9ecca4de3923805d2012419b84d66，原cater-ai-p4 treeclean，原author term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d保持idle/候选冻结。报告52targeted、705app/7+14config、386core/1missingfixture、9browser截图；尚未验收。
+全部15业务source86738bb..aca92a7按序cherry-pick至main5fa6a3c..6ea6df3；独审529a902→main82710e7。主树src/tests/docs与冻结aca92a7逐字节一致，禁止改动文档未变。完整映射p4-integration.json、p4-audit-integration.json。原实施树/terminal保留idle候选冻结，所有commits/worktrees保留，无push。
 
-设计checkpoint msg_8eb741729019→replymsg_cb8414ce4a74已批准实际run_task可信core执行后的局部不逃逸registrar，不准另一session/capability/factory；默认非register callback兼容，register+callback须pre-output/catalog拒绝+零calls。实现source已读，仍须独审新普通API。旧V4-07/08导入已删除_RunnerExecution无法运行不能作PASS。Quarantine持续restore失败允许原字节完整保留于有准确manifest/明确恢复位置的隔离区并如实失败， transient路径须原位恢复；原v4真实数据丢失事实不改写。
+主树本地样本回归：1331passed/3pwshskips（排除config）+14configpassed独立进程，共1345passed/3skipped，全exit0；P3实际main11business+117matrix/环境/契约/工具全部PASS；P2兼容8/8PASS。证据ignored runtime/ai-orchestration/p4-82710e7-main-regression/。测试开始82710e7，期间697451c仅加browserfollowup任务书，无代码/tests/docs/runner变化；P3/P2实际元数据697451c、src/tests/assetsclean。原P3accepted1301/3证据保留。商业fixture仅主树测试，没有复制给worker；不是Excel/实单/上传验收。
 
-当前独立finalv5 task_cdf4602bd7ea / ctx_16e9e6006bee，在SAME审计term_26b90619-222f-44e7-b359-b1d6ec55c423、/Users/nz/orca/workspaces/cater/cater-ai-p4-audit（HEAD e72da39）执行，只读目标实际aca92a7。任务书tasks/p4-final-audit-v5.md要求accepted严格v3完整固定manifest/check/case，保留全部既有74check义务并版本化新API/回调拒绝/真实性/restore-or-retain协议反例；真实公共E2E与两UI/browser/DB/files/digests必须实际观察，不能因旧签名异常跳过。最新freshprotocol/task/rework3design+authorclaim appendix在ignored p4-final-audit-v5-current-task.md，短提示accepted。无新Run/协调者/terminal，不复用completedIDs。
+协调视觉检查发现部分v5“full-page”png实际重复顶部视口，不能证明below-fold追溯布局；旧图/报告不篡改，文本与完整strict gate仍有效。fresh DeepSeek独审证据follow-up task_c959b5854fef / ctx_4b55054c5291，SAME audit term_26b90619-222f-44e7-b359-b1d6ec55c423和树HEAD529a902，目标只读aca92a7。任务书tasks/p4-browser-evidence-followup.md；只新增reviews/p4-independent/v5-browser-followup/**，实际滚动viewport图证明完整链、两视图/单位/preview及安全失败状态，不重复全套/门禁。完整当前preamble/spec在worker ignored p4-browser-followup-current-task.md，短提示accepted，screen e5788b4f-0541-4fd5-867f-3ae990d8a8c6证明已开始读取/准备fixture。等Orca唤醒，不poll。
 
-P5 task_f97cb6249b87仍blocked；GateA/B/C和P3 accepted1301/3、11+117/P2 8不变。routineowned提交权限核对后allow once，不改全局许可。派发后等Orca唤醒，不poll/watch/sleep。
+P5 task_f97cb6249b87仍blocked，不启动新阶段或协调者。GateA/B/C不变。routineowned权限核对后allow once，不改全局许可。下一步收到mail先check并处理精确提交权限，最终审阅新视觉证据后再做P4最终验收/归档。
 
 ## 已完成worker与保留资源
 
@@ -34,11 +34,11 @@ P3 task_33f485cceb49 / ctx_d61ec1f998df与审计task_e8f4d2223d80 / ctx_48d04318
 
 Orca登记的只作读取审核基线 /Users/nz/orca/workspaces/cater/cater-p3-audit-baseline-2925（identity wt2:local:39f13815-f244-440c-8a8e-0378b93e8b70，HEAD2925cef）保留用于重现历史。不要编辑/切分支/自己raw git worktree rm；需要生命周期操作用Orca。主树与实施/audit树当前tracked干净。
 
-## 新session下一步
+## 当前下一步
 
-1. 当前Run接管已核实并记录，见p4-coordinator-handoff.json。新协调收到最终继续指令后直接派P4，不再等交接确认；旧session不再并行派发。
-2. P4已由当前唯一协调者派发：task_dd57d3f2ffa8 / ctx_89c637efef79，DeepSeek终端term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d；新Orca child树/Users/nz/orca/workspaces/cater/cater-ai-p4，branch Nicco915/cater-ai-p4，reviewed base d215e54。旧Claude标题/inline spec由2026-11-14全部DSH授权及当前完整任务文件覆盖；canonical任务书tasks/p4-deepseek.md。manual dispatch未inject，protocol+最新任务书/约束保存在worker ignored runtime/ai-orchestration/p4-current-task.md，短读文件提示accepted。详细回执p4-dispatch.json；仅已派发，未声称交付/验收。P5 task_f97cb6249b87仍pending依赖P4/E；不得提前启动。
-3. 完整做P4.1—4.5：人工审核/例外确认与真实字段追溯、隔离和权限、模型不可用与异步状态、保留/备份说明。浏览器合成实测需Orca browser技能。stage是准备不是采用，UI用合法stage→confirm事务；规则启用另审。输出模板不加审计列，不新增Feishu机器人/自动收件回邮权限。
+1. 不重复run-use，不新Run/协调者。只读本handoff和p4-integration.json恢复；当前原DeepSeek audit在补视觉证据，等待Orca mail，按精确菜单核对owneddiff后allow once。
+2. 收到fresh task_c959b5854fef完成后审核新真实滚动截图和报告；不得把重复顶部的旧拼接图当完整视觉证明。仅集成其owned证据，生产候选无需变化则不重复全套测试。若发现实际产品问题交回原DeepSeek实施并另独审。
+3. 全部P4要求满足后更新review/progress/integration/handoff并commit，保留GateA/B/C/P5阶段边界。用户要求下一阶段新session，但本协调者禁止自行launch另协调者；准备可接续资料即可。
 
 ## 永久边界与执行约定
 

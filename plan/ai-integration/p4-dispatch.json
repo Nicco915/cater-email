@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "rework3 candidateaca92a7 delivered; independent finalv5 dispatched; business unaccepted/unintegrated",
+  "status": "code reviewed/integrated; full main regressions PASS; final visual evidence pending",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -194,6 +194,33 @@
     "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
     "spec": "tasks/p4-final-audit-v5.md",
     "prompt_request": "aa7034a5-82d0-484b-8532-8b036e958e8c",
-    "prompt_accepted": true
+    "prompt_accepted": true,
+    "source_commit": "529a9021faaa64bea44c5437ab6f7a2a4fc143fd",
+    "main_commit": "82710e771343c7d63b7e9de6ddbdde5c06617ead",
+    "worker_done_message": "msg_3fa3f8c74f90",
+    "verdict": {
+      "PASS": 9,
+      "checks_true": 84,
+      "checks_required": 84,
+      "exit": 0
+    },
+    "coordinator_full_reproduction": {
+      "PASS": 9,
+      "checks_true": 84,
+      "exit": 0
+    }
+  },
+  "business_integrated": true,
+  "p4_accepted": false,
+  "browser_evidence_followup": {
+    "task": "task_c959b5854fef",
+    "dispatch": "ctx_4b55054c5291",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
+    "spec": "tasks/p4-browser-evidence-followup.md",
+    "prompt_request": "8c762b1d-6fd5-458f-ad88-d64941a05534",
+    "prompt_accepted": true,
+    "launch_observed": true,
+    "launch_screen_receipt": "e5788b4f-0541-4fd5-867f-3ae990d8a8c6"
   }
 }
