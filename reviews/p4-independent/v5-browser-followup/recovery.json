@@ -1,0 +1,23 @@
+{
+  "browser-rollback": {
+    "db_tasks": 1,
+    "db_provenance": 14,
+    "task_files": 4,
+    "quarantine": []
+  },
+  "browser-retained": {
+    "db_tasks": 1,
+    "db_provenance": 14,
+    "task_files": 0,
+    "quarantine": [
+      {
+        "path": "/tmp/p4v5/browser-retained/runtime/.clear-quarantine-mg1jzfti",
+        "manifest": true,
+        "files": 5,
+        "hashes_ok": true,
+        "originals": 5,
+        "manifest_sha256": "755a42518c9735f50b9febcc9c82e93db5122eb0cfe1d7c0b3540ea721c6bf04"
+      }
+    ]
+  }
+}

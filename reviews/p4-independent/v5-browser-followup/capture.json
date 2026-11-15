@@ -1,0 +1,3338 @@
+[
+  {
+    "scenario": "e2e_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 1617
+    },
+    "requested_y": 1617,
+    "visible_snippet": {
+      "bottom": "来源\nproposal 提案 prop_b747e6246f82a1c2d533fb52 · digest 1b30604e59b58302fb9a356052dca015ba4484e10bc5a5cdac59db2348c4d9bb · recorded_by model:fake · 作业 job_aaed218aec868b70ff722539\nprofile\nparts_invoice_v1@2 · definition_digest b5b2a68adb8481c6613e43876785ea55558f5d1f5c81245ce8691582ab3f671b\n冻结摘要\nmappi",
+      "top": "来源：批次离线执行（挂起，未发布） · 运行 offrun_4a65ec69180809cd610850e9 · 状态 ready。 这是审计追溯元数据，不是已发布/已采用输出，不改变任务状态/hold/outbox。\n追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n记录：SYN-P001 · 字段 unit_price\n\n输出行： 出口台账表体.xlsx 行 6\n\n字段 unit_price ← H6 一致\n输出值\n10.5\n标准值\n10.5\n比对\n输出值与标准值一致\n2. 标准值与采用前后差异\n字段\nun",
+      "y": 1617
+    },
+    "screenshot": "evidence/e2e_record-1-target-.png",
+    "png": {
+      "bytes": 161142,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "b45820421f764997468b53ba91b967e266aab0f9cfc9599dd7f65a529fb53234"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 2267
+    },
+    "requested_y": 2267,
+    "visible_snippet": {
+      "bottom": "{\n  \"verified\": true,\n  \"schema_version\": 3,\n  \"origin\": {\n    \"job_id\": \"job_aaed218aec868b70ff722539\",\n    \"kind\": \"proposal\",\n    \"proposal_digest\": \"1b30604e59b58302fb9a356052dca015ba4484e10bc5a5cdac59db2348c4d9bb\",\n    \"proposal_id\": \"prop_b747e6246f82a1c2d533fb52\",\n    \"recorded_by\": \"model:fa",
+      "top": "4. 映射 / 规则 / 提案版本",
+      "y": 2267
+    },
+    "screenshot": "evidence/e2e_record-1-next-.png",
+    "png": {
+      "bytes": 165447,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "94ce317582581e66f44b5492e4d51bdcaac495bf69e9b688fb7cc9b628411ac5"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 1709
+    },
+    "requested_y": 1709,
+    "visible_snippet": {
+      "bottom": "来源\nproposal 提案 prop_b747e6246f82a1c2d533fb52 · digest 1b30604e59b58302fb9a356052dca015ba4484e10bc5a5cdac59db2348c4d9bb · recorded_by model:fake · 作业 job_aaed218aec868b70ff722539\nprofile\nparts_invoice_v1@2 · definition_digest b5b2a68adb8481c6613e43876785ea55558f5d1f5c81245ce8691582ab3f671b\n冻结摘要\nmappi",
+      "top": "字段 unit_price ← H6 一致\n输出值\n10.5\n标准值\n10.5\n比对\n输出值与标准值一致\n2. 标准值与采用前后差异\n字段\nunit_price\n标准值\n10.5\n期望输出\n10.5\n与输出比对\n一致 输出值与标准值一致\n处理期 provenance 原始记录\n3. 原始来源（原值 / 公式 / 缓存 / 哈希）\n来源类型\nworkbook · 冻结映射重放取值 evidence_id=ev_8390ae5d0b4f73d483bc2684\n定位\nkit.xlsx · Invoice !I12\n来源文件\nkit.xlsx · 确认快照资产（不可变副本）\n3ca5d6a8f12c",
+      "y": 1709
+    },
+    "screenshot": "evidence/e2e_record-1-middle-.png",
+    "png": {
+      "bytes": 164664,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "32a902949767fbcae6ad385175d3cd728a6300ba873e267aa7b4f4a33273d747"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "确认快照",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 64.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 286.5,
+      "text": "确认快照",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 286
+    },
+    "requested_y": 286,
+    "visible_snippet": {
+      "bottom": "record_key\n该版本记录键\nSYN-P001\nSYN-P002\nfield（可选，留空列出全部）\n从记录/字段追溯",
+      "top": "作业 job_aaed218aec868b70ff722539",
+      "y": 286
+    },
+    "screenshot": "evidence/e2e_record-2-target-.png",
+    "png": {
+      "bytes": 174536,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "6dd1455ebc7853f43ab34079cd447c9f80faae2033ecb9ca08524c79fa5c12f2"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "确认快照",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 64.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 286.5,
+      "text": "确认快照",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 936
+    },
+    "requested_y": 936,
+    "visible_snippet": {
+      "bottom": "输出行： 出口台账表体.xlsx 行 6",
+      "top": "从输出单元格追溯",
+      "y": 936
+    },
+    "screenshot": "evidence/e2e_record-2-next-.png",
+    "png": {
+      "bytes": 141854,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "bbe9f0ab790b82ffe46607e208fe3df09eb941ff4efe839c1fb38efdd7b5c4c9"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "固定模板契约",
+    "index": 3,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 547,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 3109.5,
+      "text": "8. 固定模板契约与版本/哈希",
+      "top": 526,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 3109
+    },
+    "requested_y": 3109,
+    "visible_snippet": {
+      "bottom": "限制说明：普通 append-only 审计 + 哈希可检出改动，但本机数据库管理员仍可直接改库/改文件， 因此这不是\"防管理员篡改\"的保证；文件清理/测试数据清空/备份恢复会影响对应环节的可追溯性。",
+      "top": "解析布局 checks（27）",
+      "y": 3109
+    },
+    "screenshot": "evidence/e2e_record-3-target-.png",
+    "png": {
+      "bytes": 194162,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "b2fb3c4a58396f141c89a40edc1eb5462437af4f472ef63e3f484fb7b111358f"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_record",
+    "target": "固定模板契约",
+    "index": 3,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4009,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 547,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4009,
+      "scrollY": 3109.5,
+      "text": "8. 固定模板契约与版本/哈希",
+      "top": 526,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4009,
+      "ih": 900,
+      "y": 2459
+    },
+    "requested_y": 2459,
+    "visible_snippet": {
+      "bottom": "v5-browser · 2026-11-15T14:59:09Z · 指纹 6df1dae4183356980e98cf596ed4358b39927b9494ef8f236dc9be44641db08c · plan plan_0413cc04c595fddc2208a782",
+      "top": "模型作业身份（provider/model/prompt/输入摘要）",
+      "y": 2459
+    },
+    "screenshot": "evidence/e2e_record-3-prev-.png",
+    "png": {
+      "bytes": 153056,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "28fd292b310b09af1644a97c56e3125e06fb7e726cf8acba0b83be9fb4d8a2bc"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 1617
+    },
+    "requested_y": 1617,
+    "visible_snippet": {
+      "bottom": "schema=3 · validator=2 · extractor=1 · adapter=2",
+      "top": "来源：批次离线执行（挂起，未发布） · 运行 offrun_4a65ec69180809cd610850e9 · 状态 ready。 这是审计追溯元数据，不是已发布/已采用输出，不改变任务状态/hold/outbox。\n追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （离线运行 offrun_4a65ec69180809cd610850e9 / artifact_1，v1，未发布）\n位置\n导入模板!B6 · ",
+      "y": 1617
+    },
+    "screenshot": "evidence/e2e_cell-1-target-.png",
+    "png": {
+      "bytes": 180857,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "5563df130dea64c72a187d6b6b28c145d17c72d2da536b6ce73befb1bade8e24"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 2267
+    },
+    "requested_y": 2267,
+    "visible_snippet": {
+      "bottom": "来源：批次离线执行（挂起，未发布） · 运行 offrun_4a65ec69180809cd610850e9 · 状态 ready。 这是审计追溯元数据，不是已发布/已采用输出，不改变任务状态/hold/outbox。\n追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （离线运行 offrun_4a65ec69180809cd610850e9 / artifact_1，v1，未发布）\n位置\n导入模板!B6 · ",
+      "top": "b5b2a68adb8481c6613e43876785ea55558f5d1f5c81245ce8691582ab3f671b",
+      "y": 2267
+    },
+    "screenshot": "evidence/e2e_cell-1-next-.png",
+    "png": {
+      "bytes": 171687,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "fafc7045196b50588efaea82427fc7d405b1514edeecce0612431ef8b3b14bf5"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 1617.5,
+      "text": "追溯链 完整（含冻结映射/快照/来源哈希/模板哈希）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 1665
+    },
+    "requested_y": 1665,
+    "visible_snippet": {
+      "bottom": "模型作业身份（provider/model/prompt/输入摘要）",
+      "top": "出口台账表体.xlsx （离线运行 offrun_4a65ec69180809cd610850e9 / artifact_1，v1，未发布）",
+      "y": 1665
+    },
+    "screenshot": "evidence/e2e_cell-1-middle-.png",
+    "png": {
+      "bytes": 180730,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "8937bfeecc8233cafdaea625d75a54a34d260ff8a9c6c6385946d95fc18589b5"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "确认快照",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 64.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 286.5,
+      "text": "确认快照",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 286
+    },
+    "requested_y": 286,
+    "visible_snippet": {
+      "bottom": "record_key\n该版本记录键\nSYN-P001\nSYN-P002\nfield（可选，留空列出全部）\n从记录/字段追溯",
+      "top": "作业 job_aaed218aec868b70ff722539",
+      "y": 286
+    },
+    "screenshot": "evidence/e2e_cell-2-target-.png",
+    "png": {
+      "bytes": 175355,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1f8d87214429b16d30a976ba67315f7e9c4cd04ba7b15b5d2e533fd29adebcc4"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "确认快照",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 64.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 286.5,
+      "text": "确认快照",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 936
+    },
+    "requested_y": 936,
+    "visible_snippet": {
+      "bottom": "出口台账表体.xlsx （离线运行 offrun_4a65ec69180809cd610850e9 / artifact_1，v1，未发布）",
+      "top": "从输出单元格追溯",
+      "y": 936
+    },
+    "screenshot": "evidence/e2e_cell-2-next-.png",
+    "png": {
+      "bytes": 153912,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "81269be569d9480768a30da64676fc4563955c60c43408da005d14e6365536cd"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "固定模板契约",
+    "index": 3,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 547,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 3029,
+      "text": "8. 固定模板契约与版本/哈希",
+      "top": 526,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 3029
+    },
+    "requested_y": 3029,
+    "visible_snippet": {
+      "bottom": "限制说明：普通 append-only 审计 + 哈希可检出改动，但本机数据库管理员仍可直接改库/改文件， 因此这不是\"防管理员篡改\"的保证；文件清理/测试数据清空/备份恢复会影响对应环节的可追溯性。",
+      "top": "解析布局 checks（27）",
+      "y": 3029
+    },
+    "screenshot": "evidence/e2e_cell-3-target-.png",
+    "png": {
+      "bytes": 193996,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "bb47790affb2056b053c28756d5681f3eab3f3b36d621718e629db58d0efcaf1"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "e2e_cell",
+    "target": "固定模板契约",
+    "index": 3,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3929,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 547,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3929,
+      "scrollY": 3029,
+      "text": "8. 固定模板契约与版本/哈希",
+      "top": 526,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3929,
+      "ih": 900,
+      "y": 2379
+    },
+    "requested_y": 2379,
+    "visible_snippet": {
+      "bottom": "v5-browser · 2026-11-15T14:59:09Z · 指纹 6df1dae4183356980e98cf596ed4358b39927b9494ef8f236dc9be44641db08c · plan plan_0413cc04c595fddc2208a782",
+      "top": "模型作业身份（provider/model/prompt/输入摘要）",
+      "y": 2379
+    },
+    "screenshot": "evidence/e2e_cell-3-prev-.png",
+    "png": {
+      "bytes": 152957,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "6e3b79f931f285131900e24d7c0e20b53d87270042c8cb7c4af65bddacaa3410"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt"
+  },
+  {
+    "scenario": "machine_good_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3113,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3113,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3113,
+      "ih": 900,
+      "y": 1138
+    },
+    "requested_y": 1138,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板",
+      "y": 1138
+    },
+    "screenshot": "evidence/machine_good_record-1-target-.png",
+    "png": {
+      "bytes": 133432,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "4d5dae725a93a3bdc7442766d4f724347e00354cd88f969c45a974ed2d6cd635"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt"
+  },
+  {
+    "scenario": "machine_good_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3113,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3113,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3113,
+      "ih": 900,
+      "y": 1788
+    },
+    "requested_y": 1788,
+    "visible_snippet": {
+      "bottom": "追溯链 完整（旧单票路径；无冻结映射/快照）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n记录：FAKE001 · 字段 unit_net_weight\n\n输出行： 企业物料 上传.xlsx 行 6 SEM发运沟通表 上传.xlsx 行 3\n\n字段 unit_net_weight ← N6 一致\n输出值\n12000\n标准值\n12000\n比对\n输出值与标准值一致\n2. 标准值与采用前后差异\n字段\nunit_net_weight\n标准值\n12000\n期望输出\n12000\n与输出比对\n一致 输出值与标准值一致\n处理期 ",
+      "top": "计算/规范化操作（版本化规则）",
+      "y": 1788
+    },
+    "screenshot": "evidence/machine_good_record-1-next-.png",
+    "png": {
+      "bytes": 132085,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "b2c6dbf9f57da4e9c5cedd729d05f809cb24f7b652b186383d7818ed13f48703"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt"
+  },
+  {
+    "scenario": "machine_good_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3113,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3113,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3113,
+      "ih": 900,
+      "y": 1217
+    },
+    "requested_y": 1217,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "输出行： 企业物料 上传.xlsx 行 6 SEM发运沟通表 上传.xlsx 行 3",
+      "y": 1217
+    },
+    "screenshot": "evidence/machine_good_record-1-middle-.png",
+    "png": {
+      "bytes": 127907,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "007be8e83c1327d89e4f39fac5aa898753fa07142c7257802f0c7c6025f69150"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt"
+  },
+  {
+    "scenario": "machine_good_record",
+    "target": "结构化计算输入",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3113,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3113,
+      "scrollY": 2075,
+      "text": "结构化计算输入（逐项真实来源）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3113,
+      "ih": 900,
+      "y": 2075
+    },
+    "requested_y": 2075,
+    "visible_snippet": {
+      "bottom": "模板\nmachine_materials · machine_materials.xlsx · sheet 企业物料\n保护行/数据起始\n5 / 6\n产物登记哈希\n4cdf2f540bd584956410d135c30b2e9b2a6e7cf21ad0a9f3979873e3c2cee61f\n当前模板哈希\n4cdf2f540bd584956410d135c30b2e9b2a6e7cf21ad0a9f3979873e3c2cee61f 一致\n输出列契约\nA=part_code · B=hs_code · C=product_name · D=declaration · E=decl_unit · ",
+      "top": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "y": 2075
+    },
+    "screenshot": "evidence/machine_good_record-2-target-.png",
+    "png": {
+      "bytes": 171007,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "f54ebc9bbb6e31e88cd8adc131b5eddd46daf1a8f25a2e1667481c6978ff3956"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt"
+  },
+  {
+    "scenario": "machine_good_record",
+    "target": "结构化计算输入",
+    "index": 2,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3113,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3113,
+      "scrollY": 2075,
+      "text": "结构化计算输入（逐项真实来源）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3113,
+      "ih": 900,
+      "y": 1425
+    },
+    "requested_y": 1425,
+    "visible_snippet": {
+      "bottom": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "top": "unit_net_weight",
+      "y": 1425
+    },
+    "screenshot": "evidence/machine_good_record-2-prev-.png",
+    "png": {
+      "bytes": 129335,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "8771062210d7a1c50e8e55767861d6f413f9c340392f166f2dd90f11973d087d"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt"
+  },
+  {
+    "scenario": "machine_good_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3075,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3075,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3075,
+      "ih": 900,
+      "y": 1138
+    },
+    "requested_y": 1138,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板",
+      "y": 1138
+    },
+    "screenshot": "evidence/machine_good_cell-1-target-.png",
+    "png": {
+      "bytes": 129186,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1387adddc55e8cc7af28f39744ea761333d24616068f469846d3d943c7998c92"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt"
+  },
+  {
+    "scenario": "machine_good_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3075,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3075,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3075,
+      "ih": 900,
+      "y": 1788
+    },
+    "requested_y": 1788,
+    "visible_snippet": {
+      "bottom": "旧单票路径：没有批次确认/窄范围审查记录（人工修正见任务页 overrides）。",
+      "top": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "y": 1788
+    },
+    "screenshot": "evidence/machine_good_cell-1-next-.png",
+    "png": {
+      "bytes": 132675,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "32d2a9c209db79c8e23cd5cfbe519914ca114685da5cbc10bbe8cea3933af9c7"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt"
+  },
+  {
+    "scenario": "machine_good_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3075,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3075,
+      "scrollY": 1138,
+      "text": "追溯链 完整（旧单票路径；无冻结映射/快照）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3075,
+      "ih": 900,
+      "y": 1196
+    },
+    "requested_y": 1196,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "1. 输出 artifact / sheet / cell",
+      "y": 1196
+    },
+    "screenshot": "evidence/machine_good_cell-1-middle-.png",
+    "png": {
+      "bytes": 125370,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "2f4e46aeaf8e4b288142c7cfcd5c69ba8a7e8007c8a5bac9379a9d1db96c0282"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt"
+  },
+  {
+    "scenario": "machine_good_cell",
+    "target": "结构化计算输入",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3075,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 20.8515625,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3075,
+      "scrollY": 2038,
+      "text": "结构化计算输入（逐项真实来源）",
+      "top": -0.1484375,
+      "visible": false
+    },
+    "metrics_after": {
+      "h": 3075,
+      "ih": 900,
+      "y": 2038
+    },
+    "requested_y": 2038,
+    "visible_snippet": {
+      "bottom": "模板\nmachine_materials · machine_materials.xlsx · sheet 企业物料\n保护行/数据起始\n5 / 6\n产物登记哈希\n4cdf2f540bd584956410d135c30b2e9b2a6e7cf21ad0a9f3979873e3c2cee61f\n当前模板哈希\n4cdf2f540bd584956410d135c30b2e9b2a6e7cf21ad0a9f3979873e3c2cee61f 一致\n输出列契约\nA=part_code · B=hs_code · C=product_name · D=declaration · E=decl_unit · ",
+      "top": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "y": 2038
+    },
+    "screenshot": "evidence/machine_good_cell-2-target-.png",
+    "png": {
+      "bytes": 170808,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "659ddc057e0a2af7be688495532fafa466469897ea791a0bc1a292c257cd3bd7"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt"
+  },
+  {
+    "scenario": "machine_good_cell",
+    "target": "结构化计算输入",
+    "index": 2,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3075,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 20.8515625,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3075,
+      "scrollY": 2038,
+      "text": "结构化计算输入（逐项真实来源）",
+      "top": -0.1484375,
+      "visible": false
+    },
+    "metrics_after": {
+      "h": 3075,
+      "ih": 900,
+      "y": 1388
+    },
+    "requested_y": 1388,
+    "visible_snippet": {
+      "bottom": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "top": "unit_net_weight",
+      "y": 1388
+    },
+    "screenshot": "evidence/machine_good_cell-2-prev-.png",
+    "png": {
+      "bytes": 127834,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "664091ecdec3807f83beea1bee0d93bdf13c1b62745722af30e49316db41f0fb"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt"
+  },
+  {
+    "scenario": "machine_missing_mail",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3024,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3024,
+      "scrollY": 1138,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3024,
+      "ih": 900,
+      "y": 1138
+    },
+    "requested_y": 1138,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"normalize_so\",\n  \"version\": 1,\n  \"expression\": \"normalize order identifier (leading zero)\",\n  \"before\": \"620192963\",\n  \"after\": \"0620192963\"\n}",
+      "top": "不适用：冻结映射/确认快照（旧单票路径）",
+      "y": 1138
+    },
+    "screenshot": "evidence/machine_missing_mail-1-target-.png",
+    "png": {
+      "bytes": 121589,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "85596ceeeee69dc5340c17a00d1af73c83baf9bf0e47aeef5b80d1d14ff3cde2"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt"
+  },
+  {
+    "scenario": "machine_missing_mail",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3024,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3024,
+      "scrollY": 1138,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3024,
+      "ih": 900,
+      "y": 1788
+    },
+    "requested_y": 1788,
+    "visible_snippet": {
+      "bottom": "7. 确认快照（可信哈希）",
+      "top": "结构化输入未通过实际证据核对：order_raw",
+      "y": 1788
+    },
+    "screenshot": "evidence/machine_missing_mail-1-next-.png",
+    "png": {
+      "bytes": 132125,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "8d09ef2225f2f44e95547d0a55cbf8f4d678486de7f78a3d66336778fa990923"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt"
+  },
+  {
+    "scenario": "machine_missing_mail",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3024,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3024,
+      "scrollY": 1138,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3024,
+      "ih": 900,
+      "y": 1168
+    },
+    "requested_y": 1168,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"normalize_so\",\n  \"version\": 1,\n  \"expression\": \"normalize order identifier (leading zero)\",\n  \"before\": \"620192963\",\n  \"after\": \"0620192963\"\n}",
+      "top": "字段 so 来源不完整：结构化输入未通过实际证据核对：order_raw",
+      "y": 1168
+    },
+    "screenshot": "evidence/machine_missing_mail-1-middle-.png",
+    "png": {
+      "bytes": 118945,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "ca0c775505a5f48e04f89767462914c0822d6909815445f2004c69be38f76f74"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt"
+  },
+  {
+    "scenario": "machine_missing_mail",
+    "target": "来源邮件文件缺失",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3024,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 77,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3024,
+      "scrollY": 2124,
+      "text": "来源邮件文件缺失（被清理）",
+      "top": 55,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3024,
+      "ih": 900,
+      "y": 2124
+    },
+    "requested_y": 2124,
+    "visible_snippet": {
+      "bottom": "限制说明：普通 append-only 审计 + 哈希可检出改动，但本机数据库管理员仍可直接改库/改文件， 因此这不是\"防管理员篡改\"的保证；文件清理/测试数据清空/备份恢复会影响对应环节的可追溯性。",
+      "top": "-",
+      "y": 2124
+    },
+    "screenshot": "evidence/machine_missing_mail-2-target-.png",
+    "png": {
+      "bytes": 179194,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "3b575dad7d6134b4dd817d6a6dfa28e9aa8c3bf1a2c6aaa9e67b4c58721b9910"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt"
+  },
+  {
+    "scenario": "machine_missing_mail",
+    "target": "来源邮件文件缺失",
+    "index": 2,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3024,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 77,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3024,
+      "scrollY": 2124,
+      "text": "来源邮件文件缺失（被清理）",
+      "top": 55,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3024,
+      "ih": 900,
+      "y": 1474
+    },
+    "requested_y": 1474,
+    "visible_snippet": {
+      "bottom": "4. 映射 / 规则 / 提案版本",
+      "top": "输出值\n0620192963\n标准值\n0620192963\n比对\n输出值与标准值一致",
+      "y": 1474
+    },
+    "screenshot": "evidence/machine_missing_mail-2-prev-.png",
+    "png": {
+      "bytes": 127282,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "0afc24dc9e1bba70d40d5a89bb267727af7297237baf68c384fa38d28c7ad9bf"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 1138
+    },
+    "requested_y": 1138,
+    "visible_snippet": {
+      "bottom": "字段 unit_net_weight ← N6 一致\n输出值\n12000\n标准值\n12000\n比对\n输出值与标准值一致\n2. 标准值与采用前后差异\n字段\nunit_net_weight\n标准值\n12000\n期望输出\n12000\n与输出比对\n一致 输出值与标准值一致\n处理期 provenance 原始记录\n3. 原始来源（原值 / 公式 / 缓存 / 哈希）\n来源类型\ncomputed · 箱单组净重24000÷数量2\n定位\nmachine.xlsx · PL !B30\n缺失原因\n结构化输入未通过实际证据核对：net_weight_total\n计算/规范化操作（版本化规则）\n{\n  \"rule\"",
+      "top": "不适用：冻结映射/确认快照（旧单票路径）",
+      "y": 1138
+    },
+    "screenshot": "evidence/machine_wrong_record-1-target-.png",
+    "png": {
+      "bytes": 136130,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "c6344c36c51c8b065957372ab2d081ea30fb5bbe77b215d6392d6fdc212c9f44"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 1788
+    },
+    "requested_y": 1788,
+    "visible_snippet": {
+      "bottom": "该记录/版本没有 task_issues 记录。",
+      "top": "machine.xlsx · PL !B30",
+      "y": 1788
+    },
+    "screenshot": "evidence/machine_wrong_record-1-next-.png",
+    "png": {
+      "bytes": 147410,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "25a0f9a2e5b31d75e5fc984972c7d82bdbbcfa4bd4a65a700f59c635aa10909b"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 1245
+    },
+    "requested_y": 1245,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "字段 unit_net_weight 来源不完整：结构化输入未通过实际证据核对：net_weight_total\n字段 unit_net_weight 的结构化输入声明值与实际证据不一致",
+      "y": 1245
+    },
+    "screenshot": "evidence/machine_wrong_record-1-middle-.png",
+    "png": {
+      "bytes": 132996,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "36f6b5f30fd7cdbb2b29a5ac8806b408ff71667c6909f226aa5e42d68e0c89ca"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "WRONG_UNIT",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 962.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 1245,
+      "text": "{\n  \"id\": 139,\n  \"task_id\": \"task_eb3657f385c1dc3b6e726c07\",\n  \"version\": 1,\n  \"record_key\": \"FAKE001\",\n  \"field\": \"unit_net_weight\",\n  \"source_kind\": \"computed\",\n  \"mail_id\": null,\n  \"created_at\": \"2026-11-15T14:59:10Z\",\n  \"row_index\": 0,\n",
+      "top": 542.5,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 1895
+    },
+    "requested_y": 1895,
+    "visible_snippet": {
+      "bottom": "旧单票路径：没有批次确认/窄范围审查记录（人工修正见任务页 overrides）。",
+      "top": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "y": 1895
+    },
+    "screenshot": "evidence/machine_wrong_record-2-next-WRONG_UNIT.png",
+    "png": {
+      "bytes": 138651,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "0d20152af8b1e592d30cea81e9b1a104bc775d131ca0396f550ec3ab971123f7"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "权威维度",
+    "index": 3,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 22,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 2200,
+      "text": "输入单位 'WRONG_UNIT' 与权威维度 KG 不符",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 2200
+    },
+    "requested_y": 2200,
+    "visible_snippet": {
+      "bottom": "追溯链 不可信（哈希/值一致性复核失败）\n\n未记录/不完整环节：来源证据（unit_net_weight）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n字段 unit_net_weight 来源不完整：结构化输入未通过实际证据核对：net_weight_total\n字段 unit_net_weight 的结构化输入声明值与实际证据不一致\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n记录：FAKE001 · 字段 unit_net_weight\n\n输出行： 企业物料 上传.xlsx 行 6 SEM发运沟通表 上传.xlsx 行 3\n\n字段 unit_net_",
+      "top": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "y": 2200
+    },
+    "screenshot": "evidence/machine_wrong_record-3-target-.png",
+    "png": {
+      "bytes": 185190,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "294130732a2b8ae8d97aec90e1f3a2829dd49c920ac99f2e3071aa63e23c650a"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_record",
+    "target": "权威维度",
+    "index": 3,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3164,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 22,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3164,
+      "scrollY": 2200,
+      "text": "输入单位 'WRONG_UNIT' 与权威维度 KG 不符",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3164,
+      "ih": 900,
+      "y": 1550
+    },
+    "requested_y": 1550,
+    "visible_snippet": {
+      "bottom": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "top": "2. 标准值与采用前后差异",
+      "y": 1550
+    },
+    "screenshot": "evidence/machine_wrong_record-3-prev-.png",
+    "png": {
+      "bytes": 136936,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "93006e9041f8d3870acbbeed8e2db20e96f835ace852bfa8221d9c5cf47ec5b2"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 1138
+    },
+    "requested_y": 1138,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "不适用：冻结映射/确认快照（旧单票路径）",
+      "y": 1138
+    },
+    "screenshot": "evidence/machine_wrong_cell-1-target-.png",
+    "png": {
+      "bytes": 141344,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "173fbde14b9fe37c89a169306f659ae056f47e46d0ce9b169c28932b64125e48"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 1788
+    },
+    "requested_y": 1788,
+    "visible_snippet": {
+      "bottom": "追溯链 不可信（哈希/值一致性复核失败）\n\n未记录/不完整环节：来源证据（unit_net_weight）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n字段 unit_net_weight 来源不完整：结构化输入未通过实际证据核对：net_weight_total\n字段 unit_net_weight 的结构化输入声明值与实际证据不一致\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n企业物料 上传.xlsx （#3，v1） 下载\n位置\n企业物料!N6 · 列 N → 字段 unit",
+      "top": "计算/规范化操作（版本化规则）",
+      "y": 1788
+    },
+    "screenshot": "evidence/machine_wrong_cell-1-next-.png",
+    "png": {
+      "bytes": 140663,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "623a0d578519c9660b873496887b1891e4ff578bc2cf9c6ab1b3fd0b16599a71"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 1138,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 1224
+    },
+    "requested_y": 1224,
+    "visible_snippet": {
+      "bottom": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "top": "字段 unit_net_weight 的结构化输入声明值与实际证据不一致",
+      "y": 1224
+    },
+    "screenshot": "evidence/machine_wrong_cell-1-middle-.png",
+    "png": {
+      "bytes": 131448,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "5108a0608ac348cb08f57d3bce232f3fb3251e79ebd05ed340e442c22bae8460"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "WRONG_UNIT",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 930.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 1224,
+      "text": "{\n  \"id\": 139,\n  \"task_id\": \"task_eb3657f385c1dc3b6e726c07\",\n  \"version\": 1,\n  \"record_key\": \"FAKE001\",\n  \"field\": \"unit_net_weight\",\n  \"source_kind\": \"computed\",\n  \"mail_id\": null,\n  \"created_at\": \"2026-11-15T14:59:10Z\",\n  \"row_index\": 0,\n",
+      "top": 510.5,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 1874
+    },
+    "requested_y": 1874,
+    "visible_snippet": {
+      "bottom": "追溯链 不可信（哈希/值一致性复核失败）\n\n未记录/不完整环节：来源证据（unit_net_weight）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n字段 unit_net_weight 来源不完整：结构化输入未通过实际证据核对：net_weight_total\n字段 unit_net_weight 的结构化输入声明值与实际证据不一致\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n企业物料 上传.xlsx （#3，v1） 下载\n位置\n企业物料!N6 · 列 N → 字段 unit",
+      "top": "{\n  \"rule\": \"per_unit_net_weight\",\n  \"version\": 1,\n  \"expression\": \"net_weight_total / qty\",\n  \"rounding\": \"template MAX_DP_WEIGHT quantization\",\n  \"qty_semantics\": \"weight_group_qty\"\n}",
+      "y": 1874
+    },
+    "screenshot": "evidence/machine_wrong_cell-2-next-WRONG_UNIT.png",
+    "png": {
+      "bytes": 140571,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "76c95d8f2153f3d8c531cf8c4f61840a6a7b365283ce5fe2bfbf60b7ae3b63d6"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "权威维度",
+    "index": 3,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21.96875,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 2175.5,
+      "text": "输入单位 'WRONG_UNIT' 与权威维度 KG 不符",
+      "top": -0.03125,
+      "visible": false
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 2175
+    },
+    "requested_y": 2175,
+    "visible_snippet": {
+      "bottom": "追溯链 不可信（哈希/值一致性复核失败）\n\n未记录/不完整环节：来源证据（unit_net_weight）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n字段 unit_net_weight 来源不完整：结构化输入未通过实际证据核对：net_weight_total\n字段 unit_net_weight 的结构化输入声明值与实际证据不一致\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n企业物料 上传.xlsx （#3，v1） 下载\n位置\n企业物料!N6 · 列 N → 字段 unit",
+      "top": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "y": 2175
+    },
+    "screenshot": "evidence/machine_wrong_cell-3-target-.png",
+    "png": {
+      "bytes": 185301,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "9a4314ebf93f9dfdfda80939b6eb8c5624292d76a22e8c86da7321d7353a124d"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "machine_wrong_cell",
+    "target": "权威维度",
+    "index": 3,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 3127,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21.96875,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 3127,
+      "scrollY": 2175.5,
+      "text": "输入单位 'WRONG_UNIT' 与权威维度 KG 不符",
+      "top": -0.03125,
+      "visible": false
+    },
+    "metrics_after": {
+      "h": 3127,
+      "ih": 900,
+      "y": 1525
+    },
+    "requested_y": 1525,
+    "visible_snippet": {
+      "bottom": "machine.xlsx\nae0bc059b97d44abc0b8…\n哈希一致",
+      "top": "unit_net_weight",
+      "y": 1525
+    },
+    "screenshot": "evidence/machine_wrong_cell-3-prev-.png",
+    "png": {
+      "bytes": 140533,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1ea23d87ca375b94ca11322317fef768225abe9ebe203ed6ccd97e913987a11f"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt"
+  },
+  {
+    "scenario": "preflight",
+    "target": "清空测试任务数据",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/health",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 1664,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/health",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 495,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 1664,
+      "scrollY": 764,
+      "text": "清空测试任务数据",
+      "top": 469.5,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 1664,
+      "ih": 900,
+      "y": 764
+    },
+    "requested_y": 764,
+    "visible_snippet": {
+      "bottom": "清空测试任务数据\n\n初始化身份：test；当前模式：test；曾用于生产：否；进行中任务：0\n\n当前不可清空：存在已确认批次子任务（batch_tasks，1 条）：当前清空不支持删除不可变批次历史，已拒绝且不会删除任何文件；请先处理批次/保留该运行\n\n将清除：tasks / task_versions / task_inputs / task_overrides；task_issues / field_provenance / task_artifacts / task_events；outbox 邮件记录（含无任务邮件）；mail_messages 与 runtime/mail 下按年月子",
+      "top": "imap_env\n未检测到\nsmtp_env\n未检测到\nimap_windows_store\n未检测到\nsmtp_windows_store\n未检测到",
+      "y": 764
+    },
+    "screenshot": "evidence/preflight-1-target-.png",
+    "png": {
+      "bytes": 144346,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "cd6c6df2fe1650cdf2a795e1d509dd3316a3c39821f6fd11a8e7e538b11c8a18"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preflight.txt"
+  },
+  {
+    "scenario": "preflight",
+    "target": "清空测试任务数据",
+    "index": 1,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/health",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 1664,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/health",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 495,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 1664,
+      "scrollY": 764,
+      "text": "清空测试任务数据",
+      "top": 469.5,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 1664,
+      "ih": 900,
+      "y": 114
+    },
+    "requested_y": 114,
+    "visible_snippet": {
+      "bottom": "启动恢复\n{}",
+      "top": "22",
+      "y": 114
+    },
+    "screenshot": "evidence/preflight-1-prev-.png",
+    "png": {
+      "bytes": 76423,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1bea376680d9ef9e5b5695e8ec7e54de559c350e38c1f178fc04bdeaa016d4b9"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preflight.txt"
+  },
+  {
+    "scenario": "cross_ticket",
+    "target": "Trace target",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?artifact_id=3&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 900,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?artifact_id=3&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 48,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 900,
+      "scrollY": 0,
+      "text": "{\"detail\":\"Trace target not found for this task\"}",
+      "top": 13,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 900,
+      "ih": 900,
+      "y": 0
+    },
+    "requested_y": 0,
+    "visible_snippet": {
+      "bottom": "{\"detail\":\"Trace target not found for this task\"}",
+      "top": "{\"detail\":\"Trace target not found for this task\"}",
+      "y": 0
+    },
+    "screenshot": "evidence/cross_ticket-1-target-Trace_target.png",
+    "png": {
+      "bytes": 11728,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1e2e5cbe6eee68f85baf6c058f188c9417e07a5feec7de3ed30721da1bdf993b"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/cross_ticket.txt"
+  },
+  {
+    "scenario": "off",
+    "target": "ai.mode = off",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+    "page": "47fbba28-a135-4ea0-8968-c9fa70c86b30",
+    "page_key": "off",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2012,
+      "ih": 900,
+      "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+      "y": 0
+    },
+    "scroll": {
+      "found": false,
+      "innerHeight": 900,
+      "scrollHeight": 2012,
+      "scrollY": 0
+    },
+    "metrics_after": {
+      "h": 2012,
+      "ih": 900,
+      "y": 0
+    },
+    "requested_y": 0,
+    "visible_snippet": {
+      "bottom": "sets",
+      "top": "例外确认与审核准备",
+      "y": 0
+    },
+    "screenshot": "evidence/off-1-target-ai_mode_off.png",
+    "png": {
+      "bytes": 134972,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "0a4270a53ff0be44ccff68e80332b369b2c68ad001010c4512dbecc857eb0cc1"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/off.txt"
+  },
+  {
+    "scenario": "off",
+    "target": "ai.mode = off",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+    "page": "47fbba28-a135-4ea0-8968-c9fa70c86b30",
+    "page_key": "off",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2012,
+      "ih": 900,
+      "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+      "y": 0
+    },
+    "scroll": {
+      "found": false,
+      "innerHeight": 900,
+      "scrollHeight": 2012,
+      "scrollY": 0
+    },
+    "metrics_after": {
+      "h": 2012,
+      "ih": 900,
+      "y": 650
+    },
+    "requested_y": 650,
+    "visible_snippet": {
+      "bottom": "操作（职责分离，互不替代）\n1. 分析 / 重新分析（只提交异步作业；不等于 stage/采用）\n\n模型关闭：不能提交分析。请先在设置页显式切换模式。\n\n2. 本票 stage（准备冻结映射；仍不是采用）\n\n当前 ai.mode=off：不允许模型提案本票 stage（不静默升级）。\n\n3. 采用（只能通过确认建票；本页不提供采用按钮）\n\n确认建票会在同一事务内复核批次/方案/候选/规则/pins/资产清单并原子采用 staged 提案。 前往批次确认页\n\n4. 拒绝模型建议（独立审计动作）\n5. 通用规则启用/停用（第三类权限，独立页面）\n\n模型路径绝不自动启用/停用规则；本票采用也不会把模",
+      "top": "net_weight",
+      "y": 650
+    },
+    "screenshot": "evidence/off-1-next-ai_mode_off.png",
+    "png": {
+      "bytes": 77906,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "46091dbd7307b101050b7cdb24e65dc6ae7f4ab46c43b362b62a9bda047a2d24"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/off.txt"
+  },
+  {
+    "scenario": "off",
+    "target": "模型分析未启用",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+    "page": "47fbba28-a135-4ea0-8968-c9fa70c86b30",
+    "page_key": "off",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2012,
+      "ih": 900,
+      "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 45,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2012,
+      "scrollY": 155,
+      "text": "模型分析未启用（ai.mode=off）：提交会被拒绝且零 provider 调用；已启用规则路径不受影响。 需要模型建议时，请在 设置 显式切换 shadow/assisted 并填写审计理由。",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2012,
+      "ih": 900,
+      "y": 155
+    },
+    "requested_y": 155,
+    "visible_snippet": {
+      "bottom": "原文 / 单元格 / 公式（问题来源，只读）",
+      "top": "按票识别状态",
+      "y": 155
+    },
+    "screenshot": "evidence/off-2-target-.png",
+    "png": {
+      "bytes": 116651,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "827c2db7103bfa99a8ffc5dac04753d306fb095b3794a72780a10e0e5e0a218e"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/off.txt"
+  },
+  {
+    "scenario": "off",
+    "target": "模型分析未启用",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+    "page": "47fbba28-a135-4ea0-8968-c9fa70c86b30",
+    "page_key": "off",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2012,
+      "ih": 900,
+      "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 45,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2012,
+      "scrollY": 155,
+      "text": "模型分析未启用（ai.mode=off）：提交会被拒绝且零 provider 调用；已启用规则路径不受影响。 需要模型建议时，请在 设置 显式切换 shadow/assisted 并填写审计理由。",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2012,
+      "ih": 900,
+      "y": 805
+    },
+    "requested_y": 805,
+    "visible_snippet": {
+      "bottom": "2. 本票 stage（准备冻结映射；仍不是采用）",
+      "top": "识别与问题\n类别\nparts\n识别状态\nrecognized 已识别，待人工确认 — 当前无唯一规则命中\n需要确认\n否\n匹配规则\n0 条 enabled 规则命中 （检出 profile：parts_invoice_v1）\n金额 / 数量 / 重量事实（仅展示，不构成批准）\namount\t75.75\ngross_weight\t110\nnet_weight\t15\npackages\t2\nsets\t3\ntare_weight\t10",
+      "y": 805
+    },
+    "screenshot": "evidence/off-2-next-.png",
+    "png": {
+      "bytes": 101246,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "e3dd28cd043297a1853efb8723990a2da5d9b236dd675afc7aba3e069b39f6d1"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/off.txt"
+  },
+  {
+    "scenario": "preview_before",
+    "target": "采用前 / 采用后预览",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "page_key": "preview_before",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4689,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4689,
+      "scrollY": 1515.5,
+      "text": "采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4689,
+      "ih": 900,
+      "y": 1515
+    },
+    "requested_y": 1515,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "pending 提案 prop_f71c2f9d022b925888988ad8 created_by=model:fake · 2026-11-15T14:59:59Z\n\n验证：无阻断 （pass 18 / fail 0） 模型 confidence=0.9（仅展示，不决定放行）\n\n采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）\n\n前值：当前未采用映射：没有本票标准记录（仅候选原始证据）。后值：采用后预览（profile parts_invoice_v1@2；仅预览，未写入）。 “变化”只表示 raw→标准值差异（如规范化/数值量化），不代表已批准。\n\n当前候选事实（",
+      "y": 1515
+    },
+    "screenshot": "evidence/preview_before-1-target-.png",
+    "png": {
+      "bytes": 120150,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "07b8ffe3fd869b5481dac3307b4215ff48e9cfefc261628e080ed2e8138a69ab"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt"
+  },
+  {
+    "scenario": "preview_before",
+    "target": "采用前 / 采用后预览",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "page_key": "preview_before",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4689,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4689,
+      "scrollY": 1515.5,
+      "text": "采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4689,
+      "ih": 900,
+      "y": 2165
+    },
+    "requested_y": 2165,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Unit Price\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "y": 2165
+    },
+    "screenshot": "evidence/preview_before-1-next-.png",
+    "png": {
+      "bytes": 70474,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "29f5cd93dd38401c9ba71052bea7050e19d33df4a5ef2d7f88fa421cd773ef70"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt"
+  },
+  {
+    "scenario": "preview_before",
+    "target": "采用前 / 采用后预览",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "page_key": "preview_before",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4689,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4689,
+      "scrollY": 1515.5,
+      "text": "采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4689,
+      "ih": 900,
+      "y": 2083
+    },
+    "requested_y": 2083,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Unit Price\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "y": 2083
+    },
+    "screenshot": "evidence/preview_before-1-middle-.png",
+    "png": {
+      "bytes": 69896,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "a40611ad83c366a0aa21dc7c0965768e4439bbe64c7adcd583b7a18c50cd1102"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt"
+  },
+  {
+    "scenario": "preview_before",
+    "target": "本票 stage",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "page_key": "preview_before",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4689,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 42,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4689,
+      "scrollY": 343,
+      "text": "可在例外确认页审阅并本票 stage（不是采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4689,
+      "ih": 900,
+      "y": 343
+    },
+    "requested_y": 343,
+    "visible_snippet": {
+      "bottom": "异步模型作业（页面不等待 provider）",
+      "top": "例外确认与审核准备\n批次 batch_1df475def1ab4d5b3e98b1b8 · 方案 v1 plan_56b446392ee63fb50b3b5c0f · ai.mode = assisted\n返回批次页\n该批次模型作业\nai.mode=assisted：可对服务端已登记 pending 提案做本票 staging。 stage 只是准备，不是采用；采用只在批次确认建票事务内发生。\n按票识别状态\n候选票\t类别\t识别状态\t匹配规则\t最近作业\tpending 建议\t\ncand-4742bea86202cdc3\ninvoice_no=SYN-KITINV-001 · mso=SYNKM1",
+      "y": 343
+    },
+    "screenshot": "evidence/preview_before-2-target-stage.png",
+    "png": {
+      "bytes": 112968,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "1299e9466269e201e3f09b11d3ac6dd162ee62fb1b28ad40c2d2d352a55a5ac1"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt"
+  },
+  {
+    "scenario": "preview_before",
+    "target": "本票 stage",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "page_key": "preview_before",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4689,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 42,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4689,
+      "scrollY": 343,
+      "text": "可在例外确认页审阅并本票 stage（不是采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4689,
+      "ih": 900,
+      "y": 993
+    },
+    "requested_y": 993,
+    "visible_snippet": {
+      "bottom": "6",
+      "top": "原文 / 单元格 / 公式（问题来源，只读）\n\n该候选没有可定位的问题来源单元格。",
+      "y": 993
+    },
+    "screenshot": "evidence/preview_before-2-next-stage.png",
+    "png": {
+      "bytes": 163886,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "922b1a59eba1e48bfc007d7e6ec9e67eea629b30b682568bf20443ea40cd7cd2"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt"
+  },
+  {
+    "scenario": "preview_after_same",
+    "target": "已 stage（未采用）",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "page_key": "preview_same",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4724,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 22,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4724,
+      "scrollY": 1444.5,
+      "text": "已 stage（未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4724,
+      "ih": 900,
+      "y": 1444
+    },
+    "requested_y": 1444,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "已准备冻结映射摘要 f4f6acb3ea94089085d1b880a0dec719af5313c1b2895e1771401d607842b103 origin=proposal profile parts_invoice_v1@2 validator=2 extractor=1 adapter=2",
+      "y": 1444
+    },
+    "screenshot": "evidence/preview_after_same-1-target-stage.png",
+    "png": {
+      "bytes": 154835,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "22e1e8aa32cd70df095fe1e070924a1ac295a91cf4733b55d8dcccc50b2beef1"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt"
+  },
+  {
+    "scenario": "preview_after_same",
+    "target": "已 stage（未采用）",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "page_key": "preview_same",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4724,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 22,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4724,
+      "scrollY": 1444.5,
+      "text": "已 stage（未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4724,
+      "ih": 900,
+      "y": 2094
+    },
+    "requested_y": 2094,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Unit Price\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "y": 2094
+    },
+    "screenshot": "evidence/preview_after_same-1-next-stage.png",
+    "png": {
+      "bytes": 68538,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "f9be6ac8e895788ace0188f8fe6c7560e290c79444a5925ade4184cf74801d52"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt"
+  },
+  {
+    "scenario": "preview_after_same",
+    "target": "已 stage（未采用）",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "page_key": "preview_same",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4724,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 22,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4724,
+      "scrollY": 1444.5,
+      "text": "已 stage（未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4724,
+      "ih": 900,
+      "y": 2103
+    },
+    "requested_y": 2103,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Unit Price\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "y": 2103
+    },
+    "screenshot": "evidence/preview_after_same-1-middle-stage.png",
+    "png": {
+      "bytes": 68895,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "5de3d3e295ee259f992cd93dc789bf424580e59799cb3c283dcfe3a9ba6885fd"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt"
+  },
+  {
+    "scenario": "preview_after_same",
+    "target": "采用前 / 采用后预览",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "page_key": "preview_same",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4724,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4724,
+      "scrollY": 1550.5,
+      "text": "采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4724,
+      "ih": 900,
+      "y": 1550
+    },
+    "requested_y": 1550,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "pending 提案 prop_f71c2f9d022b925888988ad8 已 stage（未采用） created_by=model:fake · 2026-11-15T14:59:59Z\n\n验证：无阻断 （pass 18 / fail 0） 模型 confidence=0.9（仅展示，不决定放行）\n\n已准备冻结映射摘要 f4f6acb3ea94089085d1b880a0dec719af5313c1b2895e1771401d607842b103 origin=proposal profile parts_invoice_v1@2 validator=2 extractor=1 ad",
+      "y": 1550
+    },
+    "screenshot": "evidence/preview_after_same-2-target-.png",
+    "png": {
+      "bytes": 120167,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "5467d1d35a0f98414b4e6cef1027adb5bff20e58099b6103b5511ef388bf3130"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt"
+  },
+  {
+    "scenario": "preview_after_same",
+    "target": "采用前 / 采用后预览",
+    "index": 2,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "page_key": "preview_same",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 4724,
+      "ih": 900,
+      "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 4724,
+      "scrollY": 1550.5,
+      "text": "采用前 / 采用后预览（真实受限映射执行器投影；只读，未写出/未采用）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 4724,
+      "ih": 900,
+      "y": 2200
+    },
+    "requested_y": 2200,
+    "visible_snippet": {
+      "bottom": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Unit Price\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "top": "{\n  \"column\": {\n    \"header_row\": 10,\n    \"kind\": \"header\",\n    \"text\": \"Part Code\"\n  },\n  \"op\": \"column\",\n  \"region\": \"reg_2c968fe607ee3fd153177619\",\n  \"rows\": {\n    \"header_row\": 10,\n    \"kind\": \"after_header\",\n    \"stop_at\": \"total\"\n  }\n}",
+      "y": 2200
+    },
+    "screenshot": "evidence/preview_after_same-2-next-.png",
+    "png": {
+      "bytes": 70451,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "a9de8ff6b1c481d1bb638ee6259ef271403e470cf4a6850d8329985ba0eebfb9"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt"
+  },
+  {
+    "scenario": "template_drift",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2681,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2681,
+      "scrollY": 1103,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2681,
+      "ih": 900,
+      "y": 1103
+    },
+    "requested_y": 1103,
+    "visible_snippet": {
+      "bottom": "追溯链 部分（存在未记录的环节）\n\n未记录/不完整环节：当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；这是当前模板版本漂移，不是产物/业务值篡改）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （#5，v1） 下载\n位置\n导入模板!B6 · 列 B → 字段 part_code\n输出值\nSYN-V4-DRIFT\nrecord_key\nS",
+      "top": "不适用：冻结映射/确认快照（旧单票路径）",
+      "y": 1103
+    },
+    "screenshot": "evidence/template_drift-1-target-.png",
+    "png": {
+      "bytes": 151427,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "b7eb39217deef74b5d596572aaeb94e124e9a959ebdee7c0a538d7e2948f4cc9"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt"
+  },
+  {
+    "scenario": "template_drift",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "next",
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2681,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2681,
+      "scrollY": 1103,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2681,
+      "ih": 900,
+      "y": 1753
+    },
+    "requested_y": 1753,
+    "visible_snippet": {
+      "bottom": "限制说明：普通 append-only 审计 + 哈希可检出改动，但本机数据库管理员仍可直接改库/改文件， 因此这不是\"防管理员篡改\"的保证；文件清理/测试数据清空/备份恢复会影响对应环节的可追溯性。",
+      "top": "SYN-V4-DRIFT（string）",
+      "y": 1753
+    },
+    "screenshot": "evidence/template_drift-1-next-.png",
+    "png": {
+      "bytes": 188666,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "387b1b853d9701659844a9468f37acfe764e35a3515318c89c4a66c7375fe88f"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt"
+  },
+  {
+    "scenario": "template_drift",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2681,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2681,
+      "scrollY": 1103,
+      "text": "追溯链 部分（存在未记录的环节）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2681,
+      "ih": 900,
+      "y": 979
+    },
+    "requested_y": 979,
+    "visible_snippet": {
+      "bottom": "drift-v4.xlsx · 任务输入\n43e49fe5376edac5cf8959dc193925aed4eb0b7bca357c84d365b8b05b504d75\n字节哈希与登记一致",
+      "top": "查询\n产物\n选择产物\n出口台账表体.xlsx #5\n单元格\nsheet（可选，留空按模板）\n从输出单元格追溯\nrecord_key\n该版本记录键\nSYN-V4-DRIFT\nfield（可选，留空列出全部）\n从记录/字段追溯\n\n只允许本任务的 artifact / record_key / 已登记离线运行；跨任务或不存在一律 404。 查询只读，不修改任何数据、不执行公式、不调用模型/网络。离线运行追溯会先复核 manifest 与所有保留字节哈希，失败则拒绝读取并显示校验失败原因。",
+      "y": 979
+    },
+    "screenshot": "evidence/template_drift-1-middle-.png",
+    "png": {
+      "bytes": 156128,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "26dddb70c08f93176f3442b35698cd063a2970b294ecb61fe6a4df23b686d140"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt"
+  },
+  {
+    "scenario": "template_drift",
+    "target": "当前固定模板版本漂移",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2681,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2681,
+      "scrollY": 1142.5,
+      "text": "未记录/不完整环节：当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2681,
+      "ih": 900,
+      "y": 1142
+    },
+    "requested_y": 1142,
+    "visible_snippet": {
+      "bottom": "追溯链 部分（存在未记录的环节）\n\n未记录/不完整环节：当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；这是当前模板版本漂移，不是产物/业务值篡改）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （#5，v1） 下载\n位置\n导入模板!B6 · 列 B → 字段 part_code\n输出值\nSYN-V4-DRIFT\nrecord_key\nS",
+      "top": "当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；这是当前模板版本漂移，不是产物/业务值篡改）",
+      "y": 1142
+    },
+    "screenshot": "evidence/template_drift-2-target-.png",
+    "png": {
+      "bytes": 153878,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "5234e3871bdb951f179ddae05b70f63b0543035b1179edd97a5a7e018ca2c112"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt"
+  },
+  {
+    "scenario": "template_drift",
+    "target": "当前固定模板版本漂移",
+    "index": 2,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2681,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2681,
+      "scrollY": 1142.5,
+      "text": "未记录/不完整环节：当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2681,
+      "ih": 900,
+      "y": 492
+    },
+    "requested_y": 492,
+    "visible_snippet": {
+      "bottom": "追溯链 部分（存在未记录的环节）\n\n未记录/不完整环节：当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；这是当前模板版本漂移，不是产物/业务值篡改）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （#5，v1） 下载\n位置\n导入模板!B6 · 列 B → 字段 part_code\n输出值\nSYN-V4-DRIFT\nrecord_key\nS",
+      "top": "批次离线执行（挂起，未发布）\n\n当前版本没有显式登记的离线运行。已确认批次子任务保持挂起；默认的 run-batch-offline 不写本目录。",
+      "y": 492
+    },
+    "screenshot": "evidence/template_drift-2-prev-.png",
+    "png": {
+      "bytes": 140374,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "ec7125e413c9e843349903f3bd48ef4087c2e76d06d15e00414e8ba90842dabc"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt"
+  },
+  {
+    "scenario": "artifact_tamper",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2541,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2541,
+      "scrollY": 1103,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2541,
+      "ih": 900,
+      "y": 1103
+    },
+    "requested_y": 1103,
+    "visible_snippet": {
+      "bottom": "c4279b494d1d4a74bb98",
+      "top": "不适用：冻结映射/确认快照（旧单票路径）",
+      "y": 1103
+    },
+    "screenshot": "evidence/artifact_tamper-1-target-.png",
+    "png": {
+      "bytes": 155590,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "8cd8ce288a45d130ec2d4c8f8d7b1ca636221c828d94438e2a17c28a2d565583"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt"
+  },
+  {
+    "scenario": "artifact_tamper",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2541,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2541,
+      "scrollY": 1103,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2541,
+      "ih": 900,
+      "y": 453
+    },
+    "requested_y": 453,
+    "visible_snippet": {
+      "bottom": "产物字节哈希与数据库登记不一致（文件被改动或损坏）",
+      "top": "parts_ledger parts_ledger.xlsx · sheet 导入模板\n保护行 5 · 数据起始行 6",
+      "y": 453
+    },
+    "screenshot": "evidence/artifact_tamper-1-prev-.png",
+    "png": {
+      "bytes": 172057,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "0a0312615f0bfad94bbfc9b08d0b67257778599a49d37a8a53ee75e96abd127d"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt"
+  },
+  {
+    "scenario": "artifact_tamper",
+    "target": "追溯链",
+    "index": 1,
+    "viewport_label": "middle",
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2541,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 25.5,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2541,
+      "scrollY": 1103,
+      "text": "追溯链 不可信（哈希/值一致性复核失败）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2541,
+      "ih": 900,
+      "y": 902
+    },
+    "requested_y": 902,
+    "visible_snippet": {
+      "bottom": "3. 原始来源（原值 / 公式 / 缓存 / 哈希）",
+      "top": "查询\n产物\n选择产物\n出口台账表体.xlsx #6\n单元格\nsheet（可选，留空按模板）\n从输出单元格追溯\nrecord_key\n该版本记录键\nSYN-V4-TAMPER\nfield（可选，留空列出全部）\n从记录/字段追溯\n\n只允许本任务的 artifact / record_key / 已登记离线运行；跨任务或不存在一律 404。 查询只读，不修改任何数据、不执行公式、不调用模型/网络。离线运行追溯会先复核 manifest 与所有保留字节哈希，失败则拒绝读取并显示校验失败原因。",
+      "y": 902
+    },
+    "screenshot": "evidence/artifact_tamper-1-middle-.png",
+    "png": {
+      "bytes": 160011,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "66dc92f7aa6e048365169ac73c0d218eb7711d1c3bb7d6c01515a5dbcaf6dfce"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt"
+  },
+  {
+    "scenario": "artifact_tamper",
+    "target": "产物字节哈希",
+    "index": 2,
+    "viewport_label": "target",
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2541,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2541,
+      "scrollY": 1238.5,
+      "text": "产物字节哈希与数据库登记不一致（文件被改动或损坏）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2541,
+      "ih": 900,
+      "y": 1238
+    },
+    "requested_y": 1238,
+    "visible_snippet": {
+      "bottom": "6. 审批与适用（人/时间/理由/范围）",
+      "top": "追溯链 不可信（哈希/值一致性复核失败）\n\n未记录/不完整环节：标准值来源记录、来源证据（part_code）、当前固定模板版本漂移（历史执行时哈希/结构已验证；非产物或业务值篡改）\n\n不适用：冻结映射/确认快照（旧单票路径）\n\n产物字节哈希与数据库登记不一致（文件被改动或损坏）\n当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；这是当前模板版本漂移，不是产物/业务值篡改）\n输出\n标准值\n来源证据\n映射/规则/提案\nchecks\n审批/适用\n快照\n模板\n1. 输出 artifact / sheet / cell\nartifact\n出口台账表体.xlsx （#6，v1） 下载\n位置\n导入模板",
+      "y": 1238
+    },
+    "screenshot": "evidence/artifact_tamper-2-target-.png",
+    "png": {
+      "bytes": 147986,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "cad262bf0ad32e15f9d05335caa025a346fec19ec891d597f98e96bd2c5d69c9"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt"
+  },
+  {
+    "scenario": "artifact_tamper",
+    "target": "产物字节哈希",
+    "index": 2,
+    "viewport_label": "prev",
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "page_key": "main",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_before": {
+      "h": 2541,
+      "ih": 900,
+      "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+      "y": 0
+    },
+    "scroll": {
+      "bottom": 21,
+      "found": true,
+      "innerHeight": 900,
+      "scrollHeight": 2541,
+      "scrollY": 1238.5,
+      "text": "产物字节哈希与数据库登记不一致（文件被改动或损坏）",
+      "top": 0,
+      "visible": true
+    },
+    "metrics_after": {
+      "h": 2541,
+      "ih": 900,
+      "y": 588
+    },
+    "requested_y": 588,
+    "visible_snippet": {
+      "bottom": "1. 输出 artifact / sheet / cell",
+      "top": "当前版本没有显式登记的离线运行。已确认批次子任务保持挂起；默认的 run-batch-offline 不写本目录。",
+      "y": 588
+    },
+    "screenshot": "evidence/artifact_tamper-2-prev-.png",
+    "png": {
+      "bytes": 152640,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "2f140af47b06ebd99cb55cb08e7d44be483e6d29866a45a8d753eaebd4906ad3"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt"
+  },
+  {
+    "scenario": "restored_message",
+    "target": "全部 2 项",
+    "viewport_label": "message",
+    "url": "http://127.0.0.1:8997/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v4+browser+clear+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B%E5%85%A8%E9%83%A8+2+%E9%A1%B9%E5%B7%B2%E6%A3%80%E6%9F%A5%E5%B9%B6%E6%81%A2%E5%A4%8D%E5%88%B0%E5%8E%9F%E8%B7%AF%E5%BE%84%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-rollback%2Fruntime%2Fbackups%2Fcater-20261115T150604Z-pre-test-clear.sqlite3%E3%80%82",
+    "page": "fc3ff74b-e667-4501-8f98-ef720d450f41",
+    "page_key": "restored",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_after": {
+      "y": 0,
+      "ih": 900,
+      "w": 1440,
+      "h": 1727,
+      "url": "http://127.0.0.1:8997/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v4+browser+clear+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B%E5%85%A8%E9%83%A8+2+%E9%A1%B9%E5%B7%B2%E6%A3%80%E6%9F%A5%E5%B9%B6%E6%81%A2%E5%A4%8D%E5%88%B0%E5%8E%9F%E8%B7%AF%E5%BE%84%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-rollback%2Fruntime%2Fbackups%2Fcater-20261115T150604Z-pre-test-clear.sqlite3%E3%80%82"
+    },
+    "requested_y": 0,
+    "capture_mode": "direct_after_POST_viewport_top",
+    "scroll": {
+      "found": true,
+      "scrollY": 0,
+      "scrollHeight": 1727,
+      "innerHeight": 900,
+      "visible": true,
+      "text": "VALIDATION_ERROR"
+    },
+    "visible_snippet": {
+      "top": "CATER 本地管理\n\n任务\n批次\n规则\n模型作业\n日志\n参考资料\n设置\n健康\n诊断\n\nVALIDATION_ERROR: 测试数据清空未完成，文件未丢失并已进入恢复流程（IntegrityError: forced v4 browser clear failure）；数据库未改动；全部 2 项已检查并恢复到原路径；安全备份：/private/tmp/p4v5/browser-rollback/runtime/backups/cater-20261115T150604Z-pre-test-clear.sqlite3。\n\n# 健康状态\n\n## 数据库\n\n结构版本22\nquick_checkok\n"
+    },
+    "screenshot": "evidence/restored-message.png",
+    "png": {
+      "bytes": 106329,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "b929c1400005e7a324d7297cb6a1e092c25ac71cbf8a7f63be12b61da1a3d598"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/restored.txt"
+  },
+  {
+    "scenario": "retained_message",
+    "target": "恢复清单",
+    "viewport_label": "message",
+    "url": "http://127.0.0.1:8998/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v5+retained+DB+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B0+%E9%A1%B9%E5%B7%B2%E6%81%A2%E5%A4%8D%EF%BC%8C1+%E9%A1%B9%E6%9C%AA%E6%81%A2%E5%A4%8D%E6%88%96%E9%81%87%E5%88%B0%E5%B9%B6%E5%8F%91%E5%86%B2%E7%AA%81%EF%BC%8C%E5%8E%9F%E6%96%87%E4%BB%B6%E4%BB%8D%E4%BF%9D%E7%95%99%E5%9C%A8%E5%8F%AF%E6%81%A2%E5%A4%8D%E9%9A%94%E7%A6%BB%E5%8C%BA%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%EF%BC%9B%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%2Frecovery-manifest.json%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2Fbackups%2Fcater-20261115T150625Z-pre-test-clear.sqlite3%E3%80%82%E8%AF%B7%E4%BA%BA%E5%B7%A5%E6%A0%B8%E5%AF%B9%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%E5%90%8E%E6%81%A2%E5%A4%8D%2F%E4%BF%9D%E7%95%99%EF%BC%8C%E4%B8%8D%E8%A6%81%E7%9B%B4%E6%8E%A5%E5%88%A0%E9%99%A4%E8%AF%A5%E9%9A%94%E7%A6%BB%E5%8C%BA%E3%80%82",
+    "page": "e7a159e5-58aa-4b2b-a19d-ae4f2974908a",
+    "page_key": "retained",
+    "goto_ok": true,
+    "viewport_set_ok": true,
+    "metrics_after": {
+      "y": 0,
+      "ih": 900,
+      "w": 1440,
+      "h": 1769,
+      "url": "http://127.0.0.1:8998/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v5+retained+DB+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B0+%E9%A1%B9%E5%B7%B2%E6%81%A2%E5%A4%8D%EF%BC%8C1+%E9%A1%B9%E6%9C%AA%E6%81%A2%E5%A4%8D%E6%88%96%E9%81%87%E5%88%B0%E5%B9%B6%E5%8F%91%E5%86%B2%E7%AA%81%EF%BC%8C%E5%8E%9F%E6%96%87%E4%BB%B6%E4%BB%8D%E4%BF%9D%E7%95%99%E5%9C%A8%E5%8F%AF%E6%81%A2%E5%A4%8D%E9%9A%94%E7%A6%BB%E5%8C%BA%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%EF%BC%9B%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%2Frecovery-manifest.json%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2Fbackups%2Fcater-20261115T150625Z-pre-test-clear.sqlite3%E3%80%82%E8%AF%B7%E4%BA%BA%E5%B7%A5%E6%A0%B8%E5%AF%B9%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%E5%90%8E%E6%81%A2%E5%A4%8D%2F%E4%BF%9D%E7%95%99%EF%BC%8C%E4%B8%8D%E8%A6%81%E7%9B%B4%E6%8E%A5%E5%88%A0%E9%99%A4%E8%AF%A5%E9%9A%94%E7%A6%BB%E5%8C%BA%E3%80%82"
+    },
+    "requested_y": 0,
+    "capture_mode": "direct_after_POST_viewport_top",
+    "scroll": {
+      "found": true,
+      "scrollY": 0,
+      "scrollHeight": 1769,
+      "innerHeight": 900,
+      "visible": true,
+      "text": "恢复清单"
+    },
+    "visible_snippet": {
+      "top": "CATER 本地管理\n\n任务\n批次\n规则\n模型作业\n日志\n参考资料\n设置\n健康\n诊断\n\nVALIDATION_ERROR: 测试数据清空未完成，文件未丢失并已进入恢复流程（IntegrityError: forced v5 retained DB failure）；数据库未改动；0 项已恢复，1 项未恢复或遇到并发冲突，原文件仍保留在可恢复隔离区：/private/tmp/p4v5/browser-retained/runtime/.clear-quarantine-mg1jzfti；恢复清单：/private/tmp/p4v5/browser-retained/runtime/.clear-"
+    },
+    "screenshot": "evidence/retained-message.png",
+    "png": {
+      "bytes": 120895,
+      "dimensions": [
+        1440,
+        900
+      ],
+      "sha256": "02e88427f30acf4f1da3c8be0148d2dd84ddd653fc686de6b7bf674a87dc3c66"
+    },
+    "full_text": "reviews/p4-independent/v5-browser-followup/evidence/text/retained.txt"
+  }
+]

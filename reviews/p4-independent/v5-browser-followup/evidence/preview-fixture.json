@@ -1,0 +1,19 @@
+{
+  "base_url": "http://127.0.0.1:9000",
+  "before": {
+    "batch_id": "batch_fedca2d149591b98dcd64e43",
+    "plan_id": "plan_ce4a6e888da13f0e5de8dbb8",
+    "candidate": "cand-276d03f7226c21ce",
+    "proposal_id": "prop_2eac0ee31e0a757739bb84f3",
+    "url": "/batches/batch_fedca2d149591b98dcd64e43/review?candidate=cand-276d03f7226c21ce",
+    "tasks": 0,
+    "batch_tasks": 0
+  },
+  "after": {
+    "url": "/batches/batch_fedca2d149591b98dcd64e43/review?candidate=cand-276d03f7226c21ce",
+    "tasks": 0,
+    "batch_tasks": 0,
+    "proposal_id": "prop_2eac0ee31e0a757739bb84f3"
+  },
+  "stage_not_adopted": true
+}

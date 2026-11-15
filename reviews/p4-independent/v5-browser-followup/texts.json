@@ -1,0 +1,121 @@
+{
+  "e2e_record": {
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_record.txt",
+    "chars": 17971,
+    "sha256": "5157b04a1be5cbf6a977ad7d1499a9576c06a839a63057945874df3134caed24"
+  },
+  "e2e_cell": {
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/e2e_cell.txt",
+    "chars": 17964,
+    "sha256": "ac9fd11b80e1e0b62267ab5ab21b2714d85bff5f2bd51730d0fd72d052e55327"
+  },
+  "machine_good_record": {
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_record.txt",
+    "chars": 5190,
+    "sha256": "a7c6af82f6aad0f3ca5036ae07395f13803e1fc1c577a739f65a2ad17ffb670f"
+  },
+  "machine_good_cell": {
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_good_cell.txt",
+    "chars": 5193,
+    "sha256": "fa4c7d01e0489ca34430e2dab7d366fbc7ae4aed648efee21a233c84e9e23e68"
+  },
+  "machine_missing_mail": {
+    "url": "http://127.0.0.1:8996/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_missing_mail.txt",
+    "chars": 4613,
+    "sha256": "512c76dd18fc85d73e140eb12f132eac70a36fddbcf09c00ef510cc3e6f865c2"
+  },
+  "machine_wrong_record": {
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_record.txt",
+    "chars": 5268,
+    "sha256": "70d19dceecebcd500bdfd01b230b8e42bb3828d16e3cf87f1c3a2e67bc506ede"
+  },
+  "machine_wrong_cell": {
+    "url": "http://127.0.0.1:8996/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/machine_wrong_cell.txt",
+    "chars": 5271,
+    "sha256": "181fce18d43ca618cbe73978c0046eddc7dbf259233ccbd1ffa17ffd6a3404bb"
+  },
+  "template_drift": {
+    "url": "http://127.0.0.1:8996/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/template_drift.txt",
+    "chars": 3420,
+    "sha256": "9016ae6ee052022051fe9997c4590dc11e1d91c18a524e85e7ff609a55317988"
+  },
+  "artifact_tamper": {
+    "url": "http://127.0.0.1:8996/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/artifact_tamper.txt",
+    "chars": 2801,
+    "sha256": "1bd3df422890eeca2af6a217310b7a8b0598aa7d7c15a2c13e2d4f28ee899f33"
+  },
+  "preflight": {
+    "url": "http://127.0.0.1:8996/health",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/preflight.txt",
+    "chars": 1171,
+    "sha256": "c295f65b294143c82c20ac834723eadec5c3cdff3a32f1db98eb3d6702ea3cbc"
+  },
+  "cross_ticket": {
+    "url": "http://127.0.0.1:8996/tasks/task_9f1131cc0e1216c09e894cbc/trace?artifact_id=3&cell=B6",
+    "page": "fb63c440-2fb9-4514-9b81-a80b6ab0196a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/cross_ticket.txt",
+    "chars": 57,
+    "sha256": "65652afedc461b556d335fc47d6fd1d60603191c06ab270d76be2fd2be66c4cc"
+  },
+  "preview_before": {
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "7bfe161a-54eb-49af-876b-66d16429780e",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_before.txt",
+    "chars": 7782,
+    "sha256": "be5effb522cab4dfadf30a11b823bb690ed2db2551b5af60a2cc802a1106194e"
+  },
+  "preview_after": {
+    "url": "http://127.0.0.1:9000/batches/batch_fedca2d149591b98dcd64e43/review?candidate=cand-276d03f7226c21ce",
+    "page": "5b993eaf-04a9-488a-8126-a62f795f96e7",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after.txt",
+    "chars": 7948,
+    "sha256": "5a85d5c16f323211567487d73290768c32b05c907da6c7964b371ed435554e08"
+  },
+  "off": {
+    "url": "http://127.0.0.1:8999/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+    "page": "47fbba28-a135-4ea0-8968-c9fa70c86b30",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/off.txt",
+    "chars": 1337,
+    "sha256": "e2cbc1d57524f7faa94253876db58856d7402c51b8bfbcf8c63238e819862006"
+  },
+  "restored": {
+    "url": "http://127.0.0.1:8997/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v4+browser+clear+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B%E5%85%A8%E9%83%A8+2+%E9%A1%B9%E5%B7%B2%E6%A3%80%E6%9F%A5%E5%B9%B6%E6%81%A2%E5%A4%8D%E5%88%B0%E5%8E%9F%E8%B7%AF%E5%BE%84%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-rollback%2Fruntime%2Fbackups%2Fcater-20261115T150604Z-pre-test-clear.sqlite3%E3%80%82",
+    "page": "fc3ff74b-e667-4501-8f98-ef720d450f41",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/restored.txt",
+    "chars": 1341,
+    "sha256": "e21bea0093e19846875ef89b023b627f64b8a0b704e580da75ffa6f56ad9d21f"
+  },
+  "retained": {
+    "url": "http://127.0.0.1:8998/health?error=VALIDATION_ERROR%3A+%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE%E6%B8%85%E7%A9%BA%E6%9C%AA%E5%AE%8C%E6%88%90%EF%BC%8C%E6%96%87%E4%BB%B6%E6%9C%AA%E4%B8%A2%E5%A4%B1%E5%B9%B6%E5%B7%B2%E8%BF%9B%E5%85%A5%E6%81%A2%E5%A4%8D%E6%B5%81%E7%A8%8B%EF%BC%88IntegrityError%3A+forced+v5+retained+DB+failure%EF%BC%89%EF%BC%9B%E6%95%B0%E6%8D%AE%E5%BA%93%E6%9C%AA%E6%94%B9%E5%8A%A8%EF%BC%9B0+%E9%A1%B9%E5%B7%B2%E6%81%A2%E5%A4%8D%EF%BC%8C1+%E9%A1%B9%E6%9C%AA%E6%81%A2%E5%A4%8D%E6%88%96%E9%81%87%E5%88%B0%E5%B9%B6%E5%8F%91%E5%86%B2%E7%AA%81%EF%BC%8C%E5%8E%9F%E6%96%87%E4%BB%B6%E4%BB%8D%E4%BF%9D%E7%95%99%E5%9C%A8%E5%8F%AF%E6%81%A2%E5%A4%8D%E9%9A%94%E7%A6%BB%E5%8C%BA%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%EF%BC%9B%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2F.clear-quarantine-mg1jzfti%2Frecovery-manifest.json%EF%BC%9B%E5%AE%89%E5%85%A8%E5%A4%87%E4%BB%BD%EF%BC%9A%2Fprivate%2Ftmp%2Fp4v5%2Fbrowser-retained%2Fruntime%2Fbackups%2Fcater-20261115T150625Z-pre-test-clear.sqlite3%E3%80%82%E8%AF%B7%E4%BA%BA%E5%B7%A5%E6%A0%B8%E5%AF%B9%E6%81%A2%E5%A4%8D%E6%B8%85%E5%8D%95%E5%90%8E%E6%81%A2%E5%A4%8D%2F%E4%BF%9D%E7%95%99%EF%BC%8C%E4%B8%8D%E8%A6%81%E7%9B%B4%E6%8E%A5%E5%88%A0%E9%99%A4%E8%AF%A5%E9%9A%94%E7%A6%BB%E5%8C%BA%E3%80%82",
+    "page": "e7a159e5-58aa-4b2b-a19d-ae4f2974908a",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/retained.txt",
+    "chars": 1552,
+    "sha256": "571a79bbb97de8c42fba33ff6db655056b0e0dd413c629cfc01d1628cda58d12"
+  },
+  "preview_after_same": {
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "page": "1997e9ab-2ed8-4eec-b261-2ecf55d55192",
+    "path": "reviews/p4-independent/v5-browser-followup/evidence/text/preview_after_same.txt",
+    "chars": 7948,
+    "sha256": "854752a69e7c84823cee09b396615672a989d9328611aec4346e9d8bf978d830"
+  }
+}

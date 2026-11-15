@@ -1,0 +1,38 @@
+{
+  "base_url": "http://127.0.0.1:8996",
+  "e2e": {
+    "batch_id": "batch_a18491b62821e3e0b76c3bf9",
+    "task_id": "task_9f1131cc0e1216c09e894cbc",
+    "run_id": "offrun_4a65ec69180809cd610850e9",
+    "artifact_key": "artifact_1",
+    "record_url": "/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&record_key=SYN-P001&field=unit_price",
+    "cell_url": "/tasks/task_9f1131cc0e1216c09e894cbc/trace?version=1&run_id=offrun_4a65ec69180809cd610850e9&artifact=artifact_1&cell=B6"
+  },
+  "machine_good": {
+    "task_id": "task_a2a8db0a75373a2f70263caa",
+    "record_url": "/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=unit_net_weight",
+    "cell_url": "/tasks/task_a2a8db0a75373a2f70263caa/trace?artifact_id=1&cell=N6",
+    "so_url": "/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so"
+  },
+  "machine_wrong": {
+    "task_id": "task_eb3657f385c1dc3b6e726c07",
+    "record_url": "/tasks/task_eb3657f385c1dc3b6e726c07/trace?record_key=FAKE001&field=unit_net_weight",
+    "cell_url": "/tasks/task_eb3657f385c1dc3b6e726c07/trace?artifact_id=3&cell=N6"
+  },
+  "machine_missing_mail": {
+    "so_url": "/tasks/task_a2a8db0a75373a2f70263caa/trace?record_key=FAKE001&field=so"
+  },
+  "template_drift": {
+    "task_id": "task_a1dee18b05c3725506dac2d0",
+    "artifact_id": 5,
+    "url": "/tasks/task_a1dee18b05c3725506dac2d0/trace?artifact_id=5&cell=B6"
+  },
+  "artifact_tamper": {
+    "task_id": "task_6d1fc367ed595b8a21610b2d",
+    "artifact_id": 6,
+    "url": "/tasks/task_6d1fc367ed595b8a21610b2d/trace?artifact_id=6&cell=B6"
+  },
+  "health_url": "/health",
+  "batch_id": "batch_a18491b62821e3e0b76c3bf9",
+  "cross_ticket_url": "/tasks/task_9f1131cc0e1216c09e894cbc/trace?artifact_id=3&cell=B6"
+}

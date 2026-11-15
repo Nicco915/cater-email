@@ -1,0 +1,13 @@
+{
+  "base_url": "http://127.0.0.1:9001",
+  "before": {
+    "batch_id": "batch_1df475def1ab4d5b3e98b1b8",
+    "plan_id": "plan_56b446392ee63fb50b3b5c0f",
+    "candidate": "cand-4742bea86202cdc3",
+    "proposal_id": "prop_f71c2f9d022b925888988ad8",
+    "url": "/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "tasks": 0,
+    "batch_tasks": 0,
+    "staged": false
+  }
+}

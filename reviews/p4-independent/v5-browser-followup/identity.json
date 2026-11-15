@@ -1,0 +1,39 @@
+{
+  "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
+  "head": "aca92a777ee9ecca4de3923805d2012419b84d66",
+  "src_tree_sha256": "c7032f1a2891679ab083f802f0a487291d104646c8fa1b4ce0bf6b06a32c901c",
+  "tests_tree_sha256": "2e0114ee07afef5238468ba219dde7ca41b4bb1df86d034cf406e7ab35c6d30c",
+  "imports": {
+    "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+    "expected_head": "aca92a777ee9ecca4de3923805d2012419b84d66",
+    "cater_file": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src/cater/app/application.py",
+    "helpers_file": "/Users/nz/orca/workspaces/cater/cater-ai-p4/tests/app/helpers.py",
+    "src": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src",
+    "tests_app": "/Users/nz/orca/workspaces/cater/cater-ai-p4/tests/app",
+    "python": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+    "sys_executable": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+    "sys_prefix": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv",
+    "python_version": "3.13.5",
+    "pytest_version": "9.1.1"
+  },
+  "browser_viewport": {
+    "width": 1440,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "servers": {
+    "main": 8996,
+    "restored": 8997,
+    "retained": 8998,
+    "off": 8999,
+    "preview_after": 9000,
+    "preview_before": 9001
+  },
+  "browser_servers_used": {
+    "main": 8996,
+    "restored": 8997,
+    "retained": 8998,
+    "off": 8999,
+    "preview_same_runtime": 9001
+  }
+}

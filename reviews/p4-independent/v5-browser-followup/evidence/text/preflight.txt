@@ -1,0 +1,72 @@
+CATER 本地管理
+
+任务
+批次
+规则
+模型作业
+日志
+参考资料
+设置
+健康
+诊断
+
+# 健康状态
+
+## 数据库
+
+结构版本22
+quick_checkok
+发件结果不确定0
+技术故障自动重试中0
+技术故障已暂停0
+上次全局收信异常无（仅本机显示，不会自动群发通知）
+账号已配置是
+
+## 任务计数
+
+COMPLETED 1
+
+READY_TO_SEND 3
+
+RECEIVED 1
+
+## 配置与凭证
+
+dry-run是（不发信）
+发送开关关闭
+允许名单模式test
+生效允许地址数2
+IMAP / SMTP 主机已配置 / 已配置
+
+### 凭证存在性（仅布尔值）
+
+imap_env未检测到
+
+smtp_env未检测到
+
+imap_windows_store未检测到
+
+smtp_windows_store未检测到
+
+## 启动恢复
+
+```
+{}
+```
+
+## 最近备份
+
+尚无备份。可运行 cater-app backup。
+
+## 清空测试任务数据
+
+初始化身份：test；当前模式：test；曾用于生产：否；进行中任务：0
+
+当前不可清空：存在已确认批次子任务（batch_tasks，1 条）：当前清空不支持删除不可变批次历史，已拒绝且不会删除任何文件；请先处理批次/保留该运行
+
+将清除：tasks / task_versions / task_inputs / task_overrides；task_issues / field_provenance / task_artifacts / task_events；outbox 邮件记录（含无任务邮件）；mail_messages 与 runtime/mail 下按年月子目录保存的全部原始邮件；mailbox_cursors 游标（清理后下次运行将重新建立首轮水位）；runtime/tasks 任务目录文件；runtime/offline-runs 显式登记的离线运行目录/文件；注意：存在 batch_tasks（已确认批次）时清空会在任何文件改动前拒绝；不可变批次/模型/规则/审计历史不在本操作删除范围。保留：countries / country_aliases / machine_materials / machine_aliases 参考资料与别名；config_versions 审计与 runtime_meta 身份；backups / diagnostics / schema_migrations。操作前会先备份；文件清理失败会中止且不改动数据库。
+
+我确认清空当前测试目录的测试任务数据（不会触碰生产或其他 runtime）
+清空测试数据
+
+仅绑定本机回环地址 · 出厂默认 dry-run · 2026-11-15T15:10:57Z

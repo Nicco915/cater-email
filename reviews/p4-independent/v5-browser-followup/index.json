@@ -1,0 +1,108 @@
+{
+  "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
+  "identity": "reviews/p4-independent/v5-browser-followup/identity.json",
+  "viewport": "1440x900",
+  "captures": 70,
+  "scenarios": [
+    "artifact_tamper",
+    "cross_ticket",
+    "e2e_cell",
+    "e2e_record",
+    "machine_good_cell",
+    "machine_good_record",
+    "machine_missing_mail",
+    "machine_wrong_cell",
+    "machine_wrong_record",
+    "off",
+    "preflight",
+    "preview_after_same",
+    "preview_before",
+    "restored_message",
+    "retained_message",
+    "template_drift"
+  ],
+  "preview_before": {
+    "batch_id": "batch_1df475def1ab4d5b3e98b1b8",
+    "plan_id": "plan_56b446392ee63fb50b3b5c0f",
+    "candidate": "cand-4742bea86202cdc3",
+    "proposal_id": "prop_f71c2f9d022b925888988ad8",
+    "url": "/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "tasks": 0,
+    "batch_tasks": 0,
+    "staged": false
+  },
+  "preview_after": {
+    "batch_id": "batch_1df475def1ab4d5b3e98b1b8",
+    "plan_id": "plan_56b446392ee63fb50b3b5c0f",
+    "candidate": "cand-4742bea86202cdc3",
+    "proposal_id": "prop_f71c2f9d022b925888988ad8",
+    "url": "http://127.0.0.1:9001/batches/batch_1df475def1ab4d5b3e98b1b8/review?candidate=cand-4742bea86202cdc3",
+    "tasks": 0,
+    "batch_tasks": 0,
+    "staged": true,
+    "same_runtime": true
+  },
+  "stage_not_adopted": true,
+  "recovery": {
+    "browser-rollback": {
+      "db_tasks": 1,
+      "db_provenance": 14,
+      "task_files": 4,
+      "quarantine": []
+    },
+    "browser-retained": {
+      "db_tasks": 1,
+      "db_provenance": 14,
+      "task_files": 0,
+      "quarantine": [
+        {
+          "path": "/tmp/p4v5/browser-retained/runtime/.clear-quarantine-mg1jzfti",
+          "manifest": true,
+          "files": 5,
+          "hashes_ok": true,
+          "originals": 5,
+          "manifest_sha256": "755a42518c9735f50b9febcc9c82e93db5122eb0cfe1d7c0b3540ea721c6bf04"
+        }
+      ]
+    }
+  },
+  "historical_flawed": {
+    "v5/evidence/browser/e2e-record.png": {
+      "sha256": "08edda3824f5485013b631d4aee622223bc51e8c02c115b7b0df364893be7c35",
+      "dimensions": [
+        2438,
+        8060
+      ],
+      "finding": "repeated top viewport, not usable full-page proof"
+    },
+    "v5/evidence/browser/clear-retained.png": {
+      "sha256": "6a072bcf0d3c97a1f4638eff49011a3ff7ca77ee9450557f1e8531fb1ad00a8a",
+      "dimensions": [
+        2438,
+        3538
+      ],
+      "finding": "repeated top viewport, not usable full-page proof"
+    }
+  },
+  "v5_gate": {
+    "exit": 0,
+    "probes": "9/9",
+    "checks": "84/84",
+    "source": "reviews/p4-independent/v5/results/gate/summary.json"
+  },
+  "server_shutdown": "all ports 8996/8997/8998/8999/9000/9001 refused after capture",
+  "canonical_capture": "capture.json",
+  "new_images": 70,
+  "contact_sheet": "evidence/contact-sheet.png",
+  "contact_sheet_sha256": "6d8ee641a38b322f93f5d819889a000aa39eb1437c612dda974f7b56461e7931",
+  "texts": "texts.json",
+  "servertime": null,
+  "servers": {
+    "main": 8996,
+    "restored": 8997,
+    "retained": 8998,
+    "off": 8999,
+    "preview_same": 9001,
+    "preview_before": 9001
+  }
+}

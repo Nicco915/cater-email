@@ -1,0 +1,7 @@
+{
+  "base_url": "http://127.0.0.1:8999",
+  "off_batch_url": "/batches/batch_ccf78629d587322eee4d8a40/review?candidate=cand-73525e583e6db136",
+  "settings_url": "/settings",
+  "model_jobs_url": "/model-jobs",
+  "ai_mode": "off"
+}
