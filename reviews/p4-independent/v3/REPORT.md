@@ -11,7 +11,7 @@ preserved unchanged as historical facts.
 | Worktree | `/Users/nz/orca/workspaces/cater/cater-ai-p4-audit` |
 | Base HEAD | `d2bac21a63d966d26cbac21ec0271a76d079a903` |
 | Owned changes | `reviews/p4-independent/v3/**` only |
-| Selfcheck evidence | `reviews/p4-independent/v3/results/selfcheck.json` — **24/24 pass, exit 0** |
+| Selfcheck evidence | `reviews/p4-independent/v3/results/selfcheck.json` — **26/26 pass, exit 0** |
 | Full-positive control | strict gate exit **0**, `gate_pass=true`, `acceptance_complete=true`, full required coverage |
 | Replay | `python reviews/p4-independent/v3/selfcheck_v3.py` |
 
@@ -104,6 +104,8 @@ not import the app, read any runtime/.env/commercial data, or use network.
 | 9 | partial required case set | 1 | 1 | pass (not full coverage) |
 | 10 | required check false | 1 | 1 | pass (FAIL) |
 | 11 | result probe id mismatch | 1 | 1 | pass (FAIL) |
+| 10a | refusal claimed + unauthorized write (`no_write=false`) | 1 | 1 | pass (FAIL; refusal is not acceptance) |
+| 10b | refusal with mandatory `no_write` observation omitted | 1 | 1 | pass (INCONCLUSIVE) |
 | 12 | raw file tamper after write | 1 | 1 | pass (raw integrity error recorded) |
 | 13 | source changed during probe | 1 | 1 | pass (target error, no green gate) |
 | 14 | HEAD changed during probe | 1 | 1 | pass (target error) |
@@ -128,7 +130,7 @@ Command and result:
 ```bash
 /Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python \
   reviews/p4-independent/v3/selfcheck_v3.py
-# exit 0, passed=true, case_count=24
+# exit 0, passed=true, case_count=26
 ```
 
 ## 4. Compatibility / replay

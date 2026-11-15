@@ -155,6 +155,12 @@ def selfcheck_judge() -> dict:
         "wrong_probe": ({"probe": "X", "checks": {"a": True},
                          "cases": {"c": "PASS"}},
                         expected(["a"], ["c"]), 0, "FAIL"),
+        "reject_plus_unauthorized_write": (
+            {"probe": "S", "checks": {"rejected": True, "no_write": False},
+             "cases": {}}, expected(["rejected", "no_write"], []), 0, "FAIL"),
+        "reject_missing_no_write": (
+            {"probe": "S", "checks": {"rejected": True}, "cases": {}},
+            expected(["rejected", "no_write"], []), 0, "INCONCLUSIVE"),
     }
     results = {}
     ok = True

@@ -1,6 +1,6 @@
 {
   "passed": true,
-  "case_count": 24,
+  "case_count": 26,
   "cases": [
     {
       "case": "full_positive",
@@ -67,6 +67,20 @@
     },
     {
       "case": "false_required_check",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "refusal_plus_unauthorized_write",
+      "passed": true,
+      "expected_exit": 1,
+      "actual_exit": 1,
+      "failed_checks": []
+    },
+    {
+      "case": "refusal_missing_no_write",
       "passed": true,
       "expected_exit": 1,
       "actual_exit": 1,

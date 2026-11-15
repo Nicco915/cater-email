@@ -266,6 +266,20 @@ def main() -> int:
         expected_exit=1, expect_gate=False, expect_acceptance=False,
         expected_probe_verdicts={"S-FALSEC": "FAIL"})
     run_case(
+        "refusal_plus_unauthorized_write", probes=[
+            {"name": "refusal_write", "id": "S-REFWRITE",
+             "checks": {"rejected": True, "no_write": False},
+             "required_checks": ["rejected", "no_write"]}],
+        expected_exit=1, expect_gate=False, expect_acceptance=False,
+        expected_probe_verdicts={"S-REFWRITE": "FAIL"})
+    run_case(
+        "refusal_missing_no_write", probes=[
+            {"name": "refusal_missing", "id": "S-REFMISS",
+             "checks": {"rejected": True},
+             "required_checks": ["rejected", "no_write"]}],
+        expected_exit=1, expect_gate=False, expect_acceptance=False,
+        expected_probe_verdicts={"S-REFMISS": "INCONCLUSIVE"})
+    run_case(
         "wrong_result_probe", probes=[
             {"name": "wrong_probe", "id": "S-RIGHT",
              "payload_probe": "S-WRONG", "checks": {"ok": True}}],
