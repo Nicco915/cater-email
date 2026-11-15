@@ -2184,7 +2184,7 @@ class AppService:
             try:
                 manifest = self._write_recovery_manifest(
                     quarantine_root, moved)
-            except OSError as item_exc:
+            except Exception as item_exc:  # noqa: BLE001 - recovery path
                 manifest_error = f"{type(item_exc).__name__}: {item_exc}"
         restored, failures, _retained = self._restore_quarantine(moved)
         # Rewrite after restoration so restored flags/paths are accurate.
@@ -2192,7 +2192,7 @@ class AppService:
             try:
                 manifest = self._write_recovery_manifest(
                     quarantine_root, moved)
-            except OSError as item_exc:
+            except Exception as item_exc:  # noqa: BLE001 - recovery path
                 manifest_error = f"{type(item_exc).__name__}: {item_exc}"
         if failures:
             detail = "；".join(failures[:5])
