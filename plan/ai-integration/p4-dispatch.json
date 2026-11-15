@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "rework2 candidate948f86f delivered; independent strict-v3 final audit v4 dispatched; business not accepted/integrated",
+  "status": "candidate948f86f rejected by independent v4; original-tree rework3 dispatched with authority design checkpoint",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -140,6 +140,32 @@
     "candidate": "948f86f27aeef9656db12ec128283d811ca0e7fa",
     "spec": "tasks/p4-final-audit-v4.md",
     "prompt_request": "c41f097a-bc5b-40fd-b863-6731b7e891c3",
+    "prompt_accepted": true,
+    "source_commit": "e72da396cff55628cc1bf0234d67bb5145e9b784",
+    "main_archive": "fcef374cace2da3a0e9ea3c5d4717d0e08726ce2",
+    "worker_done_message": "msg_7e7b08d703c9",
+    "verdict": {
+      "PASS": 6,
+      "FAIL": 3,
+      "checks_true": 69,
+      "checks_required": 74,
+      "exit": 1
+    },
+    "coordinator_targeted_reproduction": {
+      "failed_probes": 3,
+      "false_checks": 5,
+      "exit": 1,
+      "binding_errors": 0
+    }
+  },
+  "rework3": {
+    "task": "task_1169dd531cda",
+    "dispatch": "ctx_f6f90c4afdc2",
+    "terminal": "term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d",
+    "base": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+    "spec": "tasks/p4-review3.md",
+    "authority_design_checkpoint_required": true,
+    "prompt_request": "79e991a7-2a4e-49a6-a315-c54b7fdcdc33",
     "prompt_accepted": true
   }
 }

@@ -228,3 +228,10 @@ msg_ddcb3448a91d交付tool-only61e0a80/a29f157/1aa83a2；协调者读runner/judg
 msg_7ac66d015dd8交付afef09e+948f86f，原树clean/无push。协调者读完整report和productiondiff；旧V2仍7PASS/2FAIL，不因作者说stale而接受；tasks/p4-final-audit-v4.md要求以版本化证据核对count/preflight断言变化，保留原fail历史。新session/dataclass/factory与中途cleanup恢复失败为重点独立复核路径。
 
 fresh follow-up task_2bb8b1490c55（parent原audit，deps返工2+toolv3）/ctx_01a836596164复用idle原审计term_26b90619-222f-44e7-b359-b1d6ec55c423/树1aa83a2，只读actual948f86f27aeef9656db12ec128283d811ca0e7fa。manual return-preamble/injectedfalse；完整协议/task/最新约束/authorclaims appendix写ignored p4-final-audit-v4-current-task.md，短提示acceptedc41f097a-bc5b-40fd-b863-6731b7e891c3。全回执ignored runtime/ai-orchestration/p4-final-audit-v4-dispatch-receipt.json。无新Run/协调者/terminal，P5blocked，等待Orca。
+
+
+## 2026-11-15 v4拒绝与返工3设计checkpoint
+
+msg_7e7b08d703c9交付e72da39/fullgate6PASS/3FAIL/69of74/exit1。协调者读全report+manifest+probes，diagnostic定向复跑V4-02/07/08三项及五false全复现，证据ignored p4-948f86f-coordinator-v4；srcfreeze948f86f无绑定错误。v3 coverage最小修正26/26自检再次通过，ONLY审计资产e72da39→mainfcef374，P4业务代码未集成（src/tests/docs无变化），P5blocked。
+
+fresh rework3 task_1169dd531cda（parent原P4，deps返工2+v4）/ctx_f6f90c4afdc2，SAME原DeepSeek term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d/tree948f86f，tasks/p4-review3.md要求authority设计先ask/endturn，三项全修并保留真实正例；持续OS恢复失败的原字节须保留quarantine并报路径，不能删。manualinjectedfalse，当前协议/task/v4report appendix写ignored p4-review3-current-task.md，短提示accepted/request79e991a7-2a4e-49a6-a315-c54b7fdcdc33。独审旧task完成保留，不复用IDs/启动新Run或协调者。等待Orca消息。
