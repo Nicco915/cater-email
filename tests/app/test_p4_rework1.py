@@ -1041,9 +1041,18 @@ def test_record_trace_renders_structured_inputs_and_mail(tmp_path):
 # ---------------------------------------------------------------------------
 def test_historical_template_drift_is_not_untrusted(tmp_path):
     service, task = _legacy_service(tmp_path)
-    template_dir = service.review_trace._template_dir()
-    assert template_dir is not None
-    template_path = Path(template_dir) / "parts_ledger.xlsx"
+    source_dir = service.review_trace._template_dir()
+    assert source_dir is not None
+    safe_dir = tmp_path / "safe-templates"
+    safe_dir.mkdir()
+    import os
+    import shutil
+    for name in ("parts_ledger.xlsx", "machine_materials.xlsx",
+                 "machine_comm.xlsx"):
+        shutil.copyfile(Path(source_dir) / name, safe_dir / name)
+    old_template_env = os.environ.get("CATER_TEMPLATE_DIR")
+    os.environ["CATER_TEMPLATE_DIR"] = str(safe_dir)
+    template_path = safe_dir / "parts_ledger.xlsx"
     original = template_path.read_bytes()
     try:
         artifact = service.tasks.artifacts(task["id"])[0]
@@ -1084,6 +1093,10 @@ def test_historical_template_drift_is_not_untrusted(tmp_path):
             path.write_bytes(artifact_bytes)
     finally:
         template_path.write_bytes(original)
+        if old_template_env is None:
+            os.environ.pop("CATER_TEMPLATE_DIR", None)
+        else:
+            os.environ["CATER_TEMPLATE_DIR"] = old_template_env
         service.close()
 
 
@@ -1237,3 +1250,29 @@ def test_clear_test_data_restores_files_on_real_db_constraint_failure(tmp_path):
         assert not list(runtime.glob(".clear-quarantine-*"))
     finally:
         service.close()
+
+
+def test_clear_test_data_refuses_symlinked_catalog_without_batch(service, config):
+    from cater.app.errors import ValidationError
+
+    runtime = Path(config.paths.runtime_dir)
+    catalog = runtime / "offline-runs"
+    if catalog.exists() or catalog.is_symlink():
+        if catalog.is_dir() and not catalog.is_symlink():
+            import shutil
+            shutil.rmtree(catalog)
+        else:
+            catalog.unlink()
+    outside = runtime.parent / "outside-clear-catalog"
+    outside.mkdir(exist_ok=True)
+    keep = outside / "keep.txt"
+    keep.write_text("outside", encoding="utf-8")
+    catalog.symlink_to(outside, target_is_directory=True)
+    try:
+        tasks_before = service.db.scalar("SELECT COUNT(*) FROM tasks")
+        with pytest.raises(ValidationError, match="符号链接|越界"):
+            service.clear_test_data(actor="tester", confirm=True)
+        assert keep.is_file()
+        assert service.db.scalar("SELECT COUNT(*) FROM tasks") == tasks_before
+    finally:
+        catalog.unlink()
