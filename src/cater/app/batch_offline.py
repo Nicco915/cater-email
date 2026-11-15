@@ -48,7 +48,7 @@ from .engine import CoreProcessEngine
 from .errors import ConfigurationError, ValidationError
 from .logging import JsonlLogger
 from .mail_store import MailStore
-from .offline_trace import OfflineTraceRegistry
+from .offline_trace import OfflineTraceRegistry, _RunnerExecution
 from .reference import ReferenceService
 from .response import validate_core_response
 from .tasks import TaskRepository
@@ -158,6 +158,7 @@ class BatchOfflineRunner:
         )
         self.trace_registry = OfflineTraceRegistry(
             self.db, config, self.batches, self.tasks, self.logger)
+        self._trace_session = self.trace_registry._open_runner_session()
         self._process_job = process_job
 
     def close(self) -> None:
@@ -237,6 +238,18 @@ class BatchOfflineRunner:
             except OSError:
                 pass
         return target
+
+    def _execution_capability(self, **actual: Any) -> _RunnerExecution:
+        """Build the opaque capability for the execution just performed.
+
+        Only this runner owns the session opened by the registry; the registry
+        never constructs a capability from a caller-supplied rich payload.
+        """
+        return _RunnerExecution(
+            session=self._trace_session,
+            token=secrets.token_hex(32),
+            **actual,
+        )
 
     # ------------------------------------------------------------------
     # public entry
@@ -454,16 +467,16 @@ class BatchOfflineRunner:
             # catalog. Not task_artifacts; no status/hold/outbox/mail changes.
             boundary_after = self.trace_registry.boundary(task_id)
             report_bytes = report_path.read_bytes()
-            token = self.trace_registry._begin_execution(
+            capability = self._execution_capability(
                 task_id=task_id, task_version=int(task["version"]),
                 report=report, report_bytes=report_bytes,
-                response=response, output_dir=out_dir,
+                normalized=response, output_dir=out_dir,
                 reference_payload=references,
                 reference_version=int(reference_version),
                 destination=destination_confirmation,
                 boundary_before=boundary_before,
                 boundary_after=boundary_after, actor=actor)
-            registered = self.trace_registry.publish(token)
+            registered = self.trace_registry.publish(capability)
             # Returned to the CLI only; the canonical report file stays as
             # the run-bound bytes (never rewritten after publication).
             report["trace_registration"] = {

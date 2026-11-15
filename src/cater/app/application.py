@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1970,12 +1971,20 @@ class AppService:
         blockers = self._clear_blockers()
         if poller_running:
             blockers.append("邮箱轮询仍在运行，请先停止轮询")
+        batch_task_count = int(self.db.scalar(
+            "SELECT COUNT(*) FROM batch_tasks") or 0)
+        if batch_task_count:
+            blockers.append(
+                "存在已确认批次子任务（batch_tasks，"
+                f"{batch_task_count} 条）：当前清空不支持删除不可变批次历史，"
+                "已拒绝且不会删除任何文件；请先处理批次/保留该运行")
         return {
             "eligible": identity_ok,
             "identity": identity,
             "current_mode": current_mode,
             "seen_production": seen_production is not None,
             "runtime_dir_ok": dir_ok,
+            "batch_task_count": batch_task_count,
             "in_progress_tasks": int(
                 self.db.scalar(
                     "SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL "
@@ -1999,6 +2008,8 @@ class AppService:
                 "mailbox_cursors 游标（清理后下次运行将重新建立首轮水位）",
                 "runtime/tasks 任务目录文件",
                 "runtime/offline-runs 显式登记的离线运行目录/文件",
+                "注意：存在 batch_tasks（已确认批次）时清空会在任何文件改动前拒绝；"
+                "不可变批次/模型/规则/审计历史不在本操作删除范围",
             ],
             "keeps": [
                 "countries / country_aliases / machine_materials / machine_aliases 参考资料与别名",
@@ -2034,6 +2045,68 @@ class AppService:
                 errors.append(f"{child}: {exc}")
         return removed, errors
 
+    def _quarantine_tree_children(
+        self, root: Path, quarantine_root: Path
+    ) -> tuple[int, list[str], list[tuple[Path, Path]]]:
+        """Move every child into a reversible quarantine (no deletion yet).
+
+        Returns moved ``(source, quarantine_path)`` pairs so a failed DB
+        transaction can restore them. Symlinks/path escapes are refused before
+        moving anything. Nothing outside ``root`` is followed.
+        """
+        moved: list[tuple[Path, Path]] = []
+        errors: list[str] = []
+        if not root.exists():
+            return 0, errors, moved
+        if root.is_symlink():
+            return 0, [f"拒绝清理符号链接目录：{root}"], moved
+        root_resolved = root.resolve()
+        q_resolved = quarantine_root.resolve()
+        if not is_within(q_resolved, Path(
+                self.config.paths.runtime_dir).resolve()):
+            return 0, [f"隔离目录越界：{quarantine_root}"], moved
+        try:
+            children = list(root_resolved.iterdir())
+        except OSError as exc:
+            return 0, [f"{root}: {exc}"], moved
+        for child in children:
+            if not is_within(child, root_resolved):
+                errors.append(f"拒绝越界路径：{child}")
+                break
+            target = q_resolved / child.name
+            if target.exists() or target.is_symlink():
+                errors.append(f"隔离目标已存在：{target}")
+                break
+            try:
+                os.replace(child, target)
+            except OSError as exc:
+                errors.append(f"{child}: {exc}")
+                break
+            moved.append((child, target))
+        if errors:
+            # Best-effort immediate restore; the caller also retries.
+            for source, target in reversed(moved):
+                try:
+                    os.replace(target, source)
+                except OSError:
+                    pass
+            return 0, errors, []
+        return len(moved), [], moved
+
+    def _restore_quarantine(self, moved: list[tuple[Path, Path]]) -> list[str]:
+        """Restore moved files; never overwrite a concurrent new path."""
+        errors: list[str] = []
+        for source, target in reversed(moved):
+            if source.exists() or source.is_symlink():
+                errors.append(f"恢复目标已存在，拒绝覆盖：{source}")
+                continue
+            try:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(target, source)
+            except OSError as exc:
+                errors.append(f"{target} -> {source}: {exc}")
+        return errors
+
     def clear_test_data(
         self,
         *,
@@ -2046,9 +2119,11 @@ class AppService:
         Requires a durable ``test`` identity (never a production/unknown one),
         effective mode ``test``, never-seen-production, explicit confirmation, a
         fresh backup, no in-progress tasks, no sending/unknown outbox, and the
-        poller stopped. Files are removed first and any file-removal failure
-        aborts before the database is touched, so a successful return means the
-        files really were cleared. Reference data and configuration are kept.
+        poller stopped. Batch tasks are refused in preflight before any file
+        changes because immutable batch history is not cleared. Supported
+        non-batch clears move files to a reversible quarantine, commit the DB
+        transaction, and only then discard it; a later DB failure restores the
+        files. Reference data and configuration are kept.
         """
 
         preview = self.clear_test_data_preview(poller_running=poller_running)
@@ -2064,56 +2139,90 @@ class AppService:
             raise ValidationError("清空受阻：" + "；".join(preview["blockers"]))
 
         safety = self.maintenance.backup("pre-test-clear")
-        # Remove files FIRST; if any removal fails, abort before deleting rows so
-        # we never claim success while originals remain (or vice versa).
-        tasks_removed, task_errors = self._remove_tree_children(self.config.tasks_dir)
-        mail_removed, mail_errors = self._remove_tree_children(self.config.mail_dir)
-        offline_root = Path(self.config.paths.runtime_dir) / "offline-runs"
-        offline_removed = 0
-        offline_errors: list[str] = []
-        if offline_root.is_symlink():
-            offline_errors.append(
-                f"offline-runs 是符号链接，拒绝清理越界路径：{offline_root}")
-        else:
-            offline_removed, offline_errors = self._remove_tree_children(
-                offline_root)
-        errors = task_errors + mail_errors + offline_errors
-        if errors:
-            raise ValidationError(
-                "文件清理失败，数据库未改动：" + "；".join(errors[:5])
-            )
-        with self.db.transaction() as conn:
-            for table in (
-                "offline_trace_provenance",
-                "offline_trace_artifacts",
-                "offline_trace_runs",
-                "task_artifacts",
-                "field_provenance",
-                "task_issues",
-                "task_overrides",
-                "task_inputs",
-                "task_events",
-                "task_version_mails",
-                "outbox",
-                "task_versions",
-                "tasks",
-                "mail_messages",
-                "mailbox_cursors",
-            ):
-                conn.execute(f"DELETE FROM {table}")
+        runtime_root = Path(self.config.paths.runtime_dir).resolve()
+        try:
+            quarantine_root = Path(tempfile.mkdtemp(
+                prefix=".clear-quarantine-", dir=str(runtime_root))).resolve()
+        except OSError as exc:
+            raise ValidationError(f"无法创建可恢复清空隔离区：{exc}") from exc
+        if not is_within(quarantine_root, runtime_root):
+            shutil.rmtree(quarantine_root, ignore_errors=True)
+            raise ValidationError("清空隔离区越界：拒绝删除任何文件")
+
+        moved: list[tuple[Path, Path]] = []
+        errors: list[str] = []
+        counts = {"tasks": 0, "mail": 0, "offline": 0}
+        roots = (
+            ("tasks", Path(self.config.tasks_dir)),
+            ("mail", Path(self.config.mail_dir)),
+            ("offline", Path(self.config.paths.runtime_dir) / "offline-runs"),
+        )
+        try:
+            for label, root in roots:
+                if not root.exists() and not root.is_symlink():
+                    continue
+                if root.is_symlink():
+                    errors.append(f"{label} 是符号链接，拒绝清理越界路径：{root}")
+                    break
+                q_root = quarantine_root / label
+                q_root.mkdir(parents=True, exist_ok=True)
+                count, root_errors, root_moved = \
+                    self._quarantine_tree_children(root, q_root)
+                counts[label] += count
+                moved.extend(root_moved)
+                if root_errors:
+                    errors.extend(root_errors)
+                    break
+            if errors:
+                raise ValidationError(
+                    "文件隔离失败，数据库未改动：" + "；".join(errors[:5]))
+            with self.db.transaction() as conn:
+                for table in (
+                    "offline_trace_provenance",
+                    "offline_trace_artifacts",
+                    "offline_trace_runs",
+                    "task_artifacts",
+                    "field_provenance",
+                    "task_issues",
+                    "task_overrides",
+                    "task_inputs",
+                    "task_events",
+                    "task_version_mails",
+                    "outbox",
+                    "task_versions",
+                    "tasks",
+                    "mail_messages",
+                    "mailbox_cursors",
+                ):
+                    conn.execute(f"DELETE FROM {table}")
+        except Exception:
+            restore_errors = self._restore_quarantine(moved)
+            if not restore_errors:
+                shutil.rmtree(quarantine_root, ignore_errors=True)
+            if restore_errors:
+                raise ValidationError(
+                    "清空失败且文件恢复冲突；原文件仍保留在 "
+                    f"{quarantine_root}：" + "；".join(restore_errors[:5]))
+            raise
+        # DB transaction committed. The quarantine can now be discarded; if
+        # removal fails the paths are still reported, never silently claimed.
+        shutil.rmtree(quarantine_root, ignore_errors=True)
+        quarantine_left = quarantine_root if quarantine_root.exists() else None
         self.logger.warning(
             "test_data_cleared",
             actor=actor,
             safety_backup=str(safety),
-            task_paths_removed=tasks_removed,
-            mail_paths_removed=mail_removed,
-            offline_paths_removed=offline_removed,
+            task_paths_removed=counts["tasks"],
+            mail_paths_removed=counts["mail"],
+            offline_paths_removed=counts["offline"],
+            quarantine_left=str(quarantine_left) if quarantine_left else None,
         )
         return {
             "safety_backup": str(safety),
-            "task_paths_removed": tasks_removed,
-            "mail_paths_removed": mail_removed,
-            "offline_paths_removed": offline_removed,
+            "task_paths_removed": counts["tasks"],
+            "mail_paths_removed": counts["mail"],
+            "offline_paths_removed": counts["offline"],
+            "quarantine_path": str(quarantine_left) if quarantine_left else None,
             "note": "首轮水位将在下次扫描时重新建立；历史补扫策略不变。",
         }
 

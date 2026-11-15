@@ -466,6 +466,10 @@ class ReviewTraceService:
             "hash_match": ((recorded_sha == current_sha)
                            if trusted and recorded_sha and current_sha
                            else None),
+            "current_drift": bool(
+                trusted and recorded_sha and current_sha
+                and recorded_sha != current_sha),
+            "execution_verified": bool(trusted),
             "template_error": error,
             "note": (
                 "历史产物模板标签未验证（partial）" if not trusted
@@ -760,15 +764,97 @@ class ReviewTraceService:
             "path": resolved,
         }
 
+    @staticmethod
+    def _declared_value_match(declared: Any, actual: Any,
+                              cell: Optional[dict] = None) -> tuple[
+                                  bool, str, Any]:
+        """Compare a declared structured input with actual retained evidence.
+
+        Numbers use Decimal equality (so ``24000`` == ``"24000"``); identifiers
+        stay text-exact so leading zeros are preserved. Formula cells use the
+        cached value only; a missing cache is not proof of the formula result.
+        """
+        if declared is None or (isinstance(declared, str)
+                                and not declared.strip()):
+            return False, "结构化输入缺少声明值", actual
+        if cell is not None and cell.get("formula"):
+            if not cell.get("cache_present"):
+                return (False, "输入来源是公式但缓存不可用（不把公式文本当值）",
+                        None)
+            actual = cell.get("cached_value")
+        if actual is None or (isinstance(actual, str) and not actual.strip()):
+            return False, "输入来源单元格/字段为空，不能证明声明值", actual
+        # Excel numeric cells are numbers; text identifiers remain strings.
+        numeric_actual = isinstance(actual, (int, float)) and not isinstance(
+            actual, bool)
+        if numeric_actual:
+            try:
+                expected_num = Decimal(str(declared).strip())
+            except (InvalidOperation, ValueError):
+                return (False,
+                        f"声明值 {declared!r} 不是数值，但实际单元格是数字 "
+                        f"{actual!r}", actual)
+            actual_num = Decimal(str(actual))
+            if expected_num == actual_num:
+                return True, "", actual
+            return (False,
+                    f"声明输入值 {declared!r} 与实际单元格值 {actual!r} 不一致",
+                    actual)
+        if isinstance(actual, bool):
+            if str(declared).strip().lower() == str(actual).lower():
+                return True, "", actual
+            return (False, f"声明值 {declared!r} 与实际布尔值 {actual!r} 不一致",
+                    actual)
+        text_actual = str(actual).strip()
+        text_declared = str(declared).strip()
+        if text_declared == text_actual:
+            return True, "", actual
+        # A text cell holding a number is still text; do not silently coerce
+        # identifiers with leading zeros. Only accept exact fallback when both
+        # sides are plain integers/floats and the source cell itself is numeric.
+        return (False,
+                f"声明输入值 {text_declared!r} 与实际单元格/字段值 "
+                f"{text_actual!r} 不一致", actual)
+
+    @staticmethod
+    def _mail_input_field(source: dict, name: Optional[str]) -> str:
+        field = str(source.get("field") or source.get("mail_field") or "").strip()
+        if field:
+            return field.casefold()
+        aliases = {
+            "order_raw": "order",
+            "total_sales_price": "total_sales_price",
+            "mso": "mso",
+            "material": "material",
+            "serial_number": "serial_number",
+            "dealer_code": "dealer_code",
+            "dealer_order": "dealer_order",
+        }
+        return aliases.get(str(name or "").strip(), "")
+
     def _cell_evidence(self, task: dict, version: int,
                        link: Optional[dict], snapshot: dict,
-                       source: dict) -> dict:
-        """读取一个结构化 input source 的文件/单元格证据（不递归 inputs）。"""
+                       source: dict, *,
+                       declared_value: Any = None,
+                       name: Optional[str] = None,
+                       unit: Optional[str] = None) -> dict:
+        """Read one structured input source and verify its declared value.
+
+        ``available`` means the exact declared value is present in the actual
+        authorized evidence; a readable but different cell is an
+        ``input_mismatch`` (never silently available).
+        """
         filename = str(source.get("filename") or "").strip()
         sheet = str(source.get("sheet") or "").strip()
         cell = str(source.get("cell") or "").strip()
-        result = {"available": False, "file": None, "cell": None,
-                  "reason": None}
+        kind = str(source.get("type") or "")
+        result = {
+            "available": False, "file": None, "cell": None,
+            "mail": None, "reason": None,
+            "declared_value": _display_value(declared_value),
+            "value_matches": None, "input_mismatch": False,
+            "declared_unit": unit,
+        }
         if filename:
             located = self._locate_source_file(
                 task, version, link, snapshot, filename)
@@ -782,20 +868,63 @@ class ReviewTraceService:
                 result["reason"] = "来源记录到文件但未记录精确 sheet/cell"
                 return result
             try:
-                result["cell"] = self._read_workbook_cell(
+                cell_info = self._read_workbook_cell(
                     located["path"], sheet, cell)
             except TraceError as exc:
                 result["reason"] = str(exc)
                 return result
+            result["cell"] = cell_info
+            matched, reason, _actual = self._declared_value_match(
+                declared_value, cell_info.get("raw"), cell_info)
+            result["value_matches"] = matched
+            if not matched:
+                result["input_mismatch"] = True
+                result["reason"] = reason
+                return result
             result["available"] = True
             return result
-        kind = str(source.get("type") or "")
+        if kind in {"mail_html", "mail_text"}:
+            mail = self._mail_evidence(task, version, source)
+            result["mail"] = mail
+            if not mail.get("available"):
+                result["reason"] = mail.get("reason")
+                return result
+            field = self._mail_input_field(source, name)
+            if not field:
+                result["reason"] = (
+                    "邮件结构化输入未绑定可核对字段（message_id/row 不足以"
+                    "证明具体输入值）")
+                return result
+            fields = mail.get("fields") or {}
+            if field not in fields:
+                result["reason"] = (
+                    f"保留邮件行中没有字段 {field!r}，无法核对声明输入值")
+                return result
+            actual = fields.get(field)
+            matched, reason, _actual = self._declared_value_match(
+                declared_value, actual)
+            result["value_matches"] = matched
+            result["mail_field"] = field
+            if not matched:
+                result["input_mismatch"] = True
+                result["reason"] = reason
+                return result
+            result["available"] = True
+            return result
         if kind in {"fixed", "user_input", "reference", "computed"}:
+            # These source records must at least carry a business explanation;
+            # a declared input value with only a detail string is not
+            # independently proven. This keeps historical/legacy partial.
             result["available"] = bool(source.get("detail"))
             if not result["available"]:
                 result["reason"] = "来源未记录说明"
+            elif declared_value is not None:
+                result["reason"] = (
+                    "该输入只有说明性 detail，没有可独立核对的字段/单元格，"
+                    "不宣称值已验证")
+                result["available"] = False
             return result
-        result["reason"] = "来源没有文件/单元格定位"
+        result["reason"] = "来源没有文件/单元格/邮件定位"
         return result
 
     def _mail_evidence(self, task: dict, version: int,
@@ -1075,7 +1204,9 @@ class ReviewTraceService:
             src = entry.get("source")
             if isinstance(src, dict):
                 item.update(self._cell_evidence(
-                    task, version, link, snapshot, src))
+                    task, version, link, snapshot, src,
+                    declared_value=entry.get("value"),
+                    name=entry.get("name"), unit=entry.get("unit")))
             else:
                 item["available"] = False
                 item["reason"] = "structured input 缺少 source"
@@ -1086,6 +1217,18 @@ class ReviewTraceService:
         cell = str(source.get("cell") or "").strip()
         if result["operation"] and not result["inputs"]:
             result["reason"] = "操作/计算登记缺少结构化 inputs（partial）"
+            return result
+        unresolved_inputs = [
+            item for item in result["inputs"]
+            if not item.get("available")
+        ]
+        if unresolved_inputs:
+            result["input_mismatch"] = any(
+                item.get("input_mismatch") for item in unresolved_inputs)
+            result["reason"] = (
+                "结构化输入未通过实际证据核对："
+                + "、".join(str(item.get("name") or "?")
+                            for item in unresolved_inputs))
             return result
         if kind == "computed":
             if not result["inputs"] or not result["operation"]:
@@ -1446,11 +1589,16 @@ class ReviewTraceService:
             if file_info.get("hash_verified") is False:
                 warnings.append(
                     f"来源 {file_info.get('filename')} 的字节哈希与登记不符")
+            if source.get("input_mismatch"):
+                warnings.append(
+                    f"字段 {chain.get('field')} 的结构化输入声明值与实际证据不一致")
             if chain.get("matches_output") is False:
                 warnings.append(
                     f"字段 {chain.get('field')} 输出值与标准值不一致")
-        if template and template.get("hash_match") is False:
-            warnings.append("当前模板字节与产物登记模板哈希不一致（模板已变更）")
+        if template and template.get("current_drift"):
+            warnings.append(
+                "当前固定模板与执行时登记哈希不同（历史执行绑定仍保留；"
+                "这是当前模板版本漂移，不是产物/业务值篡改）")
         return warnings
 
     def _completeness(self, snapshot: dict, mapping: Optional[dict],
@@ -1460,6 +1608,7 @@ class ReviewTraceService:
                       grids: Optional[list] = None) -> dict:
         missing: list[str] = []
         not_applicable: list[str] = []
+        untrusted_input = False
         if batch_bound:
             if not snapshot.get("applicable"):
                 missing.append("确认快照")
@@ -1480,6 +1629,8 @@ class ReviewTraceService:
                 missing.append(
                     f"同键来源行唯一性（{chain.get('field')}，历史缺 row_index）")
             source = chain.get("source") or {}
+            if source.get("input_mismatch"):
+                untrusted_input = True
             if not source.get("available"):
                 missing.append(f"来源证据（{chain.get('field')}）")
                 break
@@ -1491,6 +1642,10 @@ class ReviewTraceService:
             missing.append("模板可信校验（历史未验证）")
         elif not template.get("recorded_sha256"):
             missing.append("模板哈希（历史产物未登记）")
+        elif template.get("current_drift"):
+            missing.append(
+                "当前固定模板版本漂移（历史执行时哈希/结构已验证；"
+                "非产物或业务值篡改）")
         output_na = sorted({
             str(chain.get("field")) for chain in chains
             if chain.get("output_not_applicable")
@@ -1501,14 +1656,15 @@ class ReviewTraceService:
         effective_grids = list(grids or ([] if grid is None else [grid]))
         # 区分“完整性被破坏/值不一致”（untrusted）与“历史数据本来没记录
         # 或被清理”（partial）。缺文件不等于被篡改，不能夸大成不可信。
-        untrusted = False
+        untrusted = untrusted_input
         for candidate_grid in effective_grids:
             if not candidate_grid["integrity"].get("ok"):
                 untrusted = True
         if snapshot.get("applicable") and not snapshot.get("ok"):
             untrusted = True
-        if template is not None and template.get("hash_match") is False:
-            untrusted = True
+        # Current-template drift is not corruption of an artifact that was
+        # verified against its execution-time contract. Actual artifact/value/
+        # snapshot/evidence hash mismatches below still make this untrusted.
         for chain in chains:
             if chain.get("matches_output") is False:
                 untrusted = True

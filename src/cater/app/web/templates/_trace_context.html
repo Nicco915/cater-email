@@ -142,7 +142,7 @@
   <dt>保护行/数据起始</dt><dd>{{ tpl.protected_rows }} / {{ tpl.data_start_row }}</dd>
   <dt>产物登记哈希</dt><dd class="mono">{{ tpl.recorded_sha256 or '未登记（历史产物，不反推）' }}</dd>
   <dt>当前模板哈希</dt><dd class="mono">{{ tpl.current_sha256 or '-' }}
-    {% if tpl.hash_match is sameas false %}<span class="badge warn">与产物登记不一致（模板已变更）</span>
+    {% if tpl.current_drift %}<span class="badge warn">当前模板版本与执行时不同（历史执行绑定仍验证；非产物篡改）</span>
     {% elif tpl.hash_match %}<span class="badge">一致</span>{% endif %}</dd>
   <dt>输出列契约</dt><dd>{% for column in tpl.columns %}{{ column.column }}={{ column.field }}{% if column.numeric %}（数值）{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
   <dt>审计列</dt><dd>无新增审计列：上表即固定模板白名单列，追溯信息只存在于数据库/界面。</dd>

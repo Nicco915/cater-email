@@ -110,7 +110,7 @@
 - 最新 schema 版本为 **22**（P2 migration 16–17 规则/提案/源审查；P3 migration 18–19 模型作业与请求版本绑定；P4 rework migration 20 产物模板绑定与 provenance 输出行号、21 模板标签服务端校验、22 显式离线运行追溯目录）。迁移为追加式，旧非空库升级保留 tasks/outbox（含发送不确定记录）、既有参考资料与旧审计行（新列为 NULL）。
 - **权威种子**：`SEED_VERSION=2`，老库升级只补缺失国家/别名并写 tombstone；停用国家不因重启或补种复活；core 不再 fallback 内置表。
 - **身份保护**：`runtime_meta.environment`（test/production/unknown）+`seen_production` 永久标记+`environment_runtime_dir` 目录绑定共同决定清空资格；曾用于生产或身份不明的库不可清空。
-- **已知清空限制**：清空仅限“身份为 test 且从未 production”的运行目录；它会清空该 runtime 的任务/邮件/游标（首轮水位重建），先备份，文件删除失败即中止且不改数据库。它不会、也不能清理其他 runtime 或生产数据。
+- **已知清空限制**：清空仅限“身份为 test 且从未 production”的运行目录；它会清空该 runtime 的非批次任务/邮件/游标/offline 运行（首轮水位重建），先备份，文件进入可恢复隔离区并在 DB 提交后才删除；DB 失败恢复文件。存在已确认 `batch_tasks` 时在任何文件改动前 preflight 拒绝，不可变批次/模型/规则历史不被删除。它不会、也不能清理其他 runtime 或生产数据。
 - **未在 Windows 实测**：本轮全部测试在 macOS 以临时库/假 SMTP/模拟网关完成；`tests/app/test_scripts.py` 的 PowerShell 测试因本机无 pwsh 跳过。真实 Windows 收发、凭证、计划任务与初始化脚本仍需在目标 Windows 机器验收，不以 macOS 结果替代。
 
 ## 9. P4 审核准备与追溯页

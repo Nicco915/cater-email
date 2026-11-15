@@ -23,7 +23,7 @@ from cater.app.batch_destinations import BatchDestinationService
 from cater.app.batch_offline import BatchOfflineRunner
 from cater.app.engine import CoreProcessEngine, CoreUnavailable
 from cater.app.mail.simulator import SimulatorMailGateway
-from cater.app.offline_trace import OfflineTraceError, OfflineTraceRegistry
+from cater.app.offline_trace import OfflineTraceError
 from cater.app.web.app import create_app
 from cater.app.web.security import COOKIE_NAME, CSRF_FIELD
 from cater.core.model.provider import FakeModelProvider
@@ -542,26 +542,20 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
 
     # A failed run is still registered honestly (no artifacts). Replaying the
     # server-owned execution token is idempotent and does not duplicate rows.
-    class _RecordingRegistry(OfflineTraceRegistry):
+    class _RecordingRunner(BatchOfflineRunner):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.tokens = []
+            self.capabilities = []
 
-        def _begin_execution(self, **kwargs):
-            token = super()._begin_execution(**kwargs)
-            self.tokens.append(token)
-            return token
+        def _execution_capability(self, **kwargs):
+            cap = super()._execution_capability(**kwargs)
+            self.capabilities.append(cap)
+            return cap
 
     def _fail(_request):
         raise RuntimeError("synthetic browser-flow failure")
 
-    failed_runner = BatchOfflineRunner(config, process_job=_fail)
-    failed_registry = _RecordingRegistry(
-        failed_runner.trace_registry.db, failed_runner.trace_registry.config,
-        failed_runner.trace_registry.batches,
-        failed_runner.trace_registry.tasks,
-        failed_runner.trace_registry.logger)
-    failed_runner.trace_registry = failed_registry
+    failed_runner = _RecordingRunner(config, process_job=_fail)
     try:
         failed_report = failed_runner.run_task(
             task_id, tmp_path / "offline-failed", actor="tester",
@@ -570,7 +564,8 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
         failed_run_id = failed_report["trace_registration"]["run_id"]
         rows_before_replay = service.db.scalar(
             "SELECT COUNT(*) FROM offline_trace_runs")
-        replay = failed_registry.publish(failed_registry.tokens[-1])
+        replay = failed_runner.trace_registry.publish(
+            failed_runner.capabilities[-1])
     finally:
         failed_runner.close()
     assert replay["id"] == failed_run_id
@@ -582,17 +577,21 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     # existing catalog row (no duplicate publication).
     failed_bytes = (Path(tmp_path / "offline-failed")
                     / "offline_report.json").read_bytes()
-    duplicate_token = service.offline_trace._begin_execution(
-        task_id=task_id, task_version=1, report=failed_report,
-        report_bytes=failed_bytes, response=None,
-        output_dir=Path(tmp_path / "offline-failed"),
-        reference_payload=service.references.core_references(),
-        reference_version=service.references.reference_version(),
-        destination=service.offline_trace.destination(task_id),
-        boundary_before=service.offline_trace.boundary(task_id),
-        boundary_after=service.offline_trace.boundary(task_id),
-        actor="tester")
-    duplicate = service.offline_trace.publish(duplicate_token)
+    cap_runner = BatchOfflineRunner(config)
+    try:
+        duplicate_cap = cap_runner._execution_capability(
+            task_id=task_id, task_version=1, report=failed_report,
+            report_bytes=failed_bytes, normalized=None,
+            output_dir=Path(tmp_path / "offline-failed"),
+            reference_payload=service.references.core_references(),
+            reference_version=service.references.reference_version(),
+            destination=service.offline_trace.destination(task_id),
+            boundary_before=service.offline_trace.boundary(task_id),
+            boundary_after=service.offline_trace.boundary(task_id),
+            actor="tester")
+        duplicate = cap_runner.trace_registry.publish(duplicate_cap)
+    finally:
+        cap_runner.close()
     assert duplicate["id"] == failed_run_id
     assert service.db.scalar(
         "SELECT COUNT(*) FROM offline_trace_runs") == rows_before_replay
@@ -631,21 +630,28 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
         orphan_runner.close()
     orphan_bytes = (Path(tmp_path / "offline-orphan-source")
                     / "offline_report.json").read_bytes()
-    orphan_token = service.offline_trace._begin_execution(
-        task_id=task_id, task_version=1, report=orphan_report,
-        report_bytes=orphan_bytes, response=None,
-        output_dir=Path(tmp_path / "offline-orphan-source"),
-        reference_payload=service.references.core_references(),
-        reference_version=service.references.reference_version(),
-        destination=service.offline_trace.destination(task_id),
-        boundary_before=service.offline_trace.boundary(task_id),
-        boundary_after=service.offline_trace.boundary(task_id),
-        actor="tester")
-    orphan_id = service.offline_trace._executions[orphan_token].run_id
-    orphan_dir = service.offline_trace._run_dir(orphan_id)
-    orphan_dir.mkdir(parents=True, exist_ok=True)
-    (orphan_dir / "orphan.txt").write_text("incomplete", encoding="utf-8")
-    orphan = service.offline_trace.publish(orphan_token)
+    orphan_cap_runner = BatchOfflineRunner(config)
+    try:
+        orphan_cap = orphan_cap_runner._execution_capability(
+            task_id=task_id, task_version=1, report=orphan_report,
+            report_bytes=orphan_bytes, normalized=None,
+            output_dir=Path(tmp_path / "offline-orphan-source"),
+            reference_payload=service.references.core_references(),
+            reference_version=service.references.reference_version(),
+            destination=service.offline_trace.destination(task_id),
+            boundary_before=service.offline_trace.boundary(task_id),
+            boundary_after=service.offline_trace.boundary(task_id),
+            actor="tester")
+        orphan_execution = orphan_cap_runner.trace_registry._validate_capability(
+            orphan_cap)
+        orphan_id = orphan_execution.run_id
+        orphan_dir = orphan_cap_runner.trace_registry._run_dir(orphan_id)
+        orphan_dir.mkdir(parents=True, exist_ok=True)
+        (orphan_dir / "orphan.txt").write_text(
+            "incomplete", encoding="utf-8")
+        orphan = orphan_cap_runner.trace_registry.publish(orphan_cap)
+    finally:
+        orphan_cap_runner.close()
     assert orphan["id"] == orphan_id
     assert orphan["integrity_ok"] is True
     assert not (orphan_dir / "orphan.txt").exists()
@@ -664,34 +670,38 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     import concurrent.futures
     import threading
 
-    registries = [
-        OfflineTraceRegistry(service.db, config, service.batches,
-                             service.tasks, service.logger)
-        for _ in range(2)
-    ]
-    tokens = [
-        registry._begin_execution(
-            task_id=task_id, task_version=1, report=concurrent_report,
-            report_bytes=concurrent_bytes, response=None,
-            output_dir=Path(tmp_path / "offline-concurrent-source"),
-            reference_payload=service.references.core_references(),
-            reference_version=service.references.reference_version(),
-            destination=service.offline_trace.destination(task_id),
-            boundary_before=service.offline_trace.boundary(task_id),
-            boundary_after=service.offline_trace.boundary(task_id),
-            actor="tester")
-        for registry in registries
-    ]
-    barrier = threading.Barrier(2)
+    concurrent_cap_runner = BatchOfflineRunner(config)
+    try:
+        capabilities = [
+            concurrent_cap_runner._execution_capability(
+                task_id=task_id, task_version=1,
+                report=concurrent_report, report_bytes=concurrent_bytes,
+                normalized=None,
+                output_dir=Path(tmp_path / "offline-concurrent-source"),
+                reference_payload=service.references.core_references(),
+                reference_version=service.references.reference_version(),
+                destination=service.offline_trace.destination(task_id),
+                boundary_before=service.offline_trace.boundary(task_id),
+                boundary_after=service.offline_trace.boundary(task_id),
+                actor="tester")
+            for _ in range(2)
+        ]
+        barrier = threading.Barrier(2)
 
-    def _publish(registry, token):
-        barrier.wait(timeout=5)
-        return registry.publish(token)
+        def _publish(registry, capability):
+            barrier.wait(timeout=5)
+            return registry.publish(capability)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_publish, registry, token)
-                   for registry, token in zip(registries, tokens)]
-        concurrent_results = [future.result(timeout=10) for future in futures]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(_publish, concurrent_cap_runner.trace_registry,
+                            capability)
+                for capability in capabilities
+            ]
+            concurrent_results = [future.result(timeout=10)
+                                for future in futures]
+    finally:
+        concurrent_cap_runner.close()
     assert concurrent_results[0]["id"] == concurrent_results[1]["id"]
     assert all(item["integrity_ok"] is True
                for item in concurrent_results)
@@ -906,3 +916,324 @@ def test_offline_catalog_root_symlink_is_refused(service, config):
         registry._catalog_root(create=True)
     with pytest.raises(OfflineTraceError):
         registry._run_dir("offrun_" + "0" * 24)
+
+
+# ---------------------------------------------------------------------------
+# V2-A/B — declared input values and mail input evidence are authoritative
+# ---------------------------------------------------------------------------
+def _provenance_rows(service, task_id):
+    return [dict(row) for row in service.tasks.provenance(task_id, 1)]
+
+
+def test_wrong_structured_input_value_is_not_complete(tmp_path):
+    service, task = _machine_structured_service(tmp_path)
+    try:
+        original = _provenance_rows(service, task["id"])
+        tampered = json.loads(json.dumps(original))
+        for row in tampered:
+            if row.get("field") == "unit_net_weight":
+                inputs = (row.get("source_ref") or {}).get("inputs") or []
+                qty = next(item for item in inputs if item["name"] == "qty")
+                qty["value"] = "3"
+        service.tasks.replace_provenance(task["id"], 1, tampered)
+        trace = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        assert trace["completeness"]["status"] != "legacy_complete"
+        source = trace["chains"][0]["source"]
+        qty = next(item for item in source["inputs"] if item["name"] == "qty")
+        assert qty["available"] is False
+        assert qty["value_matches"] is False
+        assert qty["input_mismatch"] is True
+        assert "不一致" in (qty["reason"] or "")
+        assert source["available"] is False
+
+        # Blank/removed actual cell is not proof either.
+        blanked = json.loads(json.dumps(original))
+        for row in blanked:
+            if row.get("field") == "unit_net_weight":
+                for item in (row.get("source_ref") or {}).get("inputs") or []:
+                    if item["name"] == "qty":
+                        item["source"] = {
+                            **item["source"], "cell": "M40"}
+        service.tasks.replace_provenance(task["id"], 1, blanked)
+        blank = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        assert blank["completeness"]["status"] != "legacy_complete"
+        blank_qty = next(
+            item for item in blank["chains"][0]["source"]["inputs"]
+            if item["name"] == "qty")
+        assert blank_qty["available"] is False
+        assert "空" in (blank_qty["reason"] or "") or "缺失" in (
+            blank_qty["reason"] or "")
+    finally:
+        service.close()
+
+
+def test_mail_sourced_input_is_resolved_and_tamper_visible(tmp_path):
+    service, task = _machine_structured_service(tmp_path)
+    try:
+        original = _provenance_rows(service, task["id"])
+        good = service.review_trace.trace_record(
+            task["id"], "FAKE001", "so")
+        source = good["chains"][0]["source"]
+        order_input = source["inputs"][0]
+        assert order_input["available"] is True
+        assert order_input["value_matches"] is True
+        assert order_input["mail"]["available"] is True
+        assert order_input["mail"]["row"] == source["mail"]["row"]
+        assert order_input["mail"]["raw_sha256"] == source["mail"]["raw_sha256"]
+        assert order_input["mail"]["fields"]["order"] == "620192963"
+        assert good["completeness"]["status"] == "legacy_complete"
+
+        tampered = json.loads(json.dumps(original))
+        for row in tampered:
+            if row.get("field") == "so":
+                for item in (row.get("source_ref") or {}).get("inputs") or []:
+                    item["value"] = "999999999"
+        service.tasks.replace_provenance(task["id"], 1, tampered)
+        bad = service.review_trace.trace_record(
+            task["id"], "FAKE001", "so")
+        bad_input = bad["chains"][0]["source"]["inputs"][0]
+        assert bad_input["available"] is False
+        assert bad_input["input_mismatch"] is True
+        assert bad["completeness"]["status"] != "legacy_complete"
+    finally:
+        service.close()
+
+
+# ---------------------------------------------------------------------------
+# V2-C — record view renders structured input/operation/mail details
+# ---------------------------------------------------------------------------
+def test_record_trace_renders_structured_inputs_and_mail(tmp_path):
+    service, task = _machine_structured_service(tmp_path)
+    try:
+        with _client(service) as client:
+            record_page = client.get(
+                f"/tasks/{task['id']}/trace"
+                "?record_key=FAKE001&field=unit_net_weight")
+            assert record_page.status_code == 200
+            assert "结构化计算输入" in record_page.text
+            assert "net_weight_total" in record_page.text
+            assert "per_unit_net_weight" in record_page.text
+            assert "M30" in record_page.text
+
+            so_page = client.get(
+                f"/tasks/{task['id']}/trace"
+                "?record_key=FAKE001&field=so")
+            assert so_page.status_code == 200
+            assert "结构化计算输入" in so_page.text
+            assert "保留的原始邮件证据" in so_page.text
+            assert "order_raw" in so_page.text
+            assert "620192963" in so_page.text
+
+            cell_page = client.get(
+                f"/tasks/{task['id']}/trace"
+                f"?artifact_id={service.tasks.artifacts(task['id'])[0]['id']}"
+                "&cell=N6")
+            assert cell_page.status_code == 200
+            assert "结构化计算输入" in cell_page.text
+    finally:
+        service.close()
+
+
+# ---------------------------------------------------------------------------
+# V2-D — current template drift is historical, not artifact corruption
+# ---------------------------------------------------------------------------
+def test_historical_template_drift_is_not_untrusted(tmp_path):
+    service, task = _legacy_service(tmp_path)
+    template_dir = service.review_trace._template_dir()
+    assert template_dir is not None
+    template_path = Path(template_dir) / "parts_ledger.xlsx"
+    original = template_path.read_bytes()
+    try:
+        artifact = service.tasks.artifacts(task["id"])[0]
+        before = service.review_trace.trace_cell(
+            task["id"], artifact["id"], "B6")
+        assert before["completeness"]["status"] == "legacy_complete"
+        assert before["template"]["verified"] is True
+        assert before["template"]["current_drift"] is False
+
+        import openpyxl
+
+        workbook = openpyxl.load_workbook(template_path)
+        workbook["导入模板"]["A1"] = "CURRENT TEMPLATE DRIFT"
+        workbook.save(template_path)
+        workbook.close()
+        drifted = service.review_trace.trace_cell(
+            task["id"], artifact["id"], "B6")
+        assert drifted["template"]["verified"] is True
+        assert drifted["template"]["current_drift"] is True
+        assert drifted["completeness"]["status"] == "partial"
+        assert "不可信" not in drifted["completeness"]["label"]
+        assert any("当前固定模板" in warning for warning in drifted["warnings"])
+        assert drifted["output_value"] == before["output_value"]
+
+        # A real artifact-byte/value tamper is still untrusted.
+        template_path.write_bytes(original)
+        path = Path(artifact["path"])
+        artifact_bytes = path.read_bytes()
+        workbook = openpyxl.load_workbook(path)
+        workbook["导入模板"]["B6"] = "TAMPERED-VALUE"
+        workbook.save(path)
+        workbook.close()
+        try:
+            corrupted = service.review_trace.trace_cell(
+                task["id"], artifact["id"], "B6")
+            assert corrupted["completeness"]["status"] == "untrusted"
+        finally:
+            path.write_bytes(artifact_bytes)
+    finally:
+        template_path.write_bytes(original)
+        service.close()
+
+
+# ---------------------------------------------------------------------------
+# V2-F — clear-test-data batch dependency preflight and rollback
+# ---------------------------------------------------------------------------
+def test_clear_test_data_refuses_batch_dependencies_before_files(
+        service_factory, config, tmp_path):
+    from cater.app.errors import ValidationError
+
+    provider = FakeModelProvider(lambda request: _proposal_payload(request))
+    service = service_factory(config, model_provider=provider)
+    _set_mode(service, "assisted")
+    batch_id, plan, key = _batch(service)
+    service.model_jobs.route_candidate(
+        batch_id=batch_id, candidate_key=key, actor="tester")
+    service.model_jobs.pump(owner="worker")
+    proposal = _proposal_for(service, batch_id, key)
+    service.mapping_confirm.stage_proposal(
+        proposal["proposal_id"], batch_id=batch_id, plan_id=plan["id"],
+        candidate_key=key, actor="tester", reason="clear preflight")
+    outcome = service.batches.confirm_and_create(
+        batch_id, plan_id=plan["id"],
+        fingerprint=plan["source_fingerprint"], selected=[key],
+        exclusions={}, actor="tester",
+        staged_proposals={key: proposal["proposal_id"]})
+    task_id = outcome["tasks"][0]["task_id"]
+    BatchDestinationService(
+        service.db, service.references, service.tasks, service.logger
+    ).confirm_destinations(
+        batch_id, plan_id=plan["id"],
+        updates=[{"task_id": task_id, "country": "FRA",
+                  "expected_revision": 0}],
+        actor="tester", reason="clear preflight destination",
+        expected_reference_version=service.references.reference_version())
+    runner = BatchOfflineRunner(config)
+    try:
+        runner.run_task(task_id, tmp_path / "clear-offline",
+                        actor="tester", register_trace=True)
+    finally:
+        runner.close()
+
+    runtime = Path(config.paths.runtime_dir)
+    def snapshot():
+        files = {}
+        for root in (Path(config.tasks_dir), Path(config.mail_dir),
+                     runtime / "offline-runs"):
+            if root.is_dir():
+                for path in root.rglob("*"):
+                    if path.is_file():
+                        files[str(path)] = hashlib.sha256(
+                            path.read_bytes()).hexdigest()
+        return files
+
+    before = snapshot()
+    before_counts = (
+        service.db.scalar("SELECT COUNT(*) FROM tasks"),
+        service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs"),
+    )
+    preview = service.clear_test_data_preview()
+    assert preview["batch_task_count"] >= 1
+    assert any("batch_tasks" in blocker for blocker in preview["blockers"])
+    with pytest.raises(ValidationError, match="batch_tasks"):
+        service.clear_test_data(actor="tester", confirm=True)
+    assert snapshot() == before
+    assert (
+        service.db.scalar("SELECT COUNT(*) FROM tasks"),
+        service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs"),
+    ) == before_counts
+    assert not list(runtime.glob(".clear-quarantine-*"))
+
+
+def test_clear_test_data_restores_files_when_db_transaction_fails(tmp_path):
+    from cater.app.errors import ValidationError
+
+    service, _task = _legacy_service(tmp_path)
+    try:
+        runtime = Path(service.config.paths.runtime_dir)
+        def snapshot():
+            files = {}
+            for root in (Path(service.config.tasks_dir),
+                         Path(service.config.mail_dir),
+                         runtime / "offline-runs"):
+                if root.is_dir():
+                    for path in root.rglob("*"):
+                        if path.is_file():
+                            files[str(path)] = hashlib.sha256(
+                                path.read_bytes()).hexdigest()
+            return files
+
+        before = snapshot()
+        tasks_before = service.db.scalar("SELECT COUNT(*) FROM tasks")
+
+        class _BoomTransaction:
+            def __enter__(self):
+                raise RuntimeError("forced DB failure after quarantine")
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        service.db.transaction = lambda: _BoomTransaction()
+        with pytest.raises(RuntimeError, match="forced DB failure"):
+            service.clear_test_data(actor="tester", confirm=True)
+        assert snapshot() == before
+        assert service.db.scalar("SELECT COUNT(*) FROM tasks") == tasks_before
+        assert not list(runtime.glob(".clear-quarantine-*"))
+    finally:
+        service.close()
+
+
+# ---------------------------------------------------------------------------
+# V2-E — no registry rich-payload factory; only runner capability publishes
+# ---------------------------------------------------------------------------
+def test_registry_has_no_public_payload_minting_primitive(service):
+    assert not hasattr(service.offline_trace, "_begin_execution")
+    with pytest.raises(Exception):
+        service.offline_trace.publish(object())
+    with pytest.raises(Exception):
+        service.offline_trace._validate_capability(object())
+
+
+def test_clear_test_data_restores_files_on_real_db_constraint_failure(tmp_path):
+    service, _task = _legacy_service(tmp_path)
+    try:
+        runtime = Path(service.config.paths.runtime_dir)
+        def snapshot():
+            files = {}
+            for root in (Path(service.config.tasks_dir),
+                         Path(service.config.mail_dir),
+                         runtime / "offline-runs"):
+                if root.is_dir():
+                    for path in root.rglob("*"):
+                        if path.is_file():
+                            files[str(path)] = hashlib.sha256(
+                                path.read_bytes()).hexdigest()
+            return files
+
+        before = snapshot()
+        tasks_before = service.db.scalar("SELECT COUNT(*) FROM tasks")
+        service.db.execute(
+            "CREATE TRIGGER p4_force_clear_failure "
+            "BEFORE DELETE ON tasks BEGIN "
+            "SELECT RAISE(ABORT, 'forced clear DB failure'); END")
+        try:
+            with pytest.raises(Exception, match="forced clear DB failure"):
+                service.clear_test_data(actor="tester", confirm=True)
+        finally:
+            service.db.execute("DROP TRIGGER p4_force_clear_failure")
+        assert snapshot() == before
+        assert service.db.scalar("SELECT COUNT(*) FROM tasks") == tasks_before
+        assert not list(runtime.glob(".clear-quarantine-*"))
+    finally:
+        service.close()

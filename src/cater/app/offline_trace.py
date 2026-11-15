@@ -67,8 +67,32 @@ def _json(value: Any, default: Any = None) -> Any:
 
 
 @dataclass
+class _RunnerExecution:
+    """Runner-created opaque capability before validation/publication.
+
+    The registry never builds this from a rich public payload. The runner holds
+    a private session token opened at construction and fills the actual
+    execution facts after its core request/validation.
+    """
+    session: str
+    token: str
+    task_id: str
+    task_version: int
+    report: dict
+    report_bytes: bytes
+    normalized: Optional[dict]
+    output_dir: Path
+    reference_payload: dict
+    reference_version: int
+    destination: dict
+    boundary_before: dict
+    boundary_after: dict
+    actor: str
+
+
+@dataclass
 class _OfflineExecution:
-    """Server-owned execution context created by the offline runner.
+    """Validated server-owned execution context created by the offline runner.
 
     The object is held in the registry's in-process map; the CLI never accepts
     caller-supplied reports/provenance/approval payloads. It is intentionally
@@ -111,8 +135,15 @@ class OfflineTraceRegistry:
         self.references = ReferenceService(
             db, logger, tasks_dir=config.tasks_dir)
         self._execution_lock = threading.Lock()
-        self._executions: dict[str, _OfflineExecution] = {}
+        self._runner_sessions: set[str] = set()
         self._completed: dict[str, str] = {}
+
+    def _open_runner_session(self) -> str:
+        """Issue the runner's private publication session (no rich payload)."""
+        token = secrets.token_hex(32)
+        with self._execution_lock:
+            self._runner_sessions.add(token)
+        return token
 
     # ------------------------------------------------------------------
     # paths / boundaries
@@ -346,19 +377,32 @@ class OfflineTraceRegistry:
         return json.dumps(payload, ensure_ascii=False, sort_keys=True,
                           default=str).encode("utf-8")
 
-    def _begin_execution(self, *, task_id: str, task_version: int,
-                         report: dict, report_bytes: bytes,
-                         response: Optional[dict], output_dir: Path,
-                         reference_payload: dict, reference_version: int,
-                         destination: dict, boundary_before: dict,
-                         boundary_after: dict, actor: str) -> str:
-        """Create a short-lived server-owned execution context.
+    def _validate_capability(self, capability: _RunnerExecution) -> _OfflineExecution:
+        """Validate a runner-created capability into a publishable context.
 
-        Only ``BatchOfflineRunner`` calls this with the response/report/paths of
-        the execution it just performed. It is not a public CLI import
-        primitive and accepts no caller-supplied approval/provenance flags.
+        There is deliberately no registry method accepting a rich public
+        payload: the runner opens a private session, performs the actual
+        request/core/validation, and submits only that capability.
         """
-        task_id = str(task_id or "").strip()
+        if not isinstance(capability, _RunnerExecution):
+            raise OfflineTraceError(
+                "离线 trace 发布被拒绝：缺少 runner 创建的 opaque capability")
+        with self._execution_lock:
+            if capability.session not in self._runner_sessions:
+                raise OfflineTraceError(
+                    "离线 trace 发布被拒绝：runner 会话未授权/已失效")
+        task_id = str(capability.task_id or "").strip()
+        task_version = int(capability.task_version)
+        report = capability.report
+        report_bytes = capability.report_bytes
+        response = capability.normalized
+        output_dir = capability.output_dir
+        reference_payload = capability.reference_payload
+        reference_version = int(capability.reference_version)
+        destination = capability.destination
+        boundary_before = capability.boundary_before
+        boundary_after = capability.boundary_after
+        actor = capability.actor
         actor = str(actor or "").strip() or "cli-offline"
         if not task_id:
             raise OfflineTraceError("离线 trace 注册缺少 task_id")
@@ -479,9 +523,8 @@ class OfflineTraceRegistry:
         }
         run_key = sha256_text(_canonical(run_key_data))
         run_id = "offrun_" + run_key[:24]
-        token = secrets.token_hex(32)
         execution = _OfflineExecution(
-            token=token, task_id=task_id,
+            token=capability.token, task_id=task_id,
             task_version=int(task_version), report=dict(report),
             report_bytes=bytes(report_bytes), normalized=normalized,
             output_dir=Path(output_dir), reference_payload=reference_payload,
@@ -492,9 +535,7 @@ class OfflineTraceRegistry:
             artifact_bindings=artifact_bindings, provenance=provenance,
             issues=issues, layout=layout, truth={}, truth_sha="",
             run_key=run_key, run_id=run_id)
-        with self._execution_lock:
-            self._executions[token] = execution
-        return token
+        return execution
 
     def _assert_publish_authority(self, execution: _OfflineExecution) -> None:
         """Recheck every authority binding at the final transaction boundary."""
@@ -574,34 +615,26 @@ class OfflineTraceRegistry:
                     or sha256_file(path) != expected:
                 raise OfflineTraceError(f"暂存 {name} 哈希不一致")
 
-    def publish(self, token: str) -> dict:
-        """Publish the exact execution context created by the runner.
+    def publish(self, capability: _RunnerExecution) -> dict:
+        """Publish the exact execution capability created by the runner.
 
         File staging is per-attempt; catalog rows become visible only after
         final authority checks inside a serializing SQLite transaction and an
-        atomic directory rename. Replays reverify the existing run rather than
-        returning an unverified success.
+        atomic directory rename. Replays reverify the existing run and reject a
+        same-key capability with changed trace truth rather than silently
+        reusing an older success.
         """
+        if not isinstance(capability, _RunnerExecution):
+            raise OfflineTraceError(
+                "离线 trace 发布被拒绝：缺少 runner 创建的 opaque capability")
+        token = str(capability.token)
         with self._execution_lock:
-            completed = self._completed.get(str(token))
-            execution = self._executions.pop(str(token), None)
-        if execution is None:
-            if completed:
-                return self._get_by_id(completed)
-            raise OfflineTraceError("离线运行执行上下文不存在或已失效")
+            completed = self._completed.get(token)
+        if completed:
+            return self._get_by_id(completed)
+        execution = self._validate_capability(capability)
         run_id = execution.run_id
         run_key = execution.run_key
-        existing = self.db.fetchone(
-            "SELECT * FROM offline_trace_runs WHERE run_key = ?", (run_key,))
-        if existing is not None:
-            try:
-                result = self._verified_existing(
-                    str(existing["id"]), execution.task_id,
-                    execution.task_version)
-            finally:
-                with self._execution_lock:
-                    self._completed[execution.token] = str(existing["id"])
-            return result
 
         catalog = self._catalog_root(create=True)
         staging = Path(tempfile.mkdtemp(
@@ -655,6 +688,24 @@ class OfflineTraceRegistry:
             truth_sha = sha256_text(_canonical(truth))
             execution.truth = truth
             execution.truth_sha = truth_sha
+            existing = self.db.fetchone(
+                "SELECT * FROM offline_trace_runs WHERE run_key = ?",
+                (run_key,))
+            if existing is not None:
+                result = self._verified_existing(
+                    str(existing["id"]), execution.task_id,
+                    execution.task_version)
+                old_manifest = (result.get("_verified") or {}).get(
+                    "manifest") or {}
+                if str(old_manifest.get("trace_truth_sha256") or "") \
+                        != truth_sha:
+                    raise OfflineTraceError(
+                        "同一 run_key 的归一化 trace truth 已改变：拒绝复用"
+                        "既有成功（不静默混用旧 provenance/checks/layout）")
+                shutil.rmtree(staging, ignore_errors=True)
+                with self._execution_lock:
+                    self._completed[token] = str(existing["id"])
+                return result
             directory_relative = f"offline-runs/{run_id}"
             manifest = {
                 "schema": OFFLINE_RUN_SCHEMA,
@@ -823,11 +874,19 @@ class OfflineTraceRegistry:
                             )
             if existing_id is not None:
                 shutil.rmtree(staging, ignore_errors=True)
-                with self._execution_lock:
-                    self._completed[execution.token] = str(existing_id)
-                return self._verified_existing(
+                result = self._verified_existing(
                     str(existing_id), execution.task_id,
                     execution.task_version)
+                old_manifest = (result.get("_verified") or {}).get(
+                    "manifest") or {}
+                if str(old_manifest.get("trace_truth_sha256") or "") \
+                        != truth_sha:
+                    raise OfflineTraceError(
+                        "并发 run_key 的归一化 trace truth 不同：拒绝复用")
+                shutil.rmtree(staging, ignore_errors=True)
+                with self._execution_lock:
+                    self._completed[token] = str(existing_id)
+                return result
         except Exception:
             if renamed:
                 try:
@@ -841,7 +900,7 @@ class OfflineTraceRegistry:
             shutil.rmtree(staging, ignore_errors=True)
             raise
         with self._execution_lock:
-            self._completed[execution.token] = run_id
+            self._completed[token] = run_id
         if self.logger:
             self.logger.info("offline_trace_registered", run_id=run_id,
                              task_id=execution.task_id, status=execution.status,
@@ -1034,6 +1093,15 @@ class OfflineTraceRegistry:
             raise OfflineTraceError(
                 "既有离线运行复核失败，拒绝把损坏的运行报告为成功："
                 + str(run.get("integrity_error") or "不可信"))
+        task = self.tasks.require(task_id)
+        hold = self.tasks.batch_hold(task_id)
+        if int(task.get("version") or 0) != int(version) or hold is None:
+            raise OfflineTraceError(
+                "离线运行的任务/版本所有权已变化：拒绝复用")
+        for key in ("batch_id", "plan_id", "candidate_key"):
+            if str(hold.get(key) or "") != str(run.get(key) or ""):
+                raise OfflineTraceError(
+                    "离线运行的批次/方案/候选所有权已变化：拒绝复用")
         return run
 
     def get_run(self, run_id: str, *, task_id: str, version: int) -> dict:

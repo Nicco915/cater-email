@@ -372,7 +372,8 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
             provenance.append(_prov(
                 rec.mso, "so", crow["so"], order_fv.source,
                 inputs=[{"name": "order_raw", "value": str(order_raw),
-                         "source": order_fv.source.to_dict()}],
+                         "source": {**order_fv.source.to_dict(),
+                                    "field": "order"}}],
                 operation={
                     "rule": "normalize_so", "version": 1,
                     "expression": "normalize order identifier (leading zero)",
@@ -383,7 +384,8 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
                 rec.mso, "machine_price", price_text, price_fv.source,
                 inputs=[{"name": "total_sales_price",
                          "value": str(price_fv.raw),
-                         "source": price_fv.source.to_dict()}],
+                         "source": {**price_fv.source.to_dict(),
+                                    "field": "total_sales_price"}}],
                 operation={"rule": "machine_price_decimal_text", "version": 1,
                            "expression": "Decimal -> text (MAX_DP_PRICE)"}))
         net_fv = f.get("net_weight")

@@ -69,7 +69,7 @@
           {% else %}<span class="badge warn">未识别</span> {{ tpl.reason }}{% endif %}</td>
         <td class="mono">
           {% if tpl.recorded_sha256 %}产物登记 {{ tpl.recorded_sha256[:20] }}…
-            {% if tpl.hash_match is false %}<div><span class="badge warn">当前模板字节已变化</span></div>{% endif %}
+            {% if tpl.current_drift %}<div><span class="badge warn">当前模板版本与执行时不同（历史执行绑定仍验证；非产物篡改）</span></div>{% endif %}
           {% else %}<span class="muted">历史产物未登记模板哈希（不反推）</span>{% endif %}
           {% if tpl.current_sha256 %}<div class="muted">当前模板 {{ tpl.current_sha256[:20] }}…</div>{% endif %}
         </td>
@@ -264,23 +264,7 @@
           <dt>比对</dt><dd>{{ chain.match_note }}</dd>
           {% if chain.normalization %}<dt>规范化</dt><dd class="pre">{{ chain.normalization.summary }}</dd>{% endif %}
         </dl>
-        {% set source = chain.source %}
-        <div class="source-region">
-          <strong>来源：</strong>{{ source.kind if source else '-' }}
-          {% if source.detail %}<span class="muted">（{{ source.detail }}）</span>{% endif %}
-          {% if source and source.available %}
-            {% if source.file %}<div>{{ source.file.filename }} · <span class="muted mono">{{ (source.file.sha256 or '')[:24] }}…</span>
-              {% if source.file.hash_verified %}<span class="badge">字节哈希一致</span>{% elif source.file.hash_verified is sameas false %}<span class="badge warn">哈希不符</span>{% endif %}</div>{% endif %}
-            {% if source.cell %}<div>原值：<span class="pre">{{ source.cell.raw }}</span>（{{ source.cell.raw_type }}）</div>
-              {% if source.cell.formula %}<div>公式：<span class="mono">{{ source.cell.formula }}</span></div>
-                <div>缓存：{{ source.cell.cached_value if source.cell.cache_present else '不可用' }}</div>{% endif %}
-              {% if source.cell.note %}<div class="muted">{{ source.cell.note }}</div>{% endif %}
-            {% endif %}
-            {% if source.reference %}<div class="muted">参考快照 v{{ source.reference.recorded_version }} · <span class="mono">{{ (source.reference.sha256 or '')[:24] }}…</span> · 机型 {{ source.reference.machine_count }}</div>{% endif %}
-          {% else %}
-            <span class="muted">{{ source.reason if source else '来源未记录' }}</span>
-          {% endif %}
-        </div>
+        {% include "_trace_chain.html" %}
       </div>
     {% endfor %}
     {% include "_trace_context.html" %}
