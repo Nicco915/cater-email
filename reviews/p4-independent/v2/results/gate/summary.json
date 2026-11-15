@@ -1,0 +1,244 @@
+{
+  "audit": "P4 independent re-audit v2",
+  "candidate": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+  "expected_head": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+  "branch": "Nicco915/cater-ai-p4",
+  "audit_worktree": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit/reviews",
+  "mode": "strict",
+  "diagnostic_not_a_green_gate": false,
+  "binding_before": {
+    "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+    "head": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+    "branch": "Nicco915/cater-ai-p4",
+    "tracked_status": "",
+    "src": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src",
+    "tests": "/Users/nz/orca/workspaces/cater/cater-ai-p4/tests",
+    "src_present": true,
+    "tests_present": true,
+    "python": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+    "checked_at": "2026-11-15T12:43:41+00:00"
+  },
+  "binding_after": {
+    "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+    "head": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+    "branch": "Nicco915/cater-ai-p4",
+    "tracked_status": "",
+    "src": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src",
+    "tests": "/Users/nz/orca/workspaces/cater/cater-ai-p4/tests",
+    "src_present": true,
+    "tests_present": true,
+    "python": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+    "checked_at": "2026-11-15T12:44:54+00:00"
+  },
+  "binding_stable": true,
+  "selfcheck": {
+    "ok": true,
+    "cases": {
+      "reject_plus_unauthorized_write": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "unexpected_runtime_error": {
+        "expected": "FAIL",
+        "actual": "FAIL",
+        "ok": true
+      },
+      "missing_observation": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "empty_checks": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "non_bool_check": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "child_nonzero_no_payload": {
+        "expected": "INCONCLUSIVE",
+        "actual": "INCONCLUSIVE",
+        "ok": true
+      },
+      "all_required_true": {
+        "expected": "PASS",
+        "actual": "PASS",
+        "ok": true
+      },
+      "blocked_path": {
+        "expected": "BLOCKED",
+        "actual": "BLOCKED",
+        "ok": true
+      }
+    }
+  },
+  "probes": [
+    {
+      "script": "probe_00_tests.py",
+      "exit": 0,
+      "timed_out": false,
+      "duration_seconds": 63.84,
+      "raw_file": "raw/probe_00_tests.json",
+      "raw_sha256": "fe012938cf6c5ae597c2442538ab0bc123d509c120c73c58c172315df418aa4e",
+      "payload_present": true,
+      "probe": "V2-00",
+      "title": "Author test counts on the exact candidate",
+      "requirement": "claims",
+      "component": false,
+      "blocked": null,
+      "verdict": "PASS",
+      "failed_checks": []
+    },
+    {
+      "script": "probe_01_f1_f3.py",
+      "exit": 0,
+      "timed_out": false,
+      "duration_seconds": 0.87,
+      "raw_file": "raw/probe_01_f1_f3.json",
+      "raw_sha256": "3337d81cac9bc0f01691d74126bdac6142d701223a8a1b1d94e1bb7520aefe5a",
+      "payload_present": true,
+      "probe": "V2-01",
+      "title": "F1 legacy duplicate ambiguity and F3 version binding",
+      "requirement": "F1/F3",
+      "component": false,
+      "blocked": null,
+      "verdict": "PASS",
+      "failed_checks": []
+    },
+    {
+      "script": "probe_02_f4_f9_f10.py",
+      "exit": 1,
+      "timed_out": false,
+      "duration_seconds": 1.6,
+      "raw_file": "raw/probe_02_f4_f9_f10.json",
+      "raw_sha256": "cfa0345113ca4861a38ca92d680cc0d186a7e0d9ed8907c970a8ec9b7ed2a425",
+      "payload_present": true,
+      "probe": "V2-02",
+      "title": "F4/F9/F10 structured calculation, mail, merged and reference provenance",
+      "requirement": "F4/F9/F10",
+      "component": false,
+      "blocked": null,
+      "verdict": "FAIL",
+      "failed_checks": [
+        "record_view_expands_structured_inputs",
+        "so_structured_input_resolved",
+        "wrong_input_value_not_complete"
+      ]
+    },
+    {
+      "script": "probe_03_f5_f6.py",
+      "exit": 0,
+      "timed_out": false,
+      "duration_seconds": 1.23,
+      "raw_file": "raw/probe_03_f5_f6.json",
+      "raw_sha256": "cdcee61b1c778a2f1d09b102ab04c10c6889b84fc8b36d8cdf63fa946d9e47c5",
+      "payload_present": true,
+      "probe": "V2-03",
+      "title": "F5 multi-output trace and F6 candidate-scoped evidence",
+      "requirement": "F5/F6",
+      "component": false,
+      "blocked": null,
+      "verdict": "PASS",
+      "failed_checks": []
+    },
+    {
+      "script": "probe_04_f7_template.py",
+      "exit": 1,
+      "timed_out": false,
+      "duration_seconds": 0.93,
+      "raw_file": "raw/probe_04_f7_template.json",
+      "raw_sha256": "7e6d65d6caec3170d8033beebe3d00c56a30a55e8fe098270c452f6b90c88d3a",
+      "payload_present": true,
+      "probe": "V2-04",
+      "title": "F7 template verification and historical/current distinction",
+      "requirement": "F7",
+      "component": false,
+      "blocked": null,
+      "verdict": "FAIL",
+      "failed_checks": [
+        "history_current_template_change_not_false_corruption"
+      ]
+    },
+    {
+      "script": "probe_05_f8_preview.py",
+      "exit": 0,
+      "timed_out": false,
+      "duration_seconds": 0.59,
+      "raw_file": "raw/probe_05_f8_preview.json",
+      "raw_sha256": "823695920d0c390888b582b68240dcf9415a63f67dea36f85cf180038b8d813a",
+      "payload_present": true,
+      "probe": "V2-05",
+      "title": "F8 adoption before/after preview",
+      "requirement": "F8",
+      "component": false,
+      "blocked": null,
+      "verdict": "PASS",
+      "failed_checks": []
+    },
+    {
+      "script": "probe_06_f2_e2e.py",
+      "exit": 0,
+      "timed_out": false,
+      "duration_seconds": 1.4,
+      "raw_file": "raw/probe_06_f2_e2e.json",
+      "raw_sha256": "b12473380917ff59f3340a5815dd5c0f3f7bf6deed246d75ba791e136ec1934c",
+      "payload_present": true,
+      "probe": "V2-06",
+      "title": "F2 supported web+CLI full flow and offline trace registration",
+      "requirement": "F2",
+      "component": false,
+      "blocked": null,
+      "verdict": "PASS",
+      "failed_checks": []
+    },
+    {
+      "script": "probe_07_publication.py",
+      "exit": 1,
+      "timed_out": false,
+      "duration_seconds": 0.69,
+      "raw_file": "raw/probe_07_publication.json",
+      "raw_sha256": "716c83d7dff2499ec031edd5dd29e3bd14933c790d54c8df82cbeb4a5336bc61",
+      "payload_present": true,
+      "probe": "V2-07",
+      "title": "Offline publication authority, manifest truth, tamper and path safety",
+      "requirement": "F2-publication",
+      "component": true,
+      "blocked": null,
+      "verdict": "FAIL",
+      "failed_checks": [
+        "in_process_forged_context_rejected"
+      ]
+    },
+    {
+      "script": "probe_08_security.py",
+      "exit": 1,
+      "timed_out": false,
+      "duration_seconds": 1.25,
+      "raw_file": "raw/probe_08_security.json",
+      "raw_sha256": "84450174ee362222dbe4e0d2a8710a67a00dfa069ab850ae354ef82a928ea2d4",
+      "payload_present": true,
+      "probe": "V2-08",
+      "title": "Security/async/mode/rule boundaries and clear-data handling",
+      "requirement": "existing-boundaries",
+      "component": false,
+      "blocked": null,
+      "verdict": "FAIL",
+      "failed_checks": [
+        "clear_test_data_offline_rows_files_consistent"
+      ]
+    }
+  ],
+  "counts": {
+    "PASS": 5,
+    "FAIL": 4,
+    "BLOCKED": 0,
+    "INCONCLUSIVE": 0
+  },
+  "gate_pass": false,
+  "generated_at": "2026-11-15T12:44:54+00:00"
+}

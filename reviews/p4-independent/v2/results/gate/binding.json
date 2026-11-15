@@ -1,0 +1,12 @@
+{
+  "checkout": "/Users/nz/orca/workspaces/cater/cater-ai-p4",
+  "head": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+  "branch": "Nicco915/cater-ai-p4",
+  "tracked_status": "",
+  "src": "/Users/nz/orca/workspaces/cater/cater-ai-p4/src",
+  "tests": "/Users/nz/orca/workspaces/cater/cater-ai-p4/tests",
+  "src_present": true,
+  "tests_present": true,
+  "python": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
+  "checked_at": "2026-11-15T12:43:41+00:00"
+}

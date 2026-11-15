@@ -1,0 +1,186 @@
+{
+  "candidate": "8705e353f1ae71e99e3db407a001a234c4a714b5",
+  "browser": "Orca embedded browser against isolated /tmp/p4v2-browser-fixture on 127.0.0.1:8995; fake provider + real core; synthetic data only",
+  "files": [
+    {
+      "file": "browser-01-preview.md",
+      "sha256": "ef6777c2833b90f54355e7cab465abc83d65993b41b2ba07544270eda1358a53",
+      "size_bytes": 9825,
+      "description": ""
+    },
+    {
+      "file": "browser-01-preview.png",
+      "sha256": "99ce159235f42e050939d7be25a1809f7092c67249d419d9a5f38b4ddc25df98",
+      "size_bytes": 245805,
+      "description": "F8 preview page: before/after values table for pending proposal, zero-write label."
+    },
+    {
+      "file": "browser-02-offline-trace-chain.png",
+      "sha256": "23c971747b45ee58436a1c5b095c9b5fb4e7cacc02952251999833d23243a782",
+      "size_bytes": 223908,
+      "description": "F2 offline trace chain: artifact/sheet/cell, standard value, source."
+    },
+    {
+      "file": "browser-02-offline-trace-checks.png",
+      "sha256": "2b82baf3609dbb4df012c48b3b4df16a5a7b3023896e2efc729139ab27668edc",
+      "size_bytes": 291310,
+      "description": "F2 offline trace: checks/approval sections (scrolled)."
+    },
+    {
+      "file": "browser-02-offline-trace-mapping.png",
+      "sha256": "cc8175feb665cb6717581bfcaa73306234c4668e952c3a9735511747a17dbfc3",
+      "size_bytes": 260799,
+      "description": "F2 offline trace: mapping/proposal/snapshot/checks sections (scrolled)."
+    },
+    {
+      "file": "browser-02-offline-trace-template.png",
+      "sha256": "2b82baf3609dbb4df012c48b3b4df16a5a7b3023896e2efc729139ab27668edc",
+      "size_bytes": 291310,
+      "description": "F2 offline trace: template contract/hash and no-audit-column statement."
+    },
+    {
+      "file": "browser-02-offline-trace-top.png",
+      "sha256": "e00b58dcdf1715d3c02a08c7cc6852a5f99ea4ad764b28452527ceedbd3c1e29",
+      "size_bytes": 292863,
+      "description": "F2 offline trace overview: UNRELEASED run, verified artifact/template, link to artifact/record."
+    },
+    {
+      "file": "browser-02-offline-trace.md",
+      "sha256": "e487a55f27d9b93266e3aa89ed895ef92aaac085da6e91b4ee58bf4a88e4ee84",
+      "size_bytes": 21872,
+      "description": "Full readable offline trace page text."
+    },
+    {
+      "file": "browser-03-cell-inputs.md",
+      "sha256": "13a4b1e5bb4622d29b38d8fea59d8a584b108cbb9ed36c27ccf1cbdb54f2115f",
+      "size_bytes": 7400,
+      "description": "Readable cell trace text with operation/inputs."
+    },
+    {
+      "file": "browser-03-cell-inputs.png",
+      "sha256": "198eafb82b939ffcf1b4fbedd3b53afe888e8fbac615d0198aed0895964e9531",
+      "size_bytes": 176932,
+      "description": "F4 cell trace: structured calculation inputs net_weight_total and qty with cells/hashes."
+    },
+    {
+      "file": "browser-03-inputs-top.png",
+      "sha256": "082fee2e2cd8d897b6646dd617da162ade33a59e1dc210f683248f41791a7575",
+      "size_bytes": 231979,
+      "description": "F4 machine output overview/template contract (before scrolling)."
+    },
+    {
+      "file": "browser-03-inputs.md",
+      "sha256": "87d5ba1940748d4f946d837e0b5c4604d3ca1afe627eef9bc500e380b56f945f",
+      "size_bytes": 4685,
+      "description": "Record/field page text: structured inputs are NOT displayed (finding)."
+    },
+    {
+      "file": "browser-04-duplicate.md",
+      "sha256": "2afb4b6056676f6789748c7399417bb046e743aeb73e6ff7ca009b29e505e8ad",
+      "size_bytes": 5297,
+      "description": "Readable duplicate page text."
+    },
+    {
+      "file": "browser-04-duplicate.png",
+      "sha256": "47a51456a797f498ac1c2b3483d93ac104b455cdfc367bee1d42bdfdd697ce45",
+      "size_bytes": 194332,
+      "description": "F1 legacy duplicate provenance page: partial/ambiguous, no 500."
+    },
+    {
+      "file": "browser-05-version-v1.md",
+      "sha256": "364151aca3f2fc1d7fc11651983219da7d27cdc9d2376fcbf34ad21da194aeb6",
+      "size_bytes": 4436,
+      "description": "Readable v1 page text."
+    },
+    {
+      "file": "browser-05-version-v1.png",
+      "sha256": "1a61ecdc7810807c5c8956bbee9b61cf906cb58f7f42852853dfb94fc7d1a39d",
+      "size_bytes": 193495,
+      "description": "F3 version=1 page: v1 heading and qty 2."
+    },
+    {
+      "file": "browser-06-version-refusal.md",
+      "sha256": "2f04bfc5f286d6c1f6a8c660d3ba2a05f1ecb0fa6d7b53b766316b94422d6e0a",
+      "size_bytes": 115,
+      "description": "Refusal body."
+    },
+    {
+      "file": "browser-06-version-refusal.png",
+      "sha256": "86d419097c713b54eeaf2a5d770a70dfed6229def2b90ff6fdad79cfb2660e38",
+      "size_bytes": 20955,
+      "description": "F3 cross-version artifact request refused with 400, no fallback."
+    },
+    {
+      "file": "browser-07-unverified-template.md",
+      "sha256": "dcbde8be52d550f2f0238c3d24e24411b75e2a1f53f1f7877e3686f0caaa5a09",
+      "size_bytes": 2057,
+      "description": "Readable unverified-template page."
+    },
+    {
+      "file": "browser-07-unverified-template.png",
+      "sha256": "6088b5e7601c47c0736b15bdc7b361591f8067adf61eb78fb244817247485890",
+      "size_bytes": 187644,
+      "description": "F7 bogus template label: refused as contract; no false template-change claim."
+    },
+    {
+      "file": "browser-08-same-name.md",
+      "sha256": "a273fbb7a2b61042ae598165d5ae317866c20737382654224bf9c9d7b515476a",
+      "size_bytes": 3334,
+      "description": "Readable same-name candidate page."
+    },
+    {
+      "file": "browser-08-same-name.png",
+      "sha256": "803ae2b260b945b913b3223017eb9ee92dd70785c25beddadaf72965ceeabb58",
+      "size_bytes": 238742,
+      "description": "F6 same-name attachment candidate page shows its own AUDIT-A-ROW original cell."
+    },
+    {
+      "file": "browser-09-cross-ticket.md",
+      "sha256": "65652afedc461b556d335fc47d6fd1d60603191c06ab270d76be2fd2be66c4cc",
+      "size_bytes": 57,
+      "description": "404 body."
+    },
+    {
+      "file": "browser-09-cross-ticket.png",
+      "sha256": "2b4c2c8fc51b52158a5be3436d637cec1d6df942d885c03494e25ef050bbe3ba",
+      "size_bytes": 15275,
+      "description": "Cross-ticket artifact trace denied 404."
+    },
+    {
+      "file": "browser-10-settings-off.md",
+      "sha256": "05426a2cba1e317e82dd6a6a141d0e578af486b798123b1d04b56bfc677ca88b",
+      "size_bytes": 2545,
+      "description": "Settings audit text."
+    },
+    {
+      "file": "browser-10-settings-off.png",
+      "sha256": "2b3227b278ea7c909a386afad492e867f4726d2692c72804d51a32b0189243cc",
+      "size_bytes": 131258,
+      "description": "Explicit ai.mode=off switch through settings with audit reason."
+    },
+    {
+      "file": "browser-11-off-review.md",
+      "sha256": "e44476ffa391f65e27d62f138f59499825476c04a0a58a1118dae28f47c7a97f",
+      "size_bytes": 9599,
+      "description": "Off review page text."
+    },
+    {
+      "file": "browser-11-off-review.png",
+      "sha256": "9df20ccd5621fdd229c32247f95beafef1ec41eee005f33f5659ea6678322a1d",
+      "size_bytes": 245362,
+      "description": "ai.mode=off review page: submit/stage explicitly unavailable."
+    },
+    {
+      "file": "browser-12-offline-record.md",
+      "sha256": "b587b2db9057ddec54e522d07a8a721b24350a75c751f82cb91a1b6f821e9d32",
+      "size_bytes": 20813,
+      "description": "Readable offline record trace text."
+    },
+    {
+      "file": "browser-12-offline-record.png",
+      "sha256": "3914a06a56d49345d9e58398ccc20ae61816908469352725ce0ab8fc83b68a2e",
+      "size_bytes": 292021,
+      "description": "F2 offline record/field trace page (UNRELEASED)."
+    }
+  ]
+}
