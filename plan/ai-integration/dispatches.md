@@ -207,3 +207,10 @@ msg_304eb7029129正式交付source1115ba3/809ec14/e9b5589/696eb6a/3ac6d87/8705e3
 
 
 v2复审启动后screenef246a41-d3a4-4eb6-aeea-e00b16d22003证明读取actual8705e35。随后msg_stop_8347b74b74e95713e19bd3ec为DeepSeek Messages stream idle timeout/errored，尚无worker_done。当前dispatch仍open，v2未跟踪文件保留，候选树clean8705e35。读版本匹配recovery指南及exact screen后，用当前dispatch send msg_4289e736fc74要求单次从持久步骤resume，先核对已存在background结果、不重复旧树整套、重现服务错误则如实报告不循环；send ok，不声称已resume/完成。无reset/新Run/Task/terminal/模型变化。等待Orca唤醒。
+
+
+## 2026-11-15 用户续接、v2正式失败与两项后续
+
+用户确认任务继续并手动allow once。消费三条mail：两历史needs-input，正式msg_1c52e0afb5ee交付audit924a61d/d2bac21、5PASS/4FAIL/exit1、6findings。exact两terminal screen证实idle且无权限菜单；主树/原审计source preserved。协调者阅读报告/runner/judge，定向复跑V2-02/04/07/08全部FAIL且六问题完全复现（ignored p4-8705e35-coordinator-v2），无main集成/P5。
+
+基于completed任务历史创建明确follow-ups（不send已完成邮箱/复用旧IDs）：实施task_198b9059cf9a（parent原P4，deps返工1+独审v2）/ctx_911c9f6c5df1，SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d/tree cater-ai-p4/base8705e35；完整tasks/p4-review2.md+旧约束+独审报告在ignored p4-review2-current-task.md，promptaccepted0d9f52f6-fc05-417c-8978-c6e88998eb3b。工具独立task_e8d626ac48b0（parent原audit，deps独审v2）/ctx_62313dafca35，SAME term_26b90619-222f-44e7-b359-b1d6ec55c423/tree cater-ai-p4-audit/based2bac21；tasks/p4-audit-tool-review3.md在ignored p4-audit-tool-v3-current-task.md，promptaccepted8d5cd54e-c8f9-43b1-b1e1-4acc597ee984。两个manualdispatch injectedfalse回执各保存在主树ignored runtime/ai-orchestration/*dispatch-receipt.json。工具仅补强nonzero/覆盖率/实际子进程门禁，不跑正在返工候选；新候选后续另派独立复审。Gate/P3/权限不变，等待Orca正式消息。

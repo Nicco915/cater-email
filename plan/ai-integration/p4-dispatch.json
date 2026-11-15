@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "rework8705e35 delivered; independent v2 dispatched; not accepted/integrated",
+  "status": "candidate8705e35 failed independent v2; rework2 and independent tool hardening dispatched",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -79,11 +79,38 @@
     "prompt_accepted": true,
     "launch_observed": true,
     "last_event": {
-      "kind": "stream_idle_timeout",
-      "message": "msg_stop_8347b74b74e95713e19bd3ec",
-      "dispatch_open": true,
-      "resume_guidance": "msg_4289e736fc74",
-      "resume_observed": false
+      "kind": "completed_audit_delivery",
+      "acceptance": false
+    },
+    "source_commits": [
+      "924a61d",
+      "d2bac21"
+    ],
+    "worker_done_message": "msg_1c52e0afb5ee",
+    "verdict": "not accepted;5PASS/4FAIL;exit1",
+    "coordinator_failed_group_reproduction": {
+      "FAIL": 4,
+      "exit": 1,
+      "stable_binding": true
     }
+  },
+  "rework2": {
+    "task": "task_198b9059cf9a",
+    "dispatch": "ctx_911c9f6c5df1",
+    "terminal": "term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d",
+    "base": "8705e35",
+    "spec": "tasks/p4-review2.md",
+    "prompt_request": "0d9f52f6-fc05-417c-8978-c6e88998eb3b",
+    "prompt_accepted": true
+  },
+  "audit_tool_v3": {
+    "task": "task_e8d626ac48b0",
+    "dispatch": "ctx_62313dafca35",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "base": "d2bac21",
+    "spec": "tasks/p4-audit-tool-review3.md",
+    "prompt_request": "8d5cd54e-c8f9-43b1-b1e1-4acc597ee984",
+    "prompt_accepted": true,
+    "business_reaudit": false
   }
 }
