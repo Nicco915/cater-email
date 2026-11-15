@@ -1,7 +1,7 @@
 # P4 independent re-audit v2 — candidate `8705e353f1ae`
 
 **Verdict: P4 is still NOT accepted, but most v1 blockers are fixed.**
-The fresh checkout-bound audit found **6 genuine v2 findings** (2 high, 4 medium) and two
+The fresh checkout-bound audit found **6 genuine v2 findings** (2 high, 4 medium) plus
 residual limits. The full public mapped-proposal → offline `--register-trace` → artifact+record
 trace now works and leaves production state unchanged; F1, F3, F5, F8 and F10 pass. The
 remaining failures are in F4 (wrong input value accepted as complete; mail-sourced structured
@@ -26,7 +26,9 @@ The v1 runner hardcoded its own audit-tree `src` and candidate. The v2 runner fi
 
 * `run_v2.py --checkout <path> --expected-head <hash> --output <dir>` resolves the selected
   checkout, **fails before running** on a wrong HEAD, dirty tracked tree, or missing
-  `src/cater` / `tests/app`, and rechecks HEAD + cleanliness after execution.
+  `src/cater` / `tests/app`, and rechecks HEAD + cleanliness after execution. A deliberate
+  wrong-head run (`deadbeef…`) exited 2 with
+  `"checkout head '8705e35…' does not match --expected-head …"` and ran no probes.
 * Every probe runs in a fresh subprocess with `PYTHONPATH=<selected checkout>/src:<selected
   checkout>/tests/app:<v2dir>`, an isolated temp cwd, all inherited `CATER_*` removed and a
   non-existent temporary `CATER_ENV_FILE` (the test-count probe deliberately omits the env-file
