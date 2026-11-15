@@ -8,3 +8,7 @@ Implement every step and acceptance criterion for P5 in README. Start only after
 
 ## Latest assignment override
 User explicitly requested that unfinished Claude P2 continue with Claude while all subsequent new tasks run on DeepSeek Harness for nighttime cost. You are the DeepSeek stage worker in your own Orca Git worktree; do not delegate to Claude or spawn subagents. Original task filenames mentioning Claude remain historical; this DeepSeek file is current. Use a short initial prompt pointing at this full task file to avoid long terminal paste truncation. Read explicit dispatch mailbox if notified, not a stale default binding. Stage commits and coordinator review remain mandatory; no real external model/mail calls until authorized Gate A.
+
+
+## P4 acceptance checkpoint — 2026-11-15
+P4 offline is now accepted/integrated: sourceaca92a7→main6ea6df3, independent v5 strict9/9+84/84, genuine viewport follow-up731f542→ce305a7. Main1345passed/3pwshskips, P3 11+117 and P2 8 compatibility PASS. Exact reviewed base must be supplied by the NEXT authorized coordinator after handoff; do not self-start from this file. Existing P5 task_f97cb6249b87 remains blocked only for the requested phase/session boundary, not a failed P4 dependency. See next-session-p5.md. All external/business/upload Gates remain open, all implementation/audit still DeepSeek Harness, old time-based labels are historical.

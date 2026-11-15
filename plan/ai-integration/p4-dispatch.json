@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "code reviewed/integrated; full main regressions PASS; final visual evidence pending",
+  "status": "P4 offline scope accepted and integrated",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -211,7 +211,7 @@
     }
   },
   "business_integrated": true,
-  "p4_accepted": false,
+  "p4_accepted": true,
   "browser_evidence_followup": {
     "task": "task_c959b5854fef",
     "dispatch": "ctx_4b55054c5291",
@@ -221,6 +221,27 @@
     "prompt_request": "8c762b1d-6fd5-458f-ad88-d64941a05534",
     "prompt_accepted": true,
     "launch_observed": true,
-    "launch_screen_receipt": "e5788b4f-0541-4fd5-867f-3ae990d8a8c6"
-  }
+    "launch_screen_receipt": "e5788b4f-0541-4fd5-867f-3ae990d8a8c6",
+    "source_commit": "731f5420015b0ebc76822e92dd72ddb4a65af1f5",
+    "main_commit": "ce305a77cd3d4d2dc8977d69c37bb5dd5765be1e",
+    "worker_done_message": "msg_0f64140dedac",
+    "verdict": "PASS",
+    "captures": 70,
+    "scenarios": 16
+  },
+  "closed_terminals": [
+    {
+      "handle": "term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d",
+      "ptyKilled": true,
+      "receipt": "51b7aa21-d271-4519-a3c1-c9195f2eaa1b",
+      "idle_proof": "runtime/ai-orchestration/p4-author-final-idle-screen.json"
+    },
+    {
+      "handle": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+      "ptyKilled": true,
+      "receipt": "e4fbf1fa-d834-4cbf-a371-3422b674536c",
+      "idle_proof": "runtime/ai-orchestration/p4-audit-final-idle-screen.json"
+    }
+  ],
+  "p5_blocked_reason": "P4 dependency satisfied; user-requested next-phase coordinator session not launched/handed off; no new coordinator or Run created"
 }

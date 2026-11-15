@@ -34,6 +34,10 @@
     {
       "source": "529a9021faaa64bea44c5437ab6f7a2a4fc143fd",
       "main": "82710e771343c7d63b7e9de6ddbdde5c06617ead"
+    },
+    {
+      "source": "731f5420015b0ebc76822e92dd72ddb4a65af1f5",
+      "main": "ce305a77cd3d4d2dc8977d69c37bb5dd5765be1e"
     }
   ],
   "coordinator_selfcheck": {
@@ -44,7 +48,7 @@
   },
   "audit_source_matches_main": true,
   "production_code_changed": false,
-  "p4_business_accepted": false,
+  "p4_business_accepted": true,
   "business_integrated": true,
   "p5_status": "blocked",
   "pushed": false,
@@ -69,5 +73,5 @@
     "checks_required": 84,
     "exit": 0
   },
-  "browser_evidence_status": "historical full-page composites partly repeat viewports; separate DeepSeek capture follow-up pending"
+  "browser_evidence_status": "accepted genuine viewport follow-up; historical flawed composites remain invalid and unchanged"
 }

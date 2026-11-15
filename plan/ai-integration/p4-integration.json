@@ -1,7 +1,7 @@
 {
   "stage": "P4 review UI and trace querying",
-  "status": "code reviewed/integrated; full main regressions PASS; final visual evidence pending",
-  "accepted": false,
+  "status": "P4 offline scope accepted and integrated",
+  "accepted": true,
   "business_source_end": "aca92a777ee9ecca4de3923805d2012419b84d66",
   "business_main_end": "6ea6df352e2bc654b0a28c0559b521f84a2851bd",
   "audit_source": "529a9021faaa64bea44c5437ab6f7a2a4fc143fd",
@@ -116,11 +116,20 @@
     }
   },
   "visual_evidence": {
-    "status": "pending repair",
+    "status": "accepted",
     "finding": "Several historical full-page images repeat top viewport and do not prove below-fold layout; text and full strict gate remain valid, images preserved unchanged",
     "followup_task": "task_c959b5854fef",
     "followup_dispatch": "ctx_4b55054c5291",
-    "spec": "tasks/p4-browser-evidence-followup.md"
+    "spec": "tasks/p4-browser-evidence-followup.md",
+    "source_commit": "731f5420015b0ebc76822e92dd72ddb4a65af1f5",
+    "main_commit": "ce305a77cd3d4d2dc8977d69c37bb5dd5765be1e",
+    "worker_done_message": "msg_0f64140dedac",
+    "captures": 70,
+    "scenarios": 16,
+    "coordinator_hash_dimension_checks": "70/70 PASS; all hashes unique",
+    "report": "reviews/p4-independent/v5-browser-followup/REPORT.md",
+    "coordinator_review": "runtime/ai-orchestration/p4-browser-followup-coordinator-review.json",
+    "historical_composites": "preserved; invalid for full-page proof"
   },
   "open_gates": [
     "A real provider / endpoint / data scope / budget",
@@ -135,5 +144,23 @@
   "retained_resources": [
     "/Users/nz/orca/workspaces/cater/cater-ai-p4",
     "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit"
-  ]
+  ],
+  "accepted_on": "2026-11-15",
+  "final_evidence_main": "ce305a77cd3d4d2dc8977d69c37bb5dd5765be1e",
+  "closed_terminals": [
+    {
+      "handle": "term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d",
+      "ptyKilled": true,
+      "receipt": "51b7aa21-d271-4519-a3c1-c9195f2eaa1b",
+      "idle_proof": "runtime/ai-orchestration/p4-author-final-idle-screen.json"
+    },
+    {
+      "handle": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+      "ptyKilled": true,
+      "receipt": "e4fbf1fa-d834-4cbf-a371-3422b674536c",
+      "idle_proof": "runtime/ai-orchestration/p4-audit-final-idle-screen.json"
+    }
+  ],
+  "p5_blocked_reason": "P4 dependency satisfied; user-requested next-phase coordinator session not launched/handed off; no new coordinator or Run created",
+  "post_regression_change": "only versioned independent browser evidence and coordinator plans, no src/tests/docs/runner change; no redundant full regression rerun"
 }
