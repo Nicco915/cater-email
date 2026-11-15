@@ -1,9 +1,9 @@
 {
   "tool": "P4 audit v3 selfcheck",
-  "generated_at": "2026-11-15T13:06:53+00:00",
+  "generated_at": "2026-11-15T13:08:08+00:00",
   "runner": "/Users/nz/orca/workspaces/cater/cater-ai-p4-audit/reviews/p4-independent/v3/run_v3.py",
   "python": "/Users/nz/orca/workspaces/cater/cater-ai-p2/.venv/bin/python",
-  "fixture_root": "/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j",
+  "fixture_root": "/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk",
   "cases": [
     {
       "case": "full_positive",
@@ -18,16 +18,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "erdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"fe9b18c5c656bd99167142417dce53cdcca49e456b8b19efc2f66abb531539d8\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    },\n    {\n      \"probe\": \"S-PASS-B\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"cee57c63192690975dfab24f5df7685acf32da96b8b7bed01278b82474744407\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "erdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"1ea8bac7774ff2db822df51502bc6ef579418ff41949188b77ff1592bfe83938\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    },\n    {\n      \"probe\": \"S-PASS-B\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"88fb50b4bcd97794ab88a9975d0a69e2239ab2d1499955f030b4c7808d4ddf31\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:44+00:00",
-        "candidate": "eb69fdbea279218955c04dfdb34761a47c09a51e",
-        "expected_head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/full_positive",
+        "generated_at": "2026-11-15T13:07:59+00:00",
+        "candidate": "65886c5c8596366f40b545917cebb23726bffc8e",
+        "expected_head": "65886c5c8596366f40b545917cebb23726bffc8e",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/full_positive",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/full_positive/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/full_positive/manifest.json",
         "manifest_sha256": "133cc43a25957bfed3d0f9dbea43da4d3259332ecdcf4abf5c51a7154617b19e",
         "mode": "strict",
         "diagnostic": false,
@@ -102,28 +102,28 @@
           }
         },
         "binding_before": {
-          "head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
+          "head": "65886c5c8596366f40b545917cebb23726bffc8e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/full_positive/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/full_positive/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:44+00:00"
+          "captured_at": "2026-11-15T13:07:59+00:00"
         },
         "binding_after": {
-          "head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
+          "head": "65886c5c8596366f40b545917cebb23726bffc8e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/full_positive/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/full_positive/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:44+00:00"
+          "captured_at": "2026-11-15T13:07:59+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -132,7 +132,7 @@
             "probe": "S-PASS-A",
             "verdict": "PASS",
             "reasons": [],
-            "raw_sha256": "fe9b18c5c656bd99167142417dce53cdcca49e456b8b19efc2f66abb531539d8",
+            "raw_sha256": "1ea8bac7774ff2db822df51502bc6ef579418ff41949188b77ff1592bfe83938",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -147,7 +147,7 @@
             "probe": "S-PASS-B",
             "verdict": "PASS",
             "reasons": [],
-            "raw_sha256": "cee57c63192690975dfab24f5df7685acf32da96b8b7bed01278b82474744407",
+            "raw_sha256": "88fb50b4bcd97794ab88a9975d0a69e2239ab2d1499955f030b4c7808d4ddf31",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -162,12 +162,12 @@
         "raw_integrity": [
           {
             "probe": "S-PASS-A",
-            "sha256": "fe9b18c5c656bd99167142417dce53cdcca49e456b8b19efc2f66abb531539d8",
+            "sha256": "1ea8bac7774ff2db822df51502bc6ef579418ff41949188b77ff1592bfe83938",
             "error": null
           },
           {
             "probe": "S-PASS-B",
-            "sha256": "cee57c63192690975dfab24f5df7685acf32da96b8b7bed01278b82474744407",
+            "sha256": "88fb50b4bcd97794ab88a9975d0a69e2239ab2d1499955f030b4c7808d4ddf31",
             "error": null
           }
         ]
@@ -186,16 +186,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "d\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-EXIT7\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code 7 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"bec2dc1c6d8ba4b5556fc3d47f0fc9c03f74ee562ac905d68876688ee2f06d6f\",\n      \"child_exit\": 7,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "d\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-EXIT7\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code 7 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"aa46db7a595b9549fc29545e7a18b70fef4046c6d3e02a55b1808461a5b1c53e\",\n      \"child_exit\": 7,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:45+00:00",
-        "candidate": "eb69fdbea279218955c04dfdb34761a47c09a51e",
-        "expected_head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exit7",
+        "generated_at": "2026-11-15T13:08:00+00:00",
+        "candidate": "65886c5c8596366f40b545917cebb23726bffc8e",
+        "expected_head": "65886c5c8596366f40b545917cebb23726bffc8e",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exit7",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exit7/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exit7/manifest.json",
         "manifest_sha256": "d24f5cb2269ff71cf374539c9e604fb15fe5042800336fa22ca15b21666df996",
         "mode": "strict",
         "diagnostic": false,
@@ -267,28 +267,28 @@
           }
         },
         "binding_before": {
-          "head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
+          "head": "65886c5c8596366f40b545917cebb23726bffc8e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exit7/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exit7/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:44+00:00"
+          "captured_at": "2026-11-15T13:08:00+00:00"
         },
         "binding_after": {
-          "head": "eb69fdbea279218955c04dfdb34761a47c09a51e",
+          "head": "65886c5c8596366f40b545917cebb23726bffc8e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exit7/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exit7/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:45+00:00"
+          "captured_at": "2026-11-15T13:08:00+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -299,7 +299,7 @@
             "reasons": [
               "child exit code 7 is not success (0); a PASS payload cannot override a failed child"
             ],
-            "raw_sha256": "bec2dc1c6d8ba4b5556fc3d47f0fc9c03f74ee562ac905d68876688ee2f06d6f",
+            "raw_sha256": "aa46db7a595b9549fc29545e7a18b70fef4046c6d3e02a55b1808461a5b1c53e",
             "child_exit": 7,
             "child_timed_out": false,
             "coverage": {
@@ -314,7 +314,7 @@
         "raw_integrity": [
           {
             "probe": "S-EXIT7",
-            "sha256": "bec2dc1c6d8ba4b5556fc3d47f0fc9c03f74ee562ac905d68876688ee2f06d6f",
+            "sha256": "aa46db7a595b9549fc29545e7a18b70fef4046c6d3e02a55b1808461a5b1c53e",
             "error": null
           }
         ]
@@ -333,16 +333,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-SIGNAL\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code -15 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"e1e70cdd0f755585b83cd9556607c6cf1fdc8ad6d7b97e6870a3865058625811\",\n      \"child_exit\": -15,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-SIGNAL\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code -15 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"53672fc4cec801fdbb188a9b6156464e6f420a8ecd99c0c2389649264fb871b6\",\n      \"child_exit\": -15,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:45+00:00",
-        "candidate": "dab63ed9e44d39694367c67995a4267a592ebf97",
-        "expected_head": "dab63ed9e44d39694367c67995a4267a592ebf97",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_signal",
+        "generated_at": "2026-11-15T13:08:00+00:00",
+        "candidate": "66421bed66bf2274029155ac689bd187812b421e",
+        "expected_head": "66421bed66bf2274029155ac689bd187812b421e",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_signal",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_signal/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_signal/manifest.json",
         "manifest_sha256": "2561f77820e58515a14568b0e24025d122823134f66340a6e1a0cb502a394baf",
         "mode": "strict",
         "diagnostic": false,
@@ -414,28 +414,28 @@
           }
         },
         "binding_before": {
-          "head": "dab63ed9e44d39694367c67995a4267a592ebf97",
+          "head": "66421bed66bf2274029155ac689bd187812b421e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_signal/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_signal/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:45+00:00"
+          "captured_at": "2026-11-15T13:08:00+00:00"
         },
         "binding_after": {
-          "head": "dab63ed9e44d39694367c67995a4267a592ebf97",
+          "head": "66421bed66bf2274029155ac689bd187812b421e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_signal/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_signal/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:45+00:00"
+          "captured_at": "2026-11-15T13:08:00+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -446,7 +446,7 @@
             "reasons": [
               "child exit code -15 is not success (0); a PASS payload cannot override a failed child"
             ],
-            "raw_sha256": "e1e70cdd0f755585b83cd9556607c6cf1fdc8ad6d7b97e6870a3865058625811",
+            "raw_sha256": "53672fc4cec801fdbb188a9b6156464e6f420a8ecd99c0c2389649264fb871b6",
             "child_exit": -15,
             "child_timed_out": false,
             "coverage": {
@@ -461,7 +461,7 @@
         "raw_integrity": [
           {
             "probe": "S-SIGNAL",
-            "sha256": "e1e70cdd0f755585b83cd9556607c6cf1fdc8ad6d7b97e6870a3865058625811",
+            "sha256": "53672fc4cec801fdbb188a9b6156464e6f420a8ecd99c0c2389649264fb871b6",
             "error": null
           }
         ]
@@ -480,16 +480,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "ted\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-EXC\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code 1 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"6b070fb7cb3440ee270e3043731be75e6db0ab0e2b10a90b03235884b3dd4230\",\n      \"child_exit\": 1,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "ted\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-EXC\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child exit code 1 is not success (0); a PASS payload cannot override a failed child\"\n      ],\n      \"raw_sha256\": \"c3b8bd6bc46e6813931d35105d294f2771db702eda66f432b95ef107df8dc845\",\n      \"child_exit\": 1,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:45+00:00",
-        "candidate": "dab63ed9e44d39694367c67995a4267a592ebf97",
-        "expected_head": "dab63ed9e44d39694367c67995a4267a592ebf97",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exception",
+        "generated_at": "2026-11-15T13:08:01+00:00",
+        "candidate": "66421bed66bf2274029155ac689bd187812b421e",
+        "expected_head": "66421bed66bf2274029155ac689bd187812b421e",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exception",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exception/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exception/manifest.json",
         "manifest_sha256": "b24d2965290e862bbb287827d3733d82a605bbce138874fc42c6e451198dcb46",
         "mode": "strict",
         "diagnostic": false,
@@ -561,28 +561,28 @@
           }
         },
         "binding_before": {
-          "head": "dab63ed9e44d39694367c67995a4267a592ebf97",
+          "head": "66421bed66bf2274029155ac689bd187812b421e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exception/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exception/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:45+00:00"
+          "captured_at": "2026-11-15T13:08:00+00:00"
         },
         "binding_after": {
-          "head": "dab63ed9e44d39694367c67995a4267a592ebf97",
+          "head": "66421bed66bf2274029155ac689bd187812b421e",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/pass_payload_exception/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/pass_payload_exception/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:45+00:00"
+          "captured_at": "2026-11-15T13:08:01+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -593,7 +593,7 @@
             "reasons": [
               "child exit code 1 is not success (0); a PASS payload cannot override a failed child"
             ],
-            "raw_sha256": "6b070fb7cb3440ee270e3043731be75e6db0ab0e2b10a90b03235884b3dd4230",
+            "raw_sha256": "c3b8bd6bc46e6813931d35105d294f2771db702eda66f432b95ef107df8dc845",
             "child_exit": 1,
             "child_timed_out": false,
             "coverage": {
@@ -608,7 +608,7 @@
         "raw_integrity": [
           {
             "probe": "S-EXC",
-            "sha256": "6b070fb7cb3440ee270e3043731be75e6db0ab0e2b10a90b03235884b3dd4230",
+            "sha256": "c3b8bd6bc46e6813931d35105d294f2771db702eda66f432b95ef107df8dc845",
             "error": null
           }
         ]
@@ -627,16 +627,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "   },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-TIMEOUT\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child timed out\"\n      ],\n      \"raw_sha256\": \"a5d2c0cd8a332f3fc25e9925983c9e608f24eb0817f8a122a173fa2e584a1df3\",\n      \"child_exit\": null,\n      \"child_timed_out\": true,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "   },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-TIMEOUT\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"child timed out\"\n      ],\n      \"raw_sha256\": \"b6b6e0f760f3b5ca0f2d2b018702adb1396a79a4715c3bc64195da24ea6d3995\",\n      \"child_exit\": null,\n      \"child_timed_out\": true,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:47+00:00",
-        "candidate": "459c9f369d8b9aba31a49fa1182268601f7f3482",
-        "expected_head": "459c9f369d8b9aba31a49fa1182268601f7f3482",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/timeout",
+        "generated_at": "2026-11-15T13:08:02+00:00",
+        "candidate": "0f301b223ea24de5946f96fd902848ffc095d8c1",
+        "expected_head": "0f301b223ea24de5946f96fd902848ffc095d8c1",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/timeout",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/timeout/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/timeout/manifest.json",
         "manifest_sha256": "c30f7363fe158377622bf473dc3a618956c7a63d7e8fa231a864f64eb5744ee3",
         "mode": "strict",
         "diagnostic": false,
@@ -708,28 +708,28 @@
           }
         },
         "binding_before": {
-          "head": "459c9f369d8b9aba31a49fa1182268601f7f3482",
+          "head": "0f301b223ea24de5946f96fd902848ffc095d8c1",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/timeout/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/timeout/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:46+00:00"
+          "captured_at": "2026-11-15T13:08:01+00:00"
         },
         "binding_after": {
-          "head": "459c9f369d8b9aba31a49fa1182268601f7f3482",
+          "head": "0f301b223ea24de5946f96fd902848ffc095d8c1",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/timeout/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/timeout/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:47+00:00"
+          "captured_at": "2026-11-15T13:08:02+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -740,7 +740,7 @@
             "reasons": [
               "child timed out"
             ],
-            "raw_sha256": "a5d2c0cd8a332f3fc25e9925983c9e608f24eb0817f8a122a173fa2e584a1df3",
+            "raw_sha256": "b6b6e0f760f3b5ca0f2d2b018702adb1396a79a4715c3bc64195da24ea6d3995",
             "child_exit": null,
             "child_timed_out": true,
             "coverage": {
@@ -755,7 +755,7 @@
         "raw_integrity": [
           {
             "probe": "S-TIMEOUT",
-            "sha256": "a5d2c0cd8a332f3fc25e9925983c9e608f24eb0817f8a122a173fa2e584a1df3",
+            "sha256": "b6b6e0f760f3b5ca0f2d2b018702adb1396a79a4715c3bc64195da24ea6d3995",
             "error": null
           }
         ]
@@ -773,16 +773,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": " \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-NOJSON\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"invalid child output: invalid JSON: Expecting value: line 1 column 1 (char 0)\"\n      ],\n      \"raw_sha256\": \"2cf1afe8b0a6b1e58e9aac8d72e1e2bdc0884b7f45fefc6cc73e5fd1da6c1f17\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": " \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-NOJSON\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"invalid child output: invalid JSON: Expecting value: line 1 column 1 (char 0)\"\n      ],\n      \"raw_sha256\": \"cf1fbaf6ad1d8edd1b4a05167907885a7a869dc29873898acfd76b20c8a1b96e\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:47+00:00",
-        "candidate": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
-        "expected_head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/no_json",
+        "generated_at": "2026-11-15T13:08:02+00:00",
+        "candidate": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
+        "expected_head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/no_json",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/no_json/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/no_json/manifest.json",
         "manifest_sha256": "7f702d19e65f8001297e893c5a6a5fe7c274f19943aec4aa6ce917b3c8e4f1fd",
         "mode": "strict",
         "diagnostic": false,
@@ -854,28 +854,28 @@
           }
         },
         "binding_before": {
-          "head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
+          "head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/no_json/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/no_json/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:47+00:00"
+          "captured_at": "2026-11-15T13:08:02+00:00"
         },
         "binding_after": {
-          "head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
+          "head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/no_json/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/no_json/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:47+00:00"
+          "captured_at": "2026-11-15T13:08:02+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -886,7 +886,7 @@
             "reasons": [
               "invalid child output: invalid JSON: Expecting value: line 1 column 1 (char 0)"
             ],
-            "raw_sha256": "2cf1afe8b0a6b1e58e9aac8d72e1e2bdc0884b7f45fefc6cc73e5fd1da6c1f17",
+            "raw_sha256": "cf1fbaf6ad1d8edd1b4a05167907885a7a869dc29873898acfd76b20c8a1b96e",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -901,7 +901,7 @@
         "raw_integrity": [
           {
             "probe": "S-NOJSON",
-            "sha256": "2cf1afe8b0a6b1e58e9aac8d72e1e2bdc0884b7f45fefc6cc73e5fd1da6c1f17",
+            "sha256": "cf1fbaf6ad1d8edd1b4a05167907885a7a869dc29873898acfd76b20c8a1b96e",
             "error": null
           }
         ]
@@ -919,16 +919,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "ted\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-TRAIL\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"invalid child output: trailing data after JSON object: 'TRAILING GARBAGE'\"\n      ],\n      \"raw_sha256\": \"2e25bfe662b3fa6149c61b26c4d6dd5c553123ee2302c4b6e4bda564a9d468f2\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "ted\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-TRAIL\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"invalid child output: trailing data after JSON object: 'TRAILING GARBAGE'\"\n      ],\n      \"raw_sha256\": \"697d66429f7dd8667714ead0c8821b520934cb6e5fd08157303adb3d7e91a1fb\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:48+00:00",
-        "candidate": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
-        "expected_head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/trailing_garbage",
+        "generated_at": "2026-11-15T13:08:03+00:00",
+        "candidate": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
+        "expected_head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/trailing_garbage",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/trailing_garbage/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/trailing_garbage/manifest.json",
         "manifest_sha256": "6de260f018495595497570a9bd226cf607ddb1e903a6b7bec36e98480b7e71a3",
         "mode": "strict",
         "diagnostic": false,
@@ -1000,28 +1000,28 @@
           }
         },
         "binding_before": {
-          "head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
+          "head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/trailing_garbage/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/trailing_garbage/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:47+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_after": {
-          "head": "3335af7fb4f2fcdbf842e39cdc86c6ee61dc9578",
+          "head": "ed233d85e5e597c1f7ca38c784475e5db5ad9238",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/trailing_garbage/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/trailing_garbage/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:48+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1032,7 +1032,7 @@
             "reasons": [
               "invalid child output: trailing data after JSON object: 'TRAILING GARBAGE'"
             ],
-            "raw_sha256": "2e25bfe662b3fa6149c61b26c4d6dd5c553123ee2302c4b6e4bda564a9d468f2",
+            "raw_sha256": "697d66429f7dd8667714ead0c8821b520934cb6e5fd08157303adb3d7e91a1fb",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1047,7 +1047,7 @@
         "raw_integrity": [
           {
             "probe": "S-TRAIL",
-            "sha256": "2e25bfe662b3fa6149c61b26c4d6dd5c553123ee2302c4b6e4bda564a9d468f2",
+            "sha256": "697d66429f7dd8667714ead0c8821b520934cb6e5fd08157303adb3d7e91a1fb",
             "error": null
           }
         ]
@@ -1065,16 +1065,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "s_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-MISSC\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required checks: no_write\"\n      ],\n      \"raw_sha256\": \"b40e1780d751d5487fa0aa2eedaa8a79b206dfa662810014b49223913a20f301\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "s_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-MISSC\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required checks: no_write\"\n      ],\n      \"raw_sha256\": \"8116fb47f28f52eb0d76ad078a5706d789e3a92d2abb0542663f4393ad06e317\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:48+00:00",
-        "candidate": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "expected_head": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/missing_required_check",
+        "generated_at": "2026-11-15T13:08:03+00:00",
+        "candidate": "8854acfcfb489e4efb2913f379fcc204e4524a83",
+        "expected_head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/missing_required_check",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/missing_required_check/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/missing_required_check/manifest.json",
         "manifest_sha256": "34280f42bee64cafc094b656134b51f5f196d1beab0deb8a01abed60634e6322",
         "mode": "strict",
         "diagnostic": false,
@@ -1146,28 +1146,28 @@
           }
         },
         "binding_before": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/missing_required_check/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/missing_required_check/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:48+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_after": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/missing_required_check/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/missing_required_check/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:48+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1178,7 +1178,7 @@
             "reasons": [
               "missing required checks: no_write"
             ],
-            "raw_sha256": "b40e1780d751d5487fa0aa2eedaa8a79b206dfa662810014b49223913a20f301",
+            "raw_sha256": "8116fb47f28f52eb0d76ad078a5706d789e3a92d2abb0542663f4393ad06e317",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1193,7 +1193,7 @@
         "raw_integrity": [
           {
             "probe": "S-MISSC",
-            "sha256": "b40e1780d751d5487fa0aa2eedaa8a79b206dfa662810014b49223913a20f301",
+            "sha256": "8116fb47f28f52eb0d76ad078a5706d789e3a92d2abb0542663f4393ad06e317",
             "error": null
           }
         ]
@@ -1211,16 +1211,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "ect_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-PARTC\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required cases: c2\"\n      ],\n      \"raw_sha256\": \"088679c2c3450a962c0e28c5ed46d3d81477595e56e12ee8d04a48d671809a05\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 2,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "ect_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-PARTC\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required cases: c2\"\n      ],\n      \"raw_sha256\": \"9e2d4d07741ff35723074f81d3c524b38547f93754106918ed1cb3e4a40806e4\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 2,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:48+00:00",
-        "candidate": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "expected_head": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/required_case_partial",
+        "generated_at": "2026-11-15T13:08:03+00:00",
+        "candidate": "8854acfcfb489e4efb2913f379fcc204e4524a83",
+        "expected_head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/required_case_partial",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/required_case_partial/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/required_case_partial/manifest.json",
         "manifest_sha256": "dafd08ea0c9536fb457e053c9d7978f640d31895f982a300aeefb97016b5d352",
         "mode": "strict",
         "diagnostic": false,
@@ -1292,28 +1292,28 @@
           }
         },
         "binding_before": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/required_case_partial/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/required_case_partial/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:48+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_after": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "8854acfcfb489e4efb2913f379fcc204e4524a83",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/required_case_partial/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/required_case_partial/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:48+00:00"
+          "captured_at": "2026-11-15T13:08:03+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1324,7 +1324,7 @@
             "reasons": [
               "missing required cases: c2"
             ],
-            "raw_sha256": "088679c2c3450a962c0e28c5ed46d3d81477595e56e12ee8d04a48d671809a05",
+            "raw_sha256": "9e2d4d07741ff35723074f81d3c524b38547f93754106918ed1cb3e4a40806e4",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1339,7 +1339,7 @@
         "raw_integrity": [
           {
             "probe": "S-PARTC",
-            "sha256": "088679c2c3450a962c0e28c5ed46d3d81477595e56e12ee8d04a48d671809a05",
+            "sha256": "9e2d4d07741ff35723074f81d3c524b38547f93754106918ed1cb3e4a40806e4",
             "error": null
           }
         ]
@@ -1358,16 +1358,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "    },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-FALSEC\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"failed checks: ok\"\n      ],\n      \"raw_sha256\": \"6ef80092ade117d859fa28679c48a1b4be3d862616ca459c170d6e5151f89a64\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "    },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-FALSEC\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"failed checks: ok\"\n      ],\n      \"raw_sha256\": \"a617fa705378f1b883eed53424401af7f35a387dbed1fd93461b14286feda3d7\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:49+00:00",
-        "candidate": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "expected_head": "6f89457e13ae599233377f54309caa9db5e3d81b",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/false_required_check",
+        "generated_at": "2026-11-15T13:08:04+00:00",
+        "candidate": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "expected_head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/false_required_check",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/false_required_check/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/false_required_check/manifest.json",
         "manifest_sha256": "819e6ab83ce62a5940dfc2cb360a20ffba8138c41207b1f1ab897d39c0ecb98e",
         "mode": "strict",
         "diagnostic": false,
@@ -1439,28 +1439,28 @@
           }
         },
         "binding_before": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/false_required_check/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/false_required_check/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:49+00:00"
+          "captured_at": "2026-11-15T13:08:04+00:00"
         },
         "binding_after": {
-          "head": "6f89457e13ae599233377f54309caa9db5e3d81b",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/false_required_check/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/false_required_check/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:49+00:00"
+          "captured_at": "2026-11-15T13:08:04+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1471,7 +1471,7 @@
             "reasons": [
               "failed checks: ok"
             ],
-            "raw_sha256": "6ef80092ade117d859fa28679c48a1b4be3d862616ca459c170d6e5151f89a64",
+            "raw_sha256": "a617fa705378f1b883eed53424401af7f35a387dbed1fd93461b14286feda3d7",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1486,7 +1486,7 @@
         "raw_integrity": [
           {
             "probe": "S-FALSEC",
-            "sha256": "6ef80092ade117d859fa28679c48a1b4be3d862616ca459c170d6e5151f89a64",
+            "sha256": "a617fa705378f1b883eed53424401af7f35a387dbed1fd93461b14286feda3d7",
             "error": null
           }
         ]
@@ -1505,16 +1505,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "     \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-REFWRITE\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"failed checks: no_write\"\n      ],\n      \"raw_sha256\": \"14cadcd96391ac3071b5f2efab3c1fd9b08f2e37e456901bc7a06654cfea1df4\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 2,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "     \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-REFWRITE\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"failed checks: no_write\"\n      ],\n      \"raw_sha256\": \"a4508dcf80381d39a3bdc90cc232d929a2a60199377687302c29d4dd0b1c6b0e\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 2,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:49+00:00",
-        "candidate": "7b11d2340f3c436a39249cd7067981254f9871fb",
-        "expected_head": "7b11d2340f3c436a39249cd7067981254f9871fb",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_plus_unauthorized_write",
+        "generated_at": "2026-11-15T13:08:04+00:00",
+        "candidate": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "expected_head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_plus_unauthorized_write",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_plus_unauthorized_write/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_plus_unauthorized_write/manifest.json",
         "manifest_sha256": "02f6f83d263bb29ac5f441a5d5ad3f2d3b0a1a198d7be7ba3dd4c0011177ca6a",
         "mode": "strict",
         "diagnostic": false,
@@ -1586,28 +1586,28 @@
           }
         },
         "binding_before": {
-          "head": "7b11d2340f3c436a39249cd7067981254f9871fb",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_plus_unauthorized_write/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_plus_unauthorized_write/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:49+00:00"
+          "captured_at": "2026-11-15T13:08:04+00:00"
         },
         "binding_after": {
-          "head": "7b11d2340f3c436a39249cd7067981254f9871fb",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_plus_unauthorized_write/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_plus_unauthorized_write/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:49+00:00"
+          "captured_at": "2026-11-15T13:08:04+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1618,7 +1618,7 @@
             "reasons": [
               "failed checks: no_write"
             ],
-            "raw_sha256": "14cadcd96391ac3071b5f2efab3c1fd9b08f2e37e456901bc7a06654cfea1df4",
+            "raw_sha256": "a4508dcf80381d39a3bdc90cc232d929a2a60199377687302c29d4dd0b1c6b0e",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1633,7 +1633,7 @@
         "raw_integrity": [
           {
             "probe": "S-REFWRITE",
-            "sha256": "14cadcd96391ac3071b5f2efab3c1fd9b08f2e37e456901bc7a06654cfea1df4",
+            "sha256": "a4508dcf80381d39a3bdc90cc232d929a2a60199377687302c29d4dd0b1c6b0e",
             "error": null
           }
         ]
@@ -1652,16 +1652,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-REFMISS\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required checks: no_write\"\n      ],\n      \"raw_sha256\": \"545a5b9ed5247bbbc80f0229c94e362d1c967e96b8f700467381cd68c9bb61db\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-REFMISS\",\n      \"verdict\": \"INCONCLUSIVE\",\n      \"reasons\": [\n        \"missing required checks: no_write\"\n      ],\n      \"raw_sha256\": \"9c2e0585ffe060222e95fb758c884b737164e10849666b1e3a7531175ae03a74\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 2,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": false\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:50+00:00",
-        "candidate": "7b11d2340f3c436a39249cd7067981254f9871fb",
-        "expected_head": "7b11d2340f3c436a39249cd7067981254f9871fb",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_missing_no_write",
+        "generated_at": "2026-11-15T13:08:05+00:00",
+        "candidate": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "expected_head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_missing_no_write",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_missing_no_write/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_missing_no_write/manifest.json",
         "manifest_sha256": "6045a7b2f7668b34239802349e99feb7cf8c9dd72812952c541828375141f7fe",
         "mode": "strict",
         "diagnostic": false,
@@ -1733,28 +1733,28 @@
           }
         },
         "binding_before": {
-          "head": "7b11d2340f3c436a39249cd7067981254f9871fb",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_missing_no_write/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_missing_no_write/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:49+00:00"
+          "captured_at": "2026-11-15T13:08:04+00:00"
         },
         "binding_after": {
-          "head": "7b11d2340f3c436a39249cd7067981254f9871fb",
+          "head": "7d493d9aa956a51f8f892f06392c1982cd3158aa",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/refusal_missing_no_write/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/refusal_missing_no_write/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:05+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1765,7 +1765,7 @@
             "reasons": [
               "missing required checks: no_write"
             ],
-            "raw_sha256": "545a5b9ed5247bbbc80f0229c94e362d1c967e96b8f700467381cd68c9bb61db",
+            "raw_sha256": "9c2e0585ffe060222e95fb758c884b737164e10849666b1e3a7531175ae03a74",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1780,7 +1780,7 @@
         "raw_integrity": [
           {
             "probe": "S-REFMISS",
-            "sha256": "545a5b9ed5247bbbc80f0229c94e362d1c967e96b8f700467381cd68c9bb61db",
+            "sha256": "9c2e0585ffe060222e95fb758c884b737164e10849666b1e3a7531175ae03a74",
             "error": null
           }
         ]
@@ -1799,16 +1799,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-RIGHT\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"result-probe mismatch: got 'S-WRONG', expected 'S-RIGHT'\"\n      ],\n      \"raw_sha256\": \"33c9a16cfe9b5940b55ab2224d130c9aa103616ab8443143bd680e9b5ee6abba\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-RIGHT\",\n      \"verdict\": \"FAIL\",\n      \"reasons\": [\n        \"result-probe mismatch: got 'S-WRONG', expected 'S-RIGHT'\"\n      ],\n      \"raw_sha256\": \"8597578077f599e9bb1c1a230d9300b6636bc299a583f5f4318bada1c25e4eab\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 0,\n        \"required_cases\": 1,\n        \"observed_cases\": 0,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:50+00:00",
-        "candidate": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "expected_head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/wrong_result_probe",
+        "generated_at": "2026-11-15T13:08:05+00:00",
+        "candidate": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
+        "expected_head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/wrong_result_probe",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/wrong_result_probe/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/wrong_result_probe/manifest.json",
         "manifest_sha256": "c56a0ed8fbe2da5b6d30b42dae4498c7acc096c744b79ea1e4659dcc3d743560",
         "mode": "strict",
         "diagnostic": false,
@@ -1880,28 +1880,28 @@
           }
         },
         "binding_before": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/wrong_result_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/wrong_result_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:05+00:00"
         },
         "binding_after": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/wrong_result_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/wrong_result_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:05+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -1912,7 +1912,7 @@
             "reasons": [
               "result-probe mismatch: got 'S-WRONG', expected 'S-RIGHT'"
             ],
-            "raw_sha256": "33c9a16cfe9b5940b55ab2224d130c9aa103616ab8443143bd680e9b5ee6abba",
+            "raw_sha256": "8597578077f599e9bb1c1a230d9300b6636bc299a583f5f4318bada1c25e4eab",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -1927,7 +1927,7 @@
         "raw_integrity": [
           {
             "probe": "S-RIGHT",
-            "sha256": "33c9a16cfe9b5940b55ab2224d130c9aa103616ab8443143bd680e9b5ee6abba",
+            "sha256": "8597578077f599e9bb1c1a230d9300b6636bc299a583f5f4318bada1c25e4eab",
             "error": null
           }
         ]
@@ -1946,16 +1946,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "es\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      },\n      \"wrong_probe\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": {\n    \"probe\": \"S-PASS-A\",\n    \"errors\": [\n      \"raw file hash changed on reread: af7605fc4eabb17e85e9ba010e0f58c93c1745745d2fda956a06b1521a746a1f != 575baaf53a417f822afc6a4efafb65958cc0afe7494ed8f7f0ae54c0d1b1ea0d\"\n    ],\n    \"phase\": \"raw_integrity\"\n  },\n  \"probes\": []\n}\n",
+      "stdout_tail": "es\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      },\n      \"wrong_probe\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": {\n    \"probe\": \"S-PASS-A\",\n    \"errors\": [\n      \"raw file hash changed on reread: f2eccd5668268effa756782a218d4c631e5232f2c9783da25ccd9598a8244649 != 95043380f06201f6a38cb49c001997c5e879de00f877550c8f39a4d7676d6537\"\n    ],\n    \"phase\": \"raw_integrity\"\n  },\n  \"probes\": []\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:50+00:00",
-        "candidate": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "expected_head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/raw_tamper",
+        "generated_at": "2026-11-15T13:08:05+00:00",
+        "candidate": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
+        "expected_head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/raw_tamper",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/raw_tamper/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/raw_tamper/manifest.json",
         "manifest_sha256": "687ab26608e2065cab1f22abebffa1989d0a9adf90f6bd6834cbc71429a75b8a",
         "mode": "strict",
         "diagnostic": false,
@@ -2027,34 +2027,34 @@
           }
         },
         "binding_before": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/raw_tamper/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/raw_tamper/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:05+00:00"
         },
         "binding_after": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "31ac23d850bb7a54e372ced62ed0aaa6bb141466",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/raw_tamper/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/raw_tamper/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:05+00:00"
         },
         "binding_errors_final": [],
         "target_error": {
           "probe": "S-PASS-A",
           "errors": [
-            "raw file hash changed on reread: af7605fc4eabb17e85e9ba010e0f58c93c1745745d2fda956a06b1521a746a1f != 575baaf53a417f822afc6a4efafb65958cc0afe7494ed8f7f0ae54c0d1b1ea0d"
+            "raw file hash changed on reread: f2eccd5668268effa756782a218d4c631e5232f2c9783da25ccd9598a8244649 != 95043380f06201f6a38cb49c001997c5e879de00f877550c8f39a4d7676d6537"
           ],
           "phase": "raw_integrity"
         },
@@ -2062,8 +2062,8 @@
         "raw_integrity": [
           {
             "probe": "S-PASS-A",
-            "sha256": "af7605fc4eabb17e85e9ba010e0f58c93c1745745d2fda956a06b1521a746a1f",
-            "error": "raw file hash changed on reread: af7605fc4eabb17e85e9ba010e0f58c93c1745745d2fda956a06b1521a746a1f != 575baaf53a417f822afc6a4efafb65958cc0afe7494ed8f7f0ae54c0d1b1ea0d"
+            "sha256": "f2eccd5668268effa756782a218d4c631e5232f2c9783da25ccd9598a8244649",
+            "error": "raw file hash changed on reread: f2eccd5668268effa756782a218d4c631e5232f2c9783da25ccd9598a8244649 != 95043380f06201f6a38cb49c001997c5e879de00f877550c8f39a4d7676d6537"
           }
         ]
       }
@@ -2080,16 +2080,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n      \"import_module\": \"stubmod\",\n      \"import_exit\": 0,\n      \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe/src/stubmod.py\",\n      \"import_ok\": true,\n      \"captured_at\": \"2026-11-15T13:06:51+00:00\"\n    }\n  },\n  \"probes\": [\n    {\n      \"probe\": \"S-MUTSRC\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"97cbae8d42f62d9d23a07e812924987fb87c0b717b3197f27ffe6bd0fa98c8b2\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n      \"import_module\": \"stubmod\",\n      \"import_exit\": 0,\n      \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe/src/stubmod.py\",\n      \"import_ok\": true,\n      \"captured_at\": \"2026-11-15T13:08:06+00:00\"\n    }\n  },\n  \"probes\": [\n    {\n      \"probe\": \"S-MUTSRC\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"950150863f97836ec4a611349b41992e1484eba85452b77443bca8878cd52dc2\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:51+00:00",
-        "candidate": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "expected_head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe",
+        "generated_at": "2026-11-15T13:08:06+00:00",
+        "candidate": "862113aba51dd894def341649e68c613399c28ae",
+        "expected_head": "862113aba51dd894def341649e68c613399c28ae",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe/manifest.json",
         "manifest_sha256": "6d338350b31c604dbc9eeb0065422be3cf29e50c06137d4bb40ac563ca0c9f44",
         "mode": "strict",
         "diagnostic": false,
@@ -2161,28 +2161,28 @@
           }
         },
         "binding_before": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "862113aba51dd894def341649e68c613399c28ae",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:50+00:00"
+          "captured_at": "2026-11-15T13:08:06+00:00"
         },
         "binding_after": {
-          "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+          "head": "862113aba51dd894def341649e68c613399c28ae",
           "branch": "main",
           "tracked_status": " M src/stubmod.py\n",
           "src_tree_sha256": "cb674092d22f70f745c2b84c4ee60e3fb652c0b1c75566433ce8e625f6080f8d",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:51+00:00"
+          "captured_at": "2026-11-15T13:08:06+00:00"
         },
         "binding_errors_final": [
           "tracked tree is dirty:  M src/stubmod.py\n",
@@ -2196,16 +2196,16 @@
           ],
           "phase": "after_probe",
           "binding": {
-            "head": "7f949018bfe85600258d2fe32e04e2f94c7d5b31",
+            "head": "862113aba51dd894def341649e68c613399c28ae",
             "branch": "main",
             "tracked_status": " M src/stubmod.py\n",
             "src_tree_sha256": "cb674092d22f70f745c2b84c4ee60e3fb652c0b1c75566433ce8e625f6080f8d",
             "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
             "import_module": "stubmod",
             "import_exit": 0,
-            "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/source_changed_during_probe/src/stubmod.py",
+            "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/source_changed_during_probe/src/stubmod.py",
             "import_ok": true,
-            "captured_at": "2026-11-15T13:06:51+00:00"
+            "captured_at": "2026-11-15T13:08:06+00:00"
           }
         },
         "probes": [
@@ -2213,7 +2213,7 @@
             "probe": "S-MUTSRC",
             "verdict": "PASS",
             "reasons": [],
-            "raw_sha256": "97cbae8d42f62d9d23a07e812924987fb87c0b717b3197f27ffe6bd0fa98c8b2",
+            "raw_sha256": "950150863f97836ec4a611349b41992e1484eba85452b77443bca8878cd52dc2",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -2228,7 +2228,7 @@
         "raw_integrity": [
           {
             "probe": "S-MUTSRC",
-            "sha256": "97cbae8d42f62d9d23a07e812924987fb87c0b717b3197f27ffe6bd0fa98c8b2",
+            "sha256": "950150863f97836ec4a611349b41992e1484eba85452b77443bca8878cd52dc2",
             "error": null
           }
         ]
@@ -2246,16 +2246,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "6\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n      \"import_module\": \"stubmod\",\n      \"import_exit\": 0,\n      \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe/src/stubmod.py\",\n      \"import_ok\": true,\n      \"captured_at\": \"2026-11-15T13:06:51+00:00\"\n    }\n  },\n  \"probes\": [\n    {\n      \"probe\": \"S-MUTHEAD\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"39c8ca215fbf525b895df6592a586e86d82deef1f3427032ff290fe5bd44824f\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "6\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n      \"import_module\": \"stubmod\",\n      \"import_exit\": 0,\n      \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe/src/stubmod.py\",\n      \"import_ok\": true,\n      \"captured_at\": \"2026-11-15T13:08:06+00:00\"\n    }\n  },\n  \"probes\": [\n    {\n      \"probe\": \"S-MUTHEAD\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"10a4826722840b8afefa75683843c3dbf535dad994e6e000a5eb967b937eeff7\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:51+00:00",
-        "candidate": "ca3aadfac3544c70635d0379e7da7354e2f7ee96",
-        "expected_head": "ca3aadfac3544c70635d0379e7da7354e2f7ee96",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe",
+        "generated_at": "2026-11-15T13:08:06+00:00",
+        "candidate": "862113aba51dd894def341649e68c613399c28ae",
+        "expected_head": "862113aba51dd894def341649e68c613399c28ae",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe/manifest.json",
         "manifest_sha256": "ad1b79fb1d94d05754a1e0cdeff73d7f175273d18663aa5d1f43d96beeebb207",
         "mode": "strict",
         "diagnostic": false,
@@ -2327,53 +2327,53 @@
           }
         },
         "binding_before": {
-          "head": "ca3aadfac3544c70635d0379e7da7354e2f7ee96",
+          "head": "862113aba51dd894def341649e68c613399c28ae",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:51+00:00"
+          "captured_at": "2026-11-15T13:08:06+00:00"
         },
         "binding_after": {
-          "head": "dc3659c2e459328630796d823a2fef86a8c8a629",
+          "head": "e753a2be8229b7e5aa7696580bae2c85a96a0ef4",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "7de1d226843fe664835902c89726f861a2d95caeddb76fbfae8f052f055cb2eb",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:51+00:00"
+          "captured_at": "2026-11-15T13:08:06+00:00"
         },
         "binding_errors_final": [
-          "HEAD changed/mismatch: 'dc3659c2e459328630796d823a2fef86a8c8a629' != 'ca3aadfac3544c70635d0379e7da7354e2f7ee96'",
+          "HEAD changed/mismatch: 'e753a2be8229b7e5aa7696580bae2c85a96a0ef4' != '862113aba51dd894def341649e68c613399c28ae'",
           "source/test tree changed during the gate",
           "HEAD changed during the gate"
         ],
         "target_error": {
           "probe": "S-MUTHEAD",
           "errors": [
-            "HEAD changed/mismatch: 'dc3659c2e459328630796d823a2fef86a8c8a629' != 'ca3aadfac3544c70635d0379e7da7354e2f7ee96'",
+            "HEAD changed/mismatch: 'e753a2be8229b7e5aa7696580bae2c85a96a0ef4' != '862113aba51dd894def341649e68c613399c28ae'",
             "source/test tree changed during probe",
             "HEAD changed during probe"
           ],
           "phase": "after_probe",
           "binding": {
-            "head": "dc3659c2e459328630796d823a2fef86a8c8a629",
+            "head": "e753a2be8229b7e5aa7696580bae2c85a96a0ef4",
             "branch": "main",
             "tracked_status": "",
             "src_tree_sha256": "7de1d226843fe664835902c89726f861a2d95caeddb76fbfae8f052f055cb2eb",
             "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
             "import_module": "stubmod",
             "import_exit": 0,
-            "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/head_changed_during_probe/src/stubmod.py",
+            "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/head_changed_during_probe/src/stubmod.py",
             "import_ok": true,
-            "captured_at": "2026-11-15T13:06:51+00:00"
+            "captured_at": "2026-11-15T13:08:06+00:00"
           }
         },
         "probes": [
@@ -2381,7 +2381,7 @@
             "probe": "S-MUTHEAD",
             "verdict": "PASS",
             "reasons": [],
-            "raw_sha256": "39c8ca215fbf525b895df6592a586e86d82deef1f3427032ff290fe5bd44824f",
+            "raw_sha256": "10a4826722840b8afefa75683843c3dbf535dad994e6e000a5eb967b937eeff7",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -2396,7 +2396,7 @@
         "raw_integrity": [
           {
             "probe": "S-MUTHEAD",
-            "sha256": "39c8ca215fbf525b895df6592a586e86d82deef1f3427032ff290fe5bd44824f",
+            "sha256": "10a4826722840b8afefa75683843c3dbf535dad994e6e000a5eb967b937eeff7",
             "error": null
           }
         ]
@@ -2415,7 +2415,7 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "s\": [\n    \"tracked tree is dirty:  M src/stubmod.py\\n\"\n  ],\n  \"binding_before\": {\n    \"head\": \"ca3aadfac3544c70635d0379e7da7354e2f7ee96\",\n    \"branch\": \"main\",\n    \"tracked_status\": \" M src/stubmod.py\\n\",\n    \"src_tree_sha256\": \"7ce6fe6843c1455d7b45271437f85b67e059a73fc2f6112e89a939c84168e620\",\n    \"tests_tree_sha256\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n    \"import_module\": \"stubmod\",\n    \"import_exit\": 0,\n    \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/dirty_before_start/src/stubmod.py\",\n    \"import_ok\": true,\n    \"captured_at\": \"2026-11-15T13:06:51+00:00\"\n  },\n  \"manifest\": {\n    \"profile\": \"selfcheck\",\n    \"required_probes\": [\n      \"S-DIRTY\"\n    ]\n  },\n  \"generated_at\": \"2026-11-15T13:06:51+00:00\"\n}\n",
+      "stdout_tail": "s\": [\n    \"tracked tree is dirty:  M src/stubmod.py\\n\"\n  ],\n  \"binding_before\": {\n    \"head\": \"862113aba51dd894def341649e68c613399c28ae\",\n    \"branch\": \"main\",\n    \"tracked_status\": \" M src/stubmod.py\\n\",\n    \"src_tree_sha256\": \"7ce6fe6843c1455d7b45271437f85b67e059a73fc2f6112e89a939c84168e620\",\n    \"tests_tree_sha256\": \"8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732\",\n    \"import_module\": \"stubmod\",\n    \"import_exit\": 0,\n    \"import_file\": \"/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/dirty_before_start/src/stubmod.py\",\n    \"import_ok\": true,\n    \"captured_at\": \"2026-11-15T13:08:06+00:00\"\n  },\n  \"manifest\": {\n    \"profile\": \"selfcheck\",\n    \"required_probes\": [\n      \"S-DIRTY\"\n    ]\n  },\n  \"generated_at\": \"2026-11-15T13:08:06+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
@@ -2423,16 +2423,16 @@
           "tracked tree is dirty:  M src/stubmod.py\n"
         ],
         "binding_before": {
-          "head": "ca3aadfac3544c70635d0379e7da7354e2f7ee96",
+          "head": "862113aba51dd894def341649e68c613399c28ae",
           "branch": "main",
           "tracked_status": " M src/stubmod.py\n",
           "src_tree_sha256": "7ce6fe6843c1455d7b45271437f85b67e059a73fc2f6112e89a939c84168e620",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/dirty_before_start/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/dirty_before_start/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:51+00:00"
+          "captured_at": "2026-11-15T13:08:06+00:00"
         },
         "manifest": {
           "profile": "selfcheck",
@@ -2440,7 +2440,7 @@
             "S-DIRTY"
           ]
         },
-        "generated_at": "2026-11-15T13:06:51+00:00"
+        "generated_at": "2026-11-15T13:08:06+00:00"
       }
     },
     {
@@ -2456,14 +2456,14 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--expected-head 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' does not resolve to one commit in this checkout\"\n  ],\n  \"generated_at\": \"2026-11-15T13:06:51+00:00\"\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--expected-head 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' does not resolve to one commit in this checkout\"\n  ],\n  \"generated_at\": \"2026-11-15T13:08:07+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
         "errors": [
           "--expected-head 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' does not resolve to one commit in this checkout"
         ],
-        "generated_at": "2026-11-15T13:06:51+00:00"
+        "generated_at": "2026-11-15T13:08:07+00:00"
       }
     },
     {
@@ -2475,7 +2475,7 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"errors\": [\n    \"checkout not found: /private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/does-not-exist\"\n  ]\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"errors\": [\n    \"checkout not found: /private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/does-not-exist\"\n  ]\n}\n",
       "summary": null
     },
     {
@@ -2491,14 +2491,14 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only is not allowed in strict mode: a subset cannot be a complete acceptance gate; use --mode diagnostic\"\n  ],\n  \"generated_at\": \"2026-11-15T13:06:52+00:00\"\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only is not allowed in strict mode: a subset cannot be a complete acceptance gate; use --mode diagnostic\"\n  ],\n  \"generated_at\": \"2026-11-15T13:08:07+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
         "errors": [
           "--only is not allowed in strict mode: a subset cannot be a complete acceptance gate; use --mode diagnostic"
         ],
-        "generated_at": "2026-11-15T13:06:52+00:00"
+        "generated_at": "2026-11-15T13:08:07+00:00"
       }
     },
     {
@@ -2514,14 +2514,14 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"unknown --only selection 'S-NOT-THERE'\"\n  ],\n  \"generated_at\": \"2026-11-15T13:06:52+00:00\"\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"unknown --only selection 'S-NOT-THERE'\"\n  ],\n  \"generated_at\": \"2026-11-15T13:08:07+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
         "errors": [
           "unknown --only selection 'S-NOT-THERE'"
         ],
-        "generated_at": "2026-11-15T13:06:52+00:00"
+        "generated_at": "2026-11-15T13:08:07+00:00"
       }
     },
     {
@@ -2537,14 +2537,14 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only requires at least one exact probe id\"\n  ],\n  \"generated_at\": \"2026-11-15T13:06:52+00:00\"\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only requires at least one exact probe id\"\n  ],\n  \"generated_at\": \"2026-11-15T13:08:07+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
         "errors": [
           "--only requires at least one exact probe id"
         ],
-        "generated_at": "2026-11-15T13:06:52+00:00"
+        "generated_at": "2026-11-15T13:08:07+00:00"
       }
     },
     {
@@ -2561,16 +2561,16 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "tual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-SUB-A\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"9b677c2b64dee40f05b04e96d0fddeeb85f958337bbdbc4954f3e94d5efe1401\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
+      "stdout_tail": "tual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_plus_unauthorized_write\": {\n        \"expected\": \"FAIL\",\n        \"actual\": \"FAIL\",\n        \"ok\": true\n      },\n      \"reject_missing_no_write\": {\n        \"expected\": \"INCONCLUSIVE\",\n        \"actual\": \"INCONCLUSIVE\",\n        \"ok\": true\n      }\n    }\n  },\n  \"binding_errors_final\": [],\n  \"target_error\": null,\n  \"probes\": [\n    {\n      \"probe\": \"S-SUB-A\",\n      \"verdict\": \"PASS\",\n      \"reasons\": [],\n      \"raw_sha256\": \"4815c5908ec5b00a49b238cb2c0b15994b065dbd365211013709e5cda47e04dc\",\n      \"child_exit\": 0,\n      \"child_timed_out\": false,\n      \"coverage\": {\n        \"required_checks\": 1,\n        \"observed_checks\": 1,\n        \"required_cases\": 1,\n        \"observed_cases\": 1,\n        \"complete_required_coverage\": true\n      }\n    }\n  ]\n}\n",
       "summary": {
         "tool": "P4 audit v3",
-        "generated_at": "2026-11-15T13:06:52+00:00",
-        "candidate": "613c2fb7ce0c4e605fa3723553e7e657d02fd2cf",
-        "expected_head": "613c2fb7ce0c4e605fa3723553e7e657d02fd2cf",
-        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/diagnostic_subset_pass",
+        "generated_at": "2026-11-15T13:08:07+00:00",
+        "candidate": "f94a869c3d84a01e10324597d3536bd19a19de0a",
+        "expected_head": "f94a869c3d84a01e10324597d3536bd19a19de0a",
+        "checkout": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/diagnostic_subset_pass",
         "branch": "main",
         "profile": "selfcheck",
-        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/diagnostic_subset_pass/manifest.json",
+        "manifest_path": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/diagnostic_subset_pass/manifest.json",
         "manifest_sha256": "b547f013cb1620dae9eff4022c2a905be5cbd0094e9e72e0779472356fd12b58",
         "mode": "diagnostic",
         "diagnostic": true,
@@ -2645,28 +2645,28 @@
           }
         },
         "binding_before": {
-          "head": "613c2fb7ce0c4e605fa3723553e7e657d02fd2cf",
+          "head": "f94a869c3d84a01e10324597d3536bd19a19de0a",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/diagnostic_subset_pass/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/diagnostic_subset_pass/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:52+00:00"
+          "captured_at": "2026-11-15T13:08:07+00:00"
         },
         "binding_after": {
-          "head": "613c2fb7ce0c4e605fa3723553e7e657d02fd2cf",
+          "head": "f94a869c3d84a01e10324597d3536bd19a19de0a",
           "branch": "main",
           "tracked_status": "",
           "src_tree_sha256": "b8989d48e6c3779fbb5349ad056180e6e7e7f79f60191c0b6a62954dc4ee1ba7",
           "tests_tree_sha256": "8bee9e882d4a3ebe30f6ef92325e2ce72615191497f23e59fd0ba401fbd4d732",
           "import_module": "stubmod",
           "import_exit": 0,
-          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-51l5st5j/diagnostic_subset_pass/src/stubmod.py",
+          "import_file": "/private/var/folders/d2/xyj99s1j57bghnnhqgn235j00000gn/T/p4-v3-selfcheck-s699a9bk/diagnostic_subset_pass/src/stubmod.py",
           "import_ok": true,
-          "captured_at": "2026-11-15T13:06:52+00:00"
+          "captured_at": "2026-11-15T13:08:07+00:00"
         },
         "binding_errors_final": [],
         "target_error": null,
@@ -2675,7 +2675,7 @@
             "probe": "S-SUB-A",
             "verdict": "PASS",
             "reasons": [],
-            "raw_sha256": "9b677c2b64dee40f05b04e96d0fddeeb85f958337bbdbc4954f3e94d5efe1401",
+            "raw_sha256": "4815c5908ec5b00a49b238cb2c0b15994b065dbd365211013709e5cda47e04dc",
             "child_exit": 0,
             "child_timed_out": false,
             "coverage": {
@@ -2690,7 +2690,7 @@
         "raw_integrity": [
           {
             "probe": "S-SUB-A",
-            "sha256": "9b677c2b64dee40f05b04e96d0fddeeb85f958337bbdbc4954f3e94d5efe1401",
+            "sha256": "4815c5908ec5b00a49b238cb2c0b15994b065dbd365211013709e5cda47e04dc",
             "error": null
           }
         ]
@@ -2726,14 +2726,14 @@
       },
       "passed": true,
       "stderr_tail": "",
-      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only contains duplicate selections\"\n  ],\n  \"generated_at\": \"2026-11-15T13:06:53+00:00\"\n}\n",
+      "stdout_tail": "{\n  \"gate_pass\": false,\n  \"acceptance_complete\": false,\n  \"errors\": [\n    \"--only contains duplicate selections\"\n  ],\n  \"generated_at\": \"2026-11-15T13:08:08+00:00\"\n}\n",
       "summary": {
         "gate_pass": false,
         "acceptance_complete": false,
         "errors": [
           "--only contains duplicate selections"
         ],
-        "generated_at": "2026-11-15T13:06:53+00:00"
+        "generated_at": "2026-11-15T13:08:08+00:00"
       }
     }
   ],
