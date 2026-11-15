@@ -76,6 +76,56 @@ _KEY_COLUMN = {
     "machine_comm": "D",
 }
 
+# Authoritative dimensions for structured inputs. These are tied to the
+# typed calculation/profile fields, not to whatever a provenance caller
+# declares. Aliases are finite and case-insensitive; no implicit value
+# conversion is applied (a different dimension must stay non-complete).
+_UNIT_AUTHORITY = {
+    "net_weight_total": "KG",
+    "net_weight": "KG",
+    "total_net": "KG",
+    "qty": "UNITS",
+    "original_unit_price": "CURRENCY",
+    "original_line_total": "CURRENCY",
+    "total_sales_price": "CURRENCY",
+    "fee_allocated": "CURRENCY",
+    "amended_line_total": "CURRENCY",
+    "order_raw": "IDENTIFIER",
+}
+_UNIT_ALIASES = {
+    "KG": frozenset({"kg", "kgs", "kilogram", "kilograms", "千克", "公斤"}),
+    "UNITS": frozenset({"unit", "units", "pc", "pcs", "piece", "pieces",
+                        "set", "sets", "件", "套"}),
+    "CURRENCY": frozenset({"currency", "usd", "eur", "cny", "rmb",
+                           "us$", "美元", "欧元", "人民币"}),
+    "IDENTIFIER": frozenset({"identifier", "id", "text", "标识", "文本"}),
+}
+
+
+def _expected_input_unit(name: Any) -> Optional[str]:
+    key = str(name or "").strip()
+    if key.startswith("fee_line_"):
+        return "CURRENCY"
+    return _UNIT_AUTHORITY.get(key)
+
+
+def _unit_check(name: Any, declared: Any) -> dict:
+    expected = _expected_input_unit(name)
+    if expected is None:
+        return {"expected": None, "matches": None, "reason": None,
+                "missing": False, "mismatch": False}
+    text = str(declared or "").strip()
+    if not text:
+        return {"expected": expected, "matches": None,
+                "reason": f"输入缺少单位，无法证明 {expected} 维度",
+                "missing": True, "mismatch": False}
+    if text.casefold() not in _UNIT_ALIASES[expected]:
+        return {"expected": expected, "matches": False,
+                "reason": (f"输入单位 {text!r} 与权威维度 {expected} 不符"),
+                "missing": False, "mismatch": True}
+    return {"expected": expected, "matches": True, "reason": None,
+            "missing": False, "mismatch": False}
+
 
 class TraceError(ValidationError):
     """追溯/审核准备请求非法（页面显示为明确业务错误，不 500）。"""
@@ -881,6 +931,18 @@ class ReviewTraceService:
                 result["input_mismatch"] = True
                 result["reason"] = reason
                 return result
+            unit_info = _unit_check(name, unit)
+            result["expected_unit"] = unit_info["expected"]
+            result["unit_matches"] = unit_info["matches"]
+            if unit_info["mismatch"]:
+                result["input_mismatch"] = True
+                result["unit_mismatch"] = True
+                result["reason"] = unit_info["reason"]
+                return result
+            if unit_info["missing"]:
+                result["unit_missing"] = True
+                result["reason"] = unit_info["reason"]
+                return result
             result["available"] = True
             return result
         if kind in {"mail_html", "mail_text"}:
@@ -908,6 +970,18 @@ class ReviewTraceService:
             if not matched:
                 result["input_mismatch"] = True
                 result["reason"] = reason
+                return result
+            unit_info = _unit_check(name, unit)
+            result["expected_unit"] = unit_info["expected"]
+            result["unit_matches"] = unit_info["matches"]
+            if unit_info["mismatch"]:
+                result["input_mismatch"] = True
+                result["unit_mismatch"] = True
+                result["reason"] = unit_info["reason"]
+                return result
+            if unit_info["missing"]:
+                result["unit_missing"] = True
+                result["reason"] = unit_info["reason"]
                 return result
             result["available"] = True
             return result

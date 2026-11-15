@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -2045,18 +2046,79 @@ class AppService:
                 errors.append(f"{child}: {exc}")
         return removed, errors
 
+    @staticmethod
+    def _path_sha256(path: Path) -> str | None:
+        try:
+            if path.is_file() and not path.is_symlink():
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            return None
+        return None
+
+    def _inventory_entries(
+        self, moved: list[tuple[Path, Path]]
+    ) -> list[dict[str, Any]]:
+        """Describe every moved original/retained path with file hashes."""
+        entries: list[dict[str, Any]] = []
+        for source, target in moved:
+            files: list[dict[str, Any]] = []
+            if target.is_dir() and not target.is_symlink():
+                for retained in sorted(target.rglob("*")):
+                    if retained.is_file() and not retained.is_symlink():
+                        rel = retained.relative_to(target)
+                        original = source / rel
+                        files.append({
+                            "original": str(original),
+                            "retained": str(retained),
+                            "sha256": self._path_sha256(retained),
+                        })
+            elif target.is_file() and not target.is_symlink():
+                files.append({
+                    "original": str(source),
+                    "retained": str(target),
+                    "sha256": self._path_sha256(target),
+                })
+            entries.append({
+                "original": str(source),
+                "retained": str(target),
+                "kind": "dir" if target.is_dir() else "file",
+                "restored": bool(
+                    (source.exists() or source.is_symlink())
+                    and not (target.exists() or target.is_symlink())),
+                "files": files,
+            })
+        return entries
+
+    def _write_recovery_manifest(
+        self, quarantine_root: Path, moved: list[tuple[Path, Path]]
+    ) -> Path:
+        """Persist the complete original→retained inventory inside quarantine."""
+        manifest = {
+            "schema": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "quarantine_root": str(quarantine_root),
+            "entries": self._inventory_entries(moved),
+        }
+        path = quarantine_root / "recovery-manifest.json"
+        temporary = path.with_name("recovery-manifest.json.tmp")
+        temporary.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2,
+                       default=str),
+            encoding="utf-8")
+        os.replace(temporary, path)
+        return path
+
     def _quarantine_tree_children(
         self, root: Path, quarantine_root: Path
     ) -> tuple[int, list[str], list[tuple[Path, Path]]]:
-        """Move every child into a reversible quarantine (no deletion yet).
+        """Move children into quarantine; never hide a moved item.
 
-        Returns moved ``(source, quarantine_path)`` pairs so a failed DB
-        transaction can restore them. Symlinks/path escapes are refused before
-        moving anything. Nothing outside ``root`` is followed.
+        Restoration is owned by the caller so a failed local restore can never
+        cause the caller to discard a quarantine containing originals.
         """
         moved: list[tuple[Path, Path]] = []
         errors: list[str] = []
-        if not root.exists():
+        if not root.exists() and not root.is_symlink():
             return 0, errors, moved
         if root.is_symlink():
             return 0, [f"拒绝清理符号链接目录：{root}"], moved
@@ -2083,29 +2145,70 @@ class AppService:
                 errors.append(f"{child}: {exc}")
                 break
             moved.append((child, target))
-        if errors:
-            # Best-effort immediate restore; the caller also retries.
-            for source, target in reversed(moved):
-                try:
-                    os.replace(target, source)
-                except OSError:
-                    pass
-            return 0, errors, []
-        return len(moved), [], moved
+        return len(moved), errors, moved
 
-    def _restore_quarantine(self, moved: list[tuple[Path, Path]]) -> list[str]:
-        """Restore moved files; never overwrite a concurrent new path."""
-        errors: list[str] = []
+    def _restore_quarantine(
+        self, moved: list[tuple[Path, Path]]
+    ) -> tuple[int, list[str], list[tuple[Path, Path]]]:
+        """Restore moved paths; return restored count, failures, retained pairs.
+
+        A concurrent new source path causes a refusal, not an overwrite. Any
+        failed pair is returned so the caller keeps and manifests the
+        quarantine instead of deleting it.
+        """
+        restored = 0
+        failures: list[str] = []
+        retained: list[tuple[Path, Path]] = []
         for source, target in reversed(moved):
             if source.exists() or source.is_symlink():
-                errors.append(f"恢复目标已存在，拒绝覆盖：{source}")
+                failures.append(f"恢复目标已存在，拒绝覆盖：{source}")
+                retained.append((source, target))
                 continue
             try:
                 source.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(target, source)
+                restored += 1
             except OSError as exc:
-                errors.append(f"{target} -> {source}: {exc}")
-        return errors
+                failures.append(f"{target} -> {source}: {exc}")
+                retained.append((source, target))
+        return restored, failures, retained
+
+    def _raise_clear_failure(
+        self, *, quarantine_root: Path, moved: list[tuple[Path, Path]],
+        safety: Path, exc: Exception, stage: str,
+    ) -> None:
+        """Central failed-clear owner: preserve or restore every moved item."""
+        manifest: Path | None = None
+        manifest_error: str | None = None
+        if quarantine_root.exists():
+            try:
+                manifest = self._write_recovery_manifest(
+                    quarantine_root, moved)
+            except OSError as item_exc:
+                manifest_error = f"{type(item_exc).__name__}: {item_exc}"
+        restored, failures, _retained = self._restore_quarantine(moved)
+        # Rewrite after restoration so restored flags/paths are accurate.
+        if quarantine_root.exists():
+            try:
+                manifest = self._write_recovery_manifest(
+                    quarantine_root, moved)
+            except OSError as item_exc:
+                manifest_error = f"{type(item_exc).__name__}: {item_exc}"
+        if failures:
+            detail = "；".join(failures[:5])
+            raise ValidationError(
+                f"{stage}（{type(exc).__name__}: {exc}）；数据库未改动；"
+                f"{restored} 项已恢复，{len(failures)} 项未恢复或遇到并发冲突，"
+                f"原文件仍保留在可恢复隔离区：{quarantine_root}"
+                + (f"；恢复清单：{manifest}" if manifest else
+                   f"；恢复清单写入失败：{manifest_error or '未知'}")
+                + f"；安全备份：{safety}。请人工核对恢复清单后恢复/保留，"
+                  "不要直接删除该隔离区。") from exc
+        shutil.rmtree(quarantine_root, ignore_errors=True)
+        raise ValidationError(
+            f"{stage}（{type(exc).__name__}: {exc}）；数据库未改动；"
+            f"全部 {restored} 项已检查并恢复到原路径；安全备份：{safety}。"
+        ) from exc
 
     def clear_test_data(
         self,
@@ -2175,7 +2278,7 @@ class AppService:
                     break
             if errors:
                 raise ValidationError(
-                    "文件隔离失败，数据库未改动：" + "；".join(errors[:5]))
+                    "文件隔离失败：" + "；".join(errors[:5]))
             with self.db.transaction() as conn:
                 for table in (
                     "offline_trace_provenance",
@@ -2195,17 +2298,18 @@ class AppService:
                     "mailbox_cursors",
                 ):
                     conn.execute(f"DELETE FROM {table}")
-        except Exception:
-            restore_errors = self._restore_quarantine(moved)
-            if not restore_errors:
-                shutil.rmtree(quarantine_root, ignore_errors=True)
-            if restore_errors:
-                raise ValidationError(
-                    "清空失败且文件恢复冲突；原文件仍保留在 "
-                    f"{quarantine_root}：" + "；".join(restore_errors[:5]))
+        except Exception as exc:
+            self._raise_clear_failure(
+                quarantine_root=quarantine_root, moved=moved,
+                safety=safety, exc=exc,
+                stage="测试数据清空未完成，文件未丢失并已进入恢复流程")
             raise
         # DB transaction committed. The quarantine can now be discarded; if
         # removal fails the paths are still reported, never silently claimed.
+        try:
+            self._write_recovery_manifest(quarantine_root, moved)
+        except OSError:
+            pass
         shutil.rmtree(quarantine_root, ignore_errors=True)
         quarantine_left = quarantine_root if quarantine_root.exists() else None
         self.logger.warning(

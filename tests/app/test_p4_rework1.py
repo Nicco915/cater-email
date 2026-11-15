@@ -860,6 +860,16 @@ def test_allocated_final_price_provenance_has_structured_inputs(
     for item in source["inputs"]:
         assert item.get("source"), item
         assert item.get("value") not in (None, ""), item
+    units = {item.get("name"): item.get("unit")
+             for item in source["inputs"]}
+    assert units["original_unit_price"] == "CURRENCY"
+    assert units["original_line_total"] == "CURRENCY"
+    assert units["qty"] == "UNITS"
+    assert units["net_weight"] == "KG"
+    assert units["total_net"] == "KG"
+    assert units["fee_allocated"] == "CURRENCY"
+    assert units["amended_line_total"] == "CURRENCY"
+    assert units["fee_line_1"] == "CURRENCY"
     # Original and final values remain distinguishable in the record fields.
     fields = {item.get("field"): item.get("value")
               for item in response["provenance"]
@@ -1198,7 +1208,8 @@ def test_clear_test_data_restores_files_when_db_transaction_fails(tmp_path):
                 return False
 
         service.db.transaction = lambda: _BoomTransaction()
-        with pytest.raises(RuntimeError, match="forced DB failure"):
+        from cater.app.errors import ValidationError as AppValidationError
+        with pytest.raises(AppValidationError, match="恢复|恢复流程"):
             service.clear_test_data(actor="tester", confirm=True)
         assert snapshot() == before
         assert service.db.scalar("SELECT COUNT(*) FROM tasks") == tasks_before
@@ -1276,3 +1287,255 @@ def test_clear_test_data_refuses_symlinked_catalog_without_batch(service, config
         assert service.db.scalar("SELECT COUNT(*) FROM tasks") == tasks_before
     finally:
         catalog.unlink()
+
+
+# ---------------------------------------------------------------------------
+# P4-V4-03 — authoritative units, not declared-unit trust
+# ---------------------------------------------------------------------------
+def test_structured_input_units_are_authoritative(tmp_path):
+    service, task = _machine_structured_service(tmp_path)
+    try:
+        original = _provenance_rows(service, task["id"])
+        good = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        source = good["chains"][0]["source"]
+        units = {item["name"]: item["unit"] for item in source["inputs"]}
+        assert units["net_weight_total"] == "KG"
+        assert units["qty"] == "UNITS"
+        assert all(item["unit_matches"] is True for item in source["inputs"])
+        assert good["completeness"]["status"] == "legacy_complete"
+
+        tampered = json.loads(json.dumps(original))
+        for row in tampered:
+            if row.get("field") == "unit_net_weight":
+                for item in (row.get("source_ref") or {}).get("inputs") or []:
+                    if item["name"] == "net_weight_total":
+                        item["unit"] = "WRONG_UNIT"
+        service.tasks.replace_provenance(task["id"], 1, tampered)
+        wrong = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        assert wrong["completeness"]["status"] != "legacy_complete"
+        bad = next(item for item in wrong["chains"][0]["source"]["inputs"]
+                   if item["name"] == "net_weight_total")
+        assert bad["available"] is False
+        assert bad["unit_matches"] is False
+        assert bad["input_mismatch"] is True
+        assert "单位" in (bad["reason"] or "")
+
+        domain = json.loads(json.dumps(original))
+        for row in domain:
+            if row.get("field") == "unit_net_weight":
+                for item in (row.get("source_ref") or {}).get("inputs") or []:
+                    if item["name"] == "qty":
+                        item["unit"] = "KG"
+        service.tasks.replace_provenance(task["id"], 1, domain)
+        wrong_domain = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        assert wrong_domain["completeness"]["status"] != "legacy_complete"
+        bad_qty = next(
+            item for item in wrong_domain["chains"][0]["source"]["inputs"]
+            if item["name"] == "qty")
+        assert bad_qty["input_mismatch"] is True
+
+        # Same wrong unit is visible in both record and cell HTML.
+        with _client(service) as client:
+            record_page = client.get(
+                f"/tasks/{task['id']}/trace"
+                "?record_key=FAKE001&field=unit_net_weight")
+            assert "WRONG_UNIT" in record_page.text or "KG" in record_page.text
+            cell_page = client.get(
+                f"/tasks/{task['id']}/trace"
+                f"?artifact_id={service.tasks.artifacts(task['id'])[0]['id']}"
+                "&cell=N6")
+            assert cell_page.status_code == 200
+            assert "不一致" in cell_page.text or "单位" in cell_page.text
+
+        # Missing unit metadata is not silently complete.
+        missing = json.loads(json.dumps(original))
+        for row in missing:
+            if row.get("field") == "unit_net_weight":
+                for item in (row.get("source_ref") or {}).get("inputs") or []:
+                    if item["name"] == "qty":
+                        item.pop("unit", None)
+        service.tasks.replace_provenance(task["id"], 1, missing)
+        no_unit = service.review_trace.trace_record(
+            task["id"], "FAKE001", "unit_net_weight")
+        assert no_unit["completeness"]["status"] != "legacy_complete"
+        missing_qty = next(
+            item for item in no_unit["chains"][0]["source"]["inputs"]
+            if item["name"] == "qty")
+        assert missing_qty["unit_missing"] is True
+    finally:
+        service.close()
+
+
+def test_clear_quarantine_preserves_originals_when_restore_fails(
+        tmp_path, monkeypatch):
+    import cater.app.application as application_module
+    from cater.app.errors import ValidationError
+
+    service, task = _legacy_service(tmp_path)
+    try:
+        runtime = Path(service.config.paths.runtime_dir)
+        tasks_root = Path(service.config.tasks_dir)
+        # Add a second top-level child so the second move can fail after the
+        # first task directory has already moved.
+        extra = tasks_root / "extra-original.txt"
+        extra.write_text("extra-original", encoding="utf-8")
+        task_dir = tasks_root / str(task["id"])
+        before_task_bytes = {
+            str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in task_dir.rglob("*") if p.is_file()
+        }
+        db_before = service.db.scalar("SELECT COUNT(*) FROM tasks")
+        real_replace = application_module.os.replace
+        moves = {"count": 0}
+
+        def flaky_replace(source, target):
+            src = Path(source)
+            dst = Path(target)
+            if ".clear-quarantine-" in str(dst) and dst.name not in {
+                    "recovery-manifest.json"}:
+                moves["count"] += 1
+                if moves["count"] == 2:
+                    raise OSError("synthetic second move failure")
+            if ".clear-quarantine-" in str(src) \
+                    and not src.name.startswith("recovery-manifest"):
+                raise OSError("synthetic restore failure")
+            return real_replace(source, target)
+
+        monkeypatch.setattr(application_module.os, "replace", flaky_replace)
+        with pytest.raises(ValidationError) as caught:
+            service.clear_test_data(actor="tester", confirm=True)
+        message = str(caught.value)
+        assert "隔离区" in message or "恢复" in message
+        assert "数据库未改动" in message
+        assert service.db.scalar("SELECT COUNT(*) FROM tasks") == db_before
+        quarantine_dirs = list(runtime.glob(".clear-quarantine-*"))
+        assert quarantine_dirs, "quarantine containing originals was removed"
+        quarantine = quarantine_dirs[0]
+        manifest_path = quarantine / "recovery-manifest.json"
+        assert manifest_path.is_file()
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        retained = [
+            entry for entry in manifest["entries"]
+            if entry.get("restored") is False
+        ]
+        assert retained, manifest
+        # Every retained file still exists in quarantine with its hash.
+        retained_files = [
+            item for entry in retained for item in entry.get("files") or []
+        ]
+        assert retained_files
+        for item in retained_files:
+            assert Path(item["retained"]).is_file()
+            assert hashlib.sha256(
+                Path(item["retained"]).read_bytes()).hexdigest() == item["sha256"]
+        # The task directory is either restored byte-identically or retained
+        # in quarantine; no original was silently discarded.
+        restored_files = {
+            str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in task_dir.rglob("*") if p.is_file()
+        } if task_dir.exists() else {}
+        retained_names = {
+            Path(item["original"]).name for item in retained_files
+        }
+        for path, digest in before_task_bytes.items():
+            if path in restored_files:
+                assert restored_files[path] == digest
+            else:
+                assert Path(path).name in retained_names
+    finally:
+        service.close()
+
+
+def test_clear_quarantine_restores_after_later_root_move_failure(
+        tmp_path, monkeypatch):
+    import cater.app.application as application_module
+    from cater.app.errors import ValidationError
+
+    service, task = _legacy_service(tmp_path)
+    try:
+        runtime = Path(service.config.paths.runtime_dir)
+        tasks_root = Path(service.config.tasks_dir)
+        mail_root = Path(service.config.mail_dir)
+        mail_root.mkdir(parents=True, exist_ok=True)
+        (mail_root / "mail-original.txt").write_text(
+            "mail-original", encoding="utf-8")
+        task_dir = tasks_root / str(task["id"])
+        before = {
+            str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in task_dir.rglob("*") if p.is_file()
+        }
+        db_before = service.db.scalar("SELECT COUNT(*) FROM tasks")
+        real_replace = application_module.os.replace
+
+        def fail_mail_move(source, target):
+            if "/mail/" in str(target) and ".clear-quarantine-" in str(target):
+                raise OSError("synthetic later-root move failure")
+            return real_replace(source, target)
+
+        monkeypatch.setattr(application_module.os, "replace", fail_mail_move)
+        with pytest.raises(ValidationError) as caught:
+            service.clear_test_data(actor="tester", confirm=True)
+        assert "数据库未改动" in str(caught.value)
+        assert service.db.scalar("SELECT COUNT(*) FROM tasks") == db_before
+        after = {
+            str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in task_dir.rglob("*") if p.is_file()
+        }
+        assert after == before
+        assert (mail_root / "mail-original.txt").is_file()
+        assert not list(runtime.glob(".clear-quarantine-*"))
+    finally:
+        service.close()
+
+
+def test_clear_quarantine_does_not_overwrite_concurrent_source(
+        tmp_path, monkeypatch):
+    import cater.app.application as application_module
+    from cater.app.errors import ValidationError
+
+    service, task = _legacy_service(tmp_path)
+    try:
+        runtime = Path(service.config.paths.runtime_dir)
+        tasks_root = Path(service.config.tasks_dir)
+        extra = tasks_root / "extra-original.txt"
+        extra.write_text("extra-original", encoding="utf-8")
+        task_dir = tasks_root / str(task["id"])
+        sentinel = "concurrent-new-original"
+        real_replace = application_module.os.replace
+        moves = {"count": 0}
+
+        def conflict_replace(source, target):
+            src = Path(source)
+            dst = Path(target)
+            if ".clear-quarantine-" in str(dst) and dst.name != \
+                    "recovery-manifest.json":
+                moves["count"] += 1
+                if moves["count"] == 2:
+                    # Simulate a concurrent creator taking the original path
+                    # before restore; the quarantine must not overwrite it.
+                    task_dir.mkdir(parents=True, exist_ok=True)
+                    (task_dir / "new.txt").write_text(
+                        sentinel, encoding="utf-8")
+                    raise OSError("synthetic second move failure")
+            if ".clear-quarantine-" in str(src) and not src.name.startswith(
+                    "recovery-manifest"):
+                raise OSError("synthetic restore failure")
+            return real_replace(source, target)
+
+        monkeypatch.setattr(application_module.os, "replace", conflict_replace)
+        with pytest.raises(ValidationError) as caught:
+            service.clear_test_data(actor="tester", confirm=True)
+        assert "隔离区" in str(caught.value)
+        assert (task_dir / "new.txt").read_text(encoding="utf-8") == sentinel
+        quarantine_dirs = list(runtime.glob(".clear-quarantine-*"))
+        assert quarantine_dirs
+        manifest = json.loads(
+            (quarantine_dirs[0] / "recovery-manifest.json").read_text(
+                encoding="utf-8"))
+        assert any(entry.get("restored") is False
+                   for entry in manifest["entries"])
+    finally:
+        service.close()
