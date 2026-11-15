@@ -446,7 +446,8 @@ def test_review_adoption_preview_uses_real_mapping_executor(
 # ---------------------------------------------------------------------------
 # F2 — explicit offline-run trace registration (unreleased, separate catalog)
 # ---------------------------------------------------------------------------
-def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
+def test_offline_run_registration_and_trace(service_factory, config, tmp_path,
+                                             monkeypatch):
     provider = FakeModelProvider(lambda request: _proposal_payload(request))
     service = service_factory(config, model_provider=provider)
     _set_mode(service, "assisted")
@@ -541,22 +542,23 @@ def test_offline_run_registration_and_trace(service_factory, config, tmp_path):
     assert "trace_registration" not in plain
     assert len(service.offline_trace.list_runs(task_id, 1)) == 1
 
-    # A failed run is still registered honestly (no artifacts). The core
-    # failure injection is an internal subclass for negative coverage, not a
-    # public constructor/factory authority.
-    class _FailingRunner(BatchOfflineRunner):
-        def _engine_process_job(self):
-            def _fail(_request):
-                raise RuntimeError("synthetic browser-flow failure")
-            return _fail
+    # A failed run is still registered honestly (no artifacts). This negative
+    # test monkeypatches the real engine only inside the test; it is not a
+    # public runner/constructor/factory authority path.
+    from cater.app.engine import CoreProcessEngine
 
-    failed_runner = _FailingRunner(config)
-    try:
-        failed_report = failed_runner.run_task(
-            task_id, tmp_path / "offline-failed", actor="tester",
-            register_trace=True)
-    finally:
-        failed_runner.close()
+    def _fail_core(_self, _request):
+        raise RuntimeError("synthetic browser-flow failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(CoreProcessEngine, "process_job", _fail_core)
+        failed_runner = BatchOfflineRunner(config)
+        try:
+            failed_report = failed_runner.run_task(
+                task_id, tmp_path / "offline-failed", actor="tester",
+                register_trace=True)
+        finally:
+            failed_runner.close()
     assert failed_report["status"] == "failed"
     failed_run = service.offline_trace.get_run(
         failed_report["trace_registration"]["run_id"],

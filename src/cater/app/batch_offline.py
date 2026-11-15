@@ -420,7 +420,12 @@ class BatchOfflineRunner:
         # 4) 核心转换（仅此一步会写业务产物，且只写本次独占目录）。
         response: dict[str, Any] | None = None
         try:
-            response_raw = self._engine_process_job()(request)
+            # Registration must be bound to the real configured core, not an
+            # overridable runner hook; non-register tests retain the injectable
+            # compatibility callback.
+            processor = (CoreProcessEngine().process_job
+                         if register_trace else self._engine_process_job())
+            response_raw = processor(request)
             response = validate_core_response(response_raw, output_dir=out_dir)
             report["status"] = str(response["status"])
             report["kind"] = str(response["kind"])
