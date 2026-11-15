@@ -235,3 +235,6 @@ fresh follow-up task_2bb8b1490c55（parent原audit，deps返工2+toolv3）/ctx_0
 msg_7e7b08d703c9交付e72da39/fullgate6PASS/3FAIL/69of74/exit1。协调者读全report+manifest+probes，diagnostic定向复跑V4-02/07/08三项及五false全复现，证据ignored p4-948f86f-coordinator-v4；srcfreeze948f86f无绑定错误。v3 coverage最小修正26/26自检再次通过，ONLY审计资产e72da39→mainfcef374，P4业务代码未集成（src/tests/docs无变化），P5blocked。
 
 fresh rework3 task_1169dd531cda（parent原P4，deps返工2+v4）/ctx_f6f90c4afdc2，SAME原DeepSeek term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d/tree948f86f，tasks/p4-review3.md要求authority设计先ask/endturn，三项全修并保留真实正例；持续OS恢复失败的原字节须保留quarantine并报路径，不能删。manualinjectedfalse，当前协议/task/v4report appendix写ignored p4-review3-current-task.md，短提示accepted/request79e991a7-2a4e-49a6-a315-c54b7fdcdc33。独审旧task完成保留，不复用IDs/启动新Run或协调者。等待Orca消息。
+
+
+msg_8eb741729019为返工3authority设计问题（独立unit/quarantine0e36d25，authority未改）。协调者查既有process_job构造器调用后reply msg_cb8414ce4a74：批准run_task真实core→局部封闭registrar方向，不设新registrycapmap/普通richfactshelper；保留默认非register回调兼容，register+callback则必须pre-output/pre-catalog真实拒绝+零调用。任务/当前ignored文件已附精确回复，sameTask/Dispatch继续，无新角色/权限变化；独审与P5gate仍在。

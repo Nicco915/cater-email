@@ -166,6 +166,15 @@
     "spec": "tasks/p4-review3.md",
     "authority_design_checkpoint_required": true,
     "prompt_request": "79e991a7-2a4e-49a6-a315-c54b7fdcdc33",
-    "prompt_accepted": true
+    "prompt_accepted": true,
+    "authority_design_checkpoint": {
+      "question": "msg_8eb741729019",
+      "reply": "msg_cb8414ce4a74",
+      "direction_accepted": true,
+      "code_accepted": false,
+      "design": "actual runner core execution followed by local nonescaping registrar; no freely minted registry/session/factory",
+      "compatibility": "retain default non-register callback; reject callback with register_trace before output/catalog and zero calls",
+      "independent_checkpoint": "0e36d25"
+    }
   }
 }
