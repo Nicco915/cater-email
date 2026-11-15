@@ -1442,3 +1442,71 @@ def test_clear_quarantine_does_not_overwrite_concurrent_source(
                    for entry in manifest["entries"])
     finally:
         service.close()
+
+
+def test_same_key_changed_truth_is_refused(service_factory, config, tmp_path,
+                                           monkeypatch):
+    """Component-level truth-conflict test; no public capability is used."""
+    provider = FakeModelProvider(lambda request: _proposal_payload(request))
+    service = service_factory(config, model_provider=provider)
+    _set_mode(service, "assisted")
+    batch_id, plan, key = _batch(service)
+    service.model_jobs.route_candidate(
+        batch_id=batch_id, candidate_key=key, actor="tester")
+    service.model_jobs.pump(owner="worker")
+    proposal = _proposal_for(service, batch_id, key)
+    service.mapping_confirm.stage_proposal(
+        proposal["proposal_id"], batch_id=batch_id, plan_id=plan["id"],
+        candidate_key=key, actor="tester", reason="same-key test")
+    outcome = service.batches.confirm_and_create(
+        batch_id, plan_id=plan["id"],
+        fingerprint=plan["source_fingerprint"], selected=[key],
+        exclusions={}, actor="tester",
+        staged_proposals={key: proposal["proposal_id"]})
+    task_id = outcome["tasks"][0]["task_id"]
+    BatchDestinationService(
+        service.db, service.references, service.tasks, service.logger
+    ).confirm_destinations(
+        batch_id, plan_id=plan["id"],
+        updates=[{"task_id": task_id, "country": "FRA",
+                  "expected_revision": 0}],
+        actor="tester", reason="same-key destination",
+        expected_reference_version=service.references.reference_version())
+
+    import cater.app.batch_offline as batch_module
+    from cater.app.engine import CoreProcessEngine
+
+    fixed = "2026-11-15T00:00:00Z"
+    out_dir = tmp_path / "same-key-output"
+    monkeypatch.setattr(batch_module, "utc_now", lambda: fixed)
+    first_runner = BatchOfflineRunner(config)
+    try:
+        first_runner.run_task(task_id, out_dir, actor="tester",
+                              register_trace=True)
+        first_run_id = first_runner.trace_registry.list_runs(
+            task_id, 1)[0]["id"]
+    finally:
+        first_runner.close()
+    rows = service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs")
+    original = CoreProcessEngine.process_job
+
+    def changed_core(engine_self, request):
+        response = original(engine_self, request)
+        response["provenance"][0]["value"] = "888888"
+        return response
+
+    second_runner = BatchOfflineRunner(config)
+    monkeypatch.setattr(second_runner, "_prepare_output_dir",
+                        lambda _raw, _snap: out_dir)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(CoreProcessEngine, "process_job", changed_core)
+            with pytest.raises(OfflineTraceError):
+                second_runner.run_task(task_id, out_dir, actor="tester",
+                                       register_trace=True)
+    finally:
+        second_runner.close()
+    assert service.db.scalar("SELECT COUNT(*) FROM offline_trace_runs") == rows
+    assert service.offline_trace.get_run(
+        first_run_id, task_id=task_id, version=1)["integrity_ok"] is True
+    service.close()
