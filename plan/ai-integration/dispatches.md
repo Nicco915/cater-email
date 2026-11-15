@@ -221,3 +221,10 @@ v2复审启动后screenef246a41-d3a4-4eb6-aeea-e00b16d22003证明读取actual870
 msg_ddcb3448a91d交付tool-only61e0a80/a29f157/1aa83a2；协调者读runner/judge/selfcheck+report，独立临时fixture复跑26/26/exit0，证据ignored p4-audit-tool-v3-coordinator-selfcheck，未跑moving candidate。审核后精确cherry-pick独审历史/工具6commits，仅reviews/p4-independent变更，source1aa83a2资产与main完全相同；main29fea97，映射p4-audit-integration.json。P4业务代码未合入，P3accepted不变，P5blocked，无push。
 
 随后用户指定check收到实施task_198b9059cf9a/ctx_911c9f6c5df1提交权限：exactscreen核对10个owned文件、diff--checkclean后allowonce，receipt26c3e9cf-cd67-4f68-8193-fbcd89eba482。未执行生产清理/未验收业务。工具worker已正式完成且保留，下一冻结候选再明确fresh复审任务。等待Orca唤醒。
+
+
+## 2026-11-15 返工2交付与独立v4
+
+msg_7ac66d015dd8交付afef09e+948f86f，原树clean/无push。协调者读完整report和productiondiff；旧V2仍7PASS/2FAIL，不因作者说stale而接受；tasks/p4-final-audit-v4.md要求以版本化证据核对count/preflight断言变化，保留原fail历史。新session/dataclass/factory与中途cleanup恢复失败为重点独立复核路径。
+
+fresh follow-up task_2bb8b1490c55（parent原audit，deps返工2+toolv3）/ctx_01a836596164复用idle原审计term_26b90619-222f-44e7-b359-b1d6ec55c423/树1aa83a2，只读actual948f86f27aeef9656db12ec128283d811ca0e7fa。manual return-preamble/injectedfalse；完整协议/task/最新约束/authorclaims appendix写ignored p4-final-audit-v4-current-task.md，短提示acceptedc41f097a-bc5b-40fd-b863-6731b7e891c3。全回执ignored runtime/ai-orchestration/p4-final-audit-v4-dispatch-receipt.json。无新Run/协调者/terminal，P5blocked，等待Orca。

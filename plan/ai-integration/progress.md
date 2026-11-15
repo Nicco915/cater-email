@@ -10,7 +10,7 @@
 |P2 DeepSeek|E.4后续修复已验收集成|source6704871→main2e51699；独立主树1190 passed/3 skipped，公开8/8 PASS；Task已完成，精确终端已关闭/ptyKilled=true，见p2-review.md|
 |P3 DeepSeek|离线阶段已验收集成|source ba8088b→main7f9b22a；主树1301 passed/3 skipped，真实provider仍Gate A，见p3-review.md|
 |P3独立审核 DeepSeek|v5已验收集成|source cb8db66→main1e8473a；实际main11/11业务+117矩阵PASS；历史2925cef发现保留；两worker已关闭ptyKilled=true|
-|P4 DeepSeek|8705e35独审v2失败，返工2+工具补强并行，未集成|audit924a61d/d2bac21:5PASS/4FAIL，六项协调者复现；实施task_198b9059cf9a/ctx_911c9f6c5df1继续；独立v3工具26/26自检验收，历史审计资产ONLY已集成至29fea97|
+|P4 DeepSeek|返工2 source948f86f已交付，独立v4已派，业务未验收/集成|task_2bb8b1490c55/ctx_01a836596164只读948f86f，严格v3完整gate与新factory/cleanup反例；工具和历史证据ONLY已集成|
 |E 独立评测|E.4审核工具已验收集成，业务缺陷复测待修复|主树bda6e4c；环境哨兵+16项判定矩阵在主树通过；原报告NEG-2发现保留，待P2修复后跑完整8例，不能称全门禁通过|
 |P5 DeepSeek|明确blocked，未启动|task_f97cb6249b87等待P4返工/独审/协调者验收，不以原P4 completed越门禁|
 

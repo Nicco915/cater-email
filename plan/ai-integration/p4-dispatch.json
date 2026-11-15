@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "candidate8705e35 failed independent v2; rework2 and independent tool hardening dispatched",
+  "status": "rework2 candidate948f86f delivered; independent strict-v3 final audit v4 dispatched; business not accepted/integrated",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -101,7 +101,13 @@
     "base": "8705e35",
     "spec": "tasks/p4-review2.md",
     "prompt_request": "0d9f52f6-fc05-417c-8978-c6e88998eb3b",
-    "prompt_accepted": true
+    "prompt_accepted": true,
+    "source_commits": [
+      "afef09e60e8b25fc4f56e5047c6fc3644bd1da7b",
+      "948f86f27aeef9656db12ec128283d811ca0e7fa"
+    ],
+    "worker_done_message": "msg_7ac66d015dd8",
+    "source_end": "948f86f27aeef9656db12ec128283d811ca0e7fa"
   },
   "audit_tool_v3": {
     "task": "task_e8d626ac48b0",
@@ -126,5 +132,14 @@
     },
     "main_end": "29fea97520354e9bc24194dc04282c607323b9e1",
     "integration_map": "p4-audit-integration.json"
+  },
+  "final_audit_v4": {
+    "task": "task_2bb8b1490c55",
+    "dispatch": "ctx_01a836596164",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "candidate": "948f86f27aeef9656db12ec128283d811ca0e7fa",
+    "spec": "tasks/p4-final-audit-v4.md",
+    "prompt_request": "c41f097a-bc5b-40fd-b863-6731b7e891c3",
+    "prompt_accepted": true
   }
 }

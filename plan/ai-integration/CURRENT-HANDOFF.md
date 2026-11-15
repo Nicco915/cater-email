@@ -18,15 +18,13 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 ## P4最新审核状态（2026-11-15）
 
-P4始终未验收/未集成。原86738bb独审513b1db失败历史完整保留。返工source1115ba3/809ec14/e9b5589/696eb6a/3ac6d87/8705e35后，独立v2 task_20177037e4b4/ctx_52abf092ff22已正式worker_done（msg_1c52e0afb5ee），audit source924a61d+d2bac21，严格5PASS/4FAIL/exit1；用户手动allow once后已提交，当前没有遗留权限菜单。协调者复跑4失败组，六项问题全复现，exact8705e35 clean/bindingstable，证据ignored runtime/ai-orchestration/p4-8705e35-coordinator-v2/。完整p4-review.md；v1/v2审计报告和源commits保留。
+P4业务未验收/未集成。原86738bb→独审513b1db失败；返工8705e35→独审924a61d/d2bac21严格5PASS/4FAIL（六项协调者复现）历史全保留。独立v3工具source61e0a80/a29f157/1aa83a2已验收，协调者26/26子进程自检PASS；ONLY审计工具/历史证据已合main至29fea97（计划记录3881b10），src/tests仍acceptedP3。精确source/main映射p4-audit-integration.json。
 
-六项剩余：结构化输入错值仍complete、mail输入未解析、record UI不展开inputs、当前模板变化误判历史untrusted、rich _begin_execution可伪造verified run、clear_test_data先删文件再FK失败导致不一致。真实mapped public E2E/默认vs显式UNRELEASED catalog/hold/outbox及原多项防线已通过，不能覆盖这六项失败。
+第二轮实施返工task_198b9059cf9a/ctx_911c9f6c5df1已worker_done（msg_7ac66d015dd8），sourceafef09e+948f86f，exact948f86f27aeef9656db12ec128283d811ca0e7fa，原cater-ai-p4 tree clean，term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d保持idle/候选冻结。报告47targeted、700app/7+14config、386core/1missingfixture、10browser截图；旧V2门禁7PASS/2FAIL声称是测试数/授权clear preflight断言变动。尚未接受该解释，必须独立验证，不自动豁免fail。
 
-当前实施DeepSeek继续返工，独立工具任务已完成，均复用原终端/树（无新协调者/Run/terminal）：
-- 实施返工2 task_198b9059cf9a / ctx_911c9f6c5df1，term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d，/Users/nz/orca/workspaces/cater/cater-ai-p4，base8705e35，任务书tasks/p4-review2.md。全部六项必须修；不能靠扩大清理权限删除不可变batch历史绕FK；来源真实值、runner-owned capability、双UI输入和历史模板语义均需验证。当前ignored文件p4-review2-current-task.md含fresh preamble/旧约束/独审报告。
-- 独立审计工具补强 task_e8d626ac48b0 / ctx_62313dafca35已worker_done（msg_ddcb3448a91d）：source61e0a80/a29f157/1aa83a2，原审计tree/term_26b90619-222f-44e7-b359-b1d6ec55c423保留idle。协调者代码复核+临时合成git26子进程自检26/26PASS/exit0，v3工具可靠性通过；历史v1/v2失败报告与v3工具ONLY已集成main至29fea97，精确6commit映射p4-audit-integration.json。全部变更只在reviews/p4-independent，P4业务src/tests仍未集成。新候选须另行分配v3固定manifest/probes独立门禁，工具自检不构成业务验收。
+当前独立v4 task_2bb8b1490c55 / ctx_01a836596164，在SAME独审term_26b90619-222f-44e7-b359-b1d6ec55c423、/Users/nz/orca/workspaces/cater/cater-ai-p4-audit（HEAD1aa83a2）执行；readonly目标实施948f86f。任务书tasks/p4-final-audit-v4.md要求accepted严格v3完整固定manifest/check/case、真实新行为/完整browser public E2E与全旧防线；重点新session/dataclass/convenience factory能否继续伪造运行、cleanup中途move+restore失败是否丢文件，不以旧factory消失/TypeError当真拒绝。明确授权批次clear预检零文件变动拒绝，非批次支持路径须失败可恢复；不得删不可变历史绕FK。完整fresh protocol/task/rework2+作者claims appendix在ignored p4-final-audit-v4-current-task.md，短提示accepted。无新Run/协调者/terminal，不复用已完成IDs。
 
-两短提示均accepted；DSH不支持turn_started观测，不重复提示。后续新候选冻结后再独立复审，工具完成≠P4验收。P5 task_f97cb6249b87仍明确blocked。用户已再次提醒routine提交权限由协调者核对owned文件后allow once，不能改全局权限。GateA/B/C和P3 accepted1301/3证据不变。派发后等Orca唤醒，不poll/watch/sleep。
+P5 task_f97cb6249b87仍blocked。GateA/B/C和P3 accepted1301/3/11+117/P2 8证据不变。routine提交权限由协调者核对owned范围后allow once，不改全局权限；主树无push。派发后等Orca唤醒，不poll/watch/sleep。
 
 ## 已完成worker与保留资源
 
