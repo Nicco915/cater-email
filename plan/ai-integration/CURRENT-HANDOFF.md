@@ -18,13 +18,15 @@ P2修复source6704871→main2e51699已验收。P3离线业务sourceba8088b（15c
 
 ## P4最新审核状态（2026-11-15）
 
-P4业务仍未验收/集成。历史86738bb独审513b1db失败、8705e35独审924a61d/d2bac21失败、948f86f独审v4失败全部保留。最新msg_7e7b08d703c9正式交付audite72da39：严格9probes/74checks，6PASS/3FAIL/69true/exit1。三阻断：session+dataclass/factory仍可伪造运行+same-token早返、quarantine中途move/restore失败删除原件、WRONG_UNIT仍complete。协调者定向复跑3组，五个false完全复现且binding稳定，ignored runtime/ai-orchestration/p4-948f86f-coordinator-v4/。旧测试数/preflight断言已独立调和，不是本轮失败原因。
+P4业务未验收/未集成。86738bb/8705e35/948f86f各轮失败证据全保留；最新v4 sourcee72da39已归档mainfcef374（仅reviews/tool，非P4runtime），严格6PASS/3FAIL/69of74，三阻断协调者复现。主树src/tests/docs业务仍acceptedP3，P4业务全部在原实施树；无push。v3工具及coverage最小修正均26/26子进程自检复核通过，精确映射p4-audit-integration.json。
 
-ONLY历史审计/tool资产已归档main至fcef374（sourcee72da39）；最小v3 coverage修正复核+26/26子进程自检PASS，精确映射p4-audit-integration.json。src/tests/docs业务仍acceptedP3，P4代码全部在cater-ai-p4原树，没有push。全部source提交/工作树保存。
+第三轮返工task_1169dd531cda/ctx_f6f90c4afdc2已worker_done（msg_b4496bfb24ac）：source0e36d25/7402545/f391bbc/6678546/94f4aef/aca92a7，exactaca92a777ee9ecca4de3923805d2012419b84d66，原cater-ai-p4 treeclean，原author term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d保持idle/候选冻结。报告52targeted、705app/7+14config、386core/1missingfixture、9browser截图；尚未验收。
 
-当前第三轮DeepSeek返工 task_1169dd531cda / ctx_f6f90c4afdc2，SAME term_c91a9357-c842-4d3d-bead-ddb4f4cbff1d、/Users/nz/orca/workspaces/cater/cater-ai-p4、base948f86f27aeef9656db12ec128283d811ca0e7fa。任务书tasks/p4-review3.md；fresh协议/任务/committed v4报告在ignored p4-review3-current-task.md，短提示accepted。IMPORTANT：authority设计checkpoint已收到msg_8eb741729019并reply msg_cb8414ce4a74通过方向：真实run_task内可信core执行后的nonescaping局部registrar闭包，不采用另一registry session/capability map/普通richfactsfactory。保留默认非register的process_job注入兼容，但register_trace+callback须输出/catalog前拒绝且零调用；具体约束tasks/p4-review3.md末尾。可继续同任务实施，仍非代码验收。unit/quarantine独立checkpoint0e36d25尚待独审。Quarantine持续恢复失败可保留完整原字节+恢复manifest/明确路径并如实失败，不能丢清单删隔离区；未来独审应区分暂可恢复与被强制永远失败的保留路径。单位需可验证typed权威，错误/不可证不能complete。全部旧E2E/安全/输出/hold/outbox/mail约束不变。
+设计checkpoint msg_8eb741729019→replymsg_cb8414ce4a74已批准实际run_task可信core执行后的局部不逃逸registrar，不准另一session/capability/factory；默认非register callback兼容，register+callback须pre-output/catalog拒绝+零calls。实现source已读，仍须独审新普通API。旧V4-07/08导入已删除_RunnerExecution无法运行不能作PASS。Quarantine持续restore失败允许原字节完整保留于有准确manifest/明确恢复位置的隔离区并如实失败， transient路径须原位恢复；原v4真实数据丢失事实不改写。
 
-独审term_26b90619-222f-44e7-b359-b1d6ec55c423/tree cater-ai-p4-audit（HEAD e72da39）已正式完成/保留idle，新候选再独立派gate。P5 task_f97cb6249b87仍blocked；GateA/B/C/P3accepted1301/3及11+117/P2 8保持。routineowned提交权限核对后allow once，不改全局许可。无新Run/协调者/terminal/reset；派发后等Orca唤醒，不poll/watch/sleep。
+当前独立finalv5 task_cdf4602bd7ea / ctx_16e9e6006bee，在SAME审计term_26b90619-222f-44e7-b359-b1d6ec55c423、/Users/nz/orca/workspaces/cater/cater-ai-p4-audit（HEAD e72da39）执行，只读目标实际aca92a7。任务书tasks/p4-final-audit-v5.md要求accepted严格v3完整固定manifest/check/case，保留全部既有74check义务并版本化新API/回调拒绝/真实性/restore-or-retain协议反例；真实公共E2E与两UI/browser/DB/files/digests必须实际观察，不能因旧签名异常跳过。最新freshprotocol/task/rework3design+authorclaim appendix在ignored p4-final-audit-v5-current-task.md，短提示accepted。无新Run/协调者/terminal，不复用completedIDs。
+
+P5 task_f97cb6249b87仍blocked；GateA/B/C和P3 accepted1301/3、11+117/P2 8不变。routineowned提交权限核对后allow once，不改全局许可。派发后等Orca唤醒，不poll/watch/sleep。
 
 ## 已完成worker与保留资源
 

@@ -18,7 +18,7 @@
   "prompt_request": "5ef26ca9-51bd-427f-bbc8-961164b53a52",
   "prompt_accepted": true,
   "prompt_observation": "unsupported",
-  "status": "candidate948f86f rejected by independent v4; original-tree rework3 dispatched with authority design checkpoint",
+  "status": "rework3 candidateaca92a7 delivered; independent finalv5 dispatched; business unaccepted/unintegrated",
   "independent_audit": {
     "task": "task_b191a6ad094b",
     "dispatch": "ctx_3fd0e3e087d3",
@@ -175,6 +175,25 @@
       "design": "actual runner core execution followed by local nonescaping registrar; no freely minted registry/session/factory",
       "compatibility": "retain default non-register callback; reject callback with register_trace before output/catalog and zero calls",
       "independent_checkpoint": "0e36d25"
-    }
+    },
+    "source_end": "aca92a777ee9ecca4de3923805d2012419b84d66",
+    "source_commits": [
+      "0e36d25",
+      "7402545",
+      "f391bbc",
+      "6678546",
+      "94f4aef",
+      "aca92a7"
+    ],
+    "worker_done_message": "msg_b4496bfb24ac"
+  },
+  "final_audit_v5": {
+    "task": "task_cdf4602bd7ea",
+    "dispatch": "ctx_16e9e6006bee",
+    "terminal": "term_26b90619-222f-44e7-b359-b1d6ec55c423",
+    "candidate": "aca92a777ee9ecca4de3923805d2012419b84d66",
+    "spec": "tasks/p4-final-audit-v5.md",
+    "prompt_request": "aa7034a5-82d0-484b-8532-8b036e958e8c",
+    "prompt_accepted": true
   }
 }

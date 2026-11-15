@@ -238,3 +238,10 @@ fresh rework3 task_1169dd531cda（parent原P4，deps返工2+v4）/ctx_f6f90c4afd
 
 
 msg_8eb741729019为返工3authority设计问题（独立unit/quarantine0e36d25，authority未改）。协调者查既有process_job构造器调用后reply msg_cb8414ce4a74：批准run_task真实core→局部封闭registrar方向，不设新registrycapmap/普通richfactshelper；保留默认非register回调兼容，register+callback则必须pre-output/pre-catalog真实拒绝+零调用。任务/当前ignored文件已附精确回复，sameTask/Dispatch继续，无新角色/权限变化；独审与P5gate仍在。
+
+
+## 2026-11-15 返工3交付与finalv5
+
+msg_b4496bfb24ac交付0e36d25/7402545/f391bbc/6678546/94f4aef/aca92a7，原树clean，报告52targeted/705app7skip+14config/386core1missingfixture/9browser。协调者完整report和runner局部闭包/recovery实现已读，未验收；旧V4导入_RunnerExecution异常需独立新义务/反例，不作安全通过。
+
+fresh task_cdf4602bd7ea（parent原audit，deps返工3+v4）/ctx_16e9e6006bee复用SAME审计term_26b90619-222f-44e7-b359-b1d6ec55c423/treee72da39，只读actualaca92a777ee9ecca4de3923805d2012419b84d66。tasks/p4-final-audit-v5.md要求完整strictv3固定coverage、保留74义务、公开新接口真实refusal+zero effects/完整E2E、持久恢复拒绝下原字节完整retainedmanifest与瞬时原位恢复区别。manualreturnpreamble/injectedfalse，新协议/task/最新约束/claims appendix在ignored p4-final-audit-v5-current-task.md，短提示acceptedaa7034a5-82d0-484b-8532-8b036e958e8c。无新Run/协调者/terminal/权限变化，P5blocked，等Orca回报。
