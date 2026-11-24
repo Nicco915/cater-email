@@ -133,6 +133,14 @@ _KIT_ALIASES = {
 ALLOCATED_FINAL_POLICY = "kit_allocated_final_v1"
 ALLOCATED_FINAL_POLICY_VERSION = 1
 
+# 只读证据块发射的报告级精确阻断集合：仅当全局 blocking 集合非空且只含
+# 既有票面金额两码时才透出证据块；箱单/BL/身份等任何其它阻断并存时不发射，
+# 避免两页一致票面差额被误读为「唯一待办」（状态/阻断/产物语义一律不变）。
+_BASELINE_EVIDENCE_BLOCKING_CODES = frozenset({
+    "INVOICE_AMOUNT_TOTAL_MISMATCH",
+    "ALLOCATED_FINAL_INSUFFICIENT",
+})
+
 # 发票明细语义字段（主表头行 + 次表头行）
 _INVOICE_FIELDS = ["kit_no", "hs_code_titled", "coo", "part_code",
                    "qty_per_set", "sets", "qty", "unit_price",
@@ -165,6 +173,217 @@ RULE_KIT_FACT = "KIT_CONFIRMED_FACT"
 RULE_KIT_ALLOCATED_FINAL = "KIT_ALLOCATED_FINAL"
 RULE_KIT_ALLOCATED_FEE_ONCE = "KIT_ALLOCATED_FEE_ONCE"
 RULE_KIT_ALLOCATED_FINAL_TOTAL = "KIT_ALLOCATED_FINAL_TOTAL"
+
+# 双发票页来源角色绑定（A2：kit_dual_invoice_allocated_final_v1）：
+# 价格页采用 kit_allocated_final_v1 最终申报价口径（O/P 列），申报要素页
+# 只提供 spec（申报要素），费用只计一次。绑定由 app SourceReviewService
+# 登记进不可变 plan 版本并随确认快照进入执行期；app（confirmed_input）与
+# core（api._validate_confirmed_input）两端用下方共享纯函数做完全一致的
+# fail-closed 结构/绑定校验（各自按对应异常类型失败），本模块解析期再
+# 独立复核一次（含实际资产哈希与跨页逐行最终价护栏）。
+INVOICE_SOURCE_ROLES_MODE = "kit_dual_invoice_allocated_final_v1"
+INVOICE_SOURCE_ROLES_POLICY = ALLOCATED_FINAL_POLICY
+INVOICE_SOURCE_ROLES_DECLARATION_FIELDS = ["spec"]
+# Grok v2 残余 #1 闭合：服务层/三端共享校验只接受用户逐票确认模式，
+# historical_simulation 在角色绑定层一律非法（历史模拟只允许于 BL 残留
+# 审查与目的国确认，绝不能用来登记「哪张是价格页」）。
+INVOICE_SOURCE_ROLES_DECISION_MODES = frozenset({"user_confirmed"})
+_SOURCE_ROLES_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+RULE_KIT_INVOICE_SOURCE_ROLES = "KIT_INVOICE_SOURCE_ROLES"
+
+# A2 第六批：精确差价行逐票用户确认（默认关闭窄豁免）。
+# 仅当该票用户已对具体物理行（价格页 O/P 与申报页 I/J 精确坐标）逐项
+# 确认后，登记 confirmed_price_conflict_rows 才允许豁免该行的跨页最终价
+# 差异；身份字段/费用/合计/公式链任一仍不一致都绝不豁免（fail-closed）。
+INVOICE_PRICE_CONFLICT_ROWS_MODE = "prefer_price_sheet_allocated_final_v1"
+RULE_KIT_INVOICE_PRICE_CONFLICT_CONFIRMED = \
+    "KIT_INVOICE_PRICE_CONFLICT_CONFIRMED"
+_PRICE_CONFLICT_CELL_RE = re.compile(r"^[A-Z]{1,3}[0-9]{1,5}$")
+
+
+def validate_invoice_source_roles(candidate) -> Optional[dict]:
+    """共享纯校验：candidate.invoice_source_roles 结构/绑定核验。
+
+    返回通过全部校验的 binding dict；candidate 未携带绑定（键缺失或为
+    None）返回 None；结构/绑定任一不符抛 :class:`ValueError`（调用方
+    app 侧包装为 ValidationError、core 侧包装为 ConfirmedInputError）。
+    校验口径（三处同一函数，绝不各写一份）：
+
+    - 绑定必须是 dict；``schema_version == 1``（非 bool）；
+    - ``candidate["kind"] == "parts"``；
+    - ``mode == "kit_dual_invoice_allocated_final_v1"``；
+    - ``binding_id``/``actor``/``reason`` 均为非空字符串；
+    - ``decision_mode in {"user_confirmed", "historical_simulation"}``；
+    - ``candidate_key == candidate["candidate_id"]``；
+    - ``source_sha256`` 为合法 64 位小写 hex，且命中本票
+      ``candidate["source_refs"]`` 中某条目（``filename`` 在该条目的
+      ``filenames`` 内）；
+    - ``price_sheet`` 与 ``declaration_sheet`` 均为字符串、``.strip()``
+      非空（不 strip 自身，尾随空格逐字符匹配）、互不相等，且同时存在
+      于上述同 ``source_sha256`` 条目的 ``regions`` 中，且
+      ``region.get("role") == "kit_invoice"``；
+    - ``price_policy == "kit_allocated_final_v1"``；
+    - ``declaration_fields == ["spec"]``；
+    - 当 ``binding["confirmed_price_conflict_rows"]`` 不为 None（A2 第六批
+      精确差价行确认）时继续严格校验确认对象（schema/mode/身份绑定/行
+      坐标）；缺省或 None 时行为与此前完全一致（默认关闭）。
+    """
+    if not isinstance(candidate, dict):
+        raise ValueError("候选不是对象，无法核验来源角色绑定")
+    binding = candidate.get("invoice_source_roles")
+    if binding is None:
+        return None
+    if not isinstance(binding, dict):
+        raise ValueError("invoice_source_roles 必须是对象")
+    if isinstance(binding.get("schema_version"), bool) \
+            or binding.get("schema_version") != 1:
+        raise ValueError("invoice_source_roles.schema_version 必须是 1")
+    if candidate.get("kind") != "parts":
+        raise ValueError(
+            f"候选 kind={candidate.get('kind')!r} 不是 parts，不得携带双发票页"
+            "来源角色绑定")
+    if binding.get("mode") != INVOICE_SOURCE_ROLES_MODE:
+        raise ValueError(
+            f"invoice_source_roles.mode 必须是 {INVOICE_SOURCE_ROLES_MODE!r}")
+    for name in ("binding_id", "actor", "reason"):
+        if not isinstance(binding.get(name), str) or not binding[name].strip():
+            raise ValueError(f"invoice_source_roles.{name} 必须是非空字符串")
+    if binding.get("decision_mode") not in INVOICE_SOURCE_ROLES_DECISION_MODES:
+        raise ValueError("invoice_source_roles.decision_mode 非法（仅支持 "
+                         "user_confirmed/historical_simulation）")
+    if binding.get("candidate_key") != candidate.get("candidate_id"):
+        raise ValueError("invoice_source_roles.candidate_key 必须等于本票 "
+                         "candidate_id（拒绝跨票绑定）")
+    sha = binding.get("source_sha256")
+    if not isinstance(sha, str) or not _SOURCE_ROLES_SHA_RE.match(sha):
+        raise ValueError("invoice_source_roles.source_sha256 必须是 64 位"
+                         "小写十六进制哈希")
+    filename = binding.get("filename")
+    if not isinstance(filename, str) or not filename.strip():
+        raise ValueError("invoice_source_roles.filename 必须是非空字符串")
+    matched_ref = None
+    for ref in candidate.get("source_refs") or []:
+        if not isinstance(ref, dict):
+            continue
+        if str(ref.get("sha256") or "").strip().lower() != sha:
+            continue
+        filenames = ref.get("filenames")
+        if not isinstance(filenames, list) or not filenames:
+            single = ref.get("filename")
+            filenames = [single] if isinstance(single, str) else []
+        if filename not in [str(name) for name in filenames]:
+            raise ValueError(
+                f"invoice_source_roles.filename {filename!r} 不在该来源条目的"
+                " filenames 内")
+        matched_ref = ref
+        break
+    if matched_ref is None:
+        raise ValueError("invoice_source_roles.source_sha256 未命中本票 "
+                         "source_refs（拒绝跨票/换资产绑定）")
+    price_sheet = binding.get("price_sheet")
+    declaration_sheet = binding.get("declaration_sheet")
+    for name, value in (("price_sheet", price_sheet),
+                        ("declaration_sheet", declaration_sheet)):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"invoice_source_roles.{name} 必须是非空字符串"
+                             "（保留尾随空格原样）")
+    if price_sheet == declaration_sheet:
+        raise ValueError("invoice_source_roles.price_sheet 与 declaration_sheet"
+                         " 不得相同")
+    kit_invoice_sheets = {
+        str(region.get("sheet")) for region in matched_ref.get("regions") or []
+        if isinstance(region, dict)
+        and str(region.get("role") or "").strip() == "kit_invoice"}
+    if price_sheet not in kit_invoice_sheets:
+        raise ValueError("invoice_source_roles.price_sheet 不在该来源的 "
+                         "kit_invoice 区域内")
+    if declaration_sheet not in kit_invoice_sheets:
+        raise ValueError("invoice_source_roles.declaration_sheet 不在该来源的"
+                         " kit_invoice 区域内")
+    if binding.get("price_policy") != INVOICE_SOURCE_ROLES_POLICY:
+        raise ValueError("invoice_source_roles.price_policy 必须是 "
+                         f"{INVOICE_SOURCE_ROLES_POLICY!r}")
+    if binding.get("declaration_fields") != \
+            INVOICE_SOURCE_ROLES_DECLARATION_FIELDS:
+        raise ValueError("invoice_source_roles.declaration_fields 必须是"
+                         " [\"spec\"]")
+    # A2 第六批：精确差价行确认（默认关闭；非 None 才校验，行为严格
+    # fail-closed）。外层 decision_mode 已被上方白名单强制为
+    # "user_confirmed"（frozenset 收紧后 historical_simulation 不可能通过）。
+    conf = binding.get("confirmed_price_conflict_rows")
+    if conf is not None:
+        _validate_confirmed_price_conflict_rows(binding, conf)
+    return binding
+
+
+def _validate_confirmed_price_conflict_rows(binding: dict, conf) -> None:
+    """confirmed_price_conflict_rows 结构/绑定共享纯校验（fail-closed）。
+
+    校验项：确认对象结构（schema_version/mode/decision_mode）、身份字符串、
+    plan 版本、与外层角色绑定的逐字段一致（candidate_key/sha/filename/
+    两 sheet），以及 rows 非空、row 唯一正整数、price/declaration 各 2 个
+    互异大写坐标且行号后缀精确等于 str(row)。任一不符抛 ValueError。
+    """
+    if not isinstance(conf, dict):
+        raise ValueError("confirmed_price_conflict_rows 必须是对象")
+    if isinstance(conf.get("schema_version"), bool) \
+            or conf.get("schema_version") != 1:
+        raise ValueError("confirmed_price_conflict_rows.schema_version "
+                         "必须是 1")
+    if conf.get("mode") != INVOICE_PRICE_CONFLICT_ROWS_MODE:
+        raise ValueError("confirmed_price_conflict_rows.mode 必须是 "
+                         f"{INVOICE_PRICE_CONFLICT_ROWS_MODE!r}")
+    if conf.get("decision_mode") != "user_confirmed":
+        raise ValueError("confirmed_price_conflict_rows.decision_mode 必须"
+                         "是 user_confirmed")
+    for name in ("confirmation_id", "actor", "reason", "batch_id",
+                 "base_plan_id", "plan_id"):
+        if not isinstance(conf.get(name), str) or not conf[name].strip():
+            raise ValueError(f"confirmed_price_conflict_rows.{name} 必须是"
+                             "非空字符串")
+    for name in ("base_plan_version", "plan_version"):
+        value = conf.get(name)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or value <= 0:
+            raise ValueError(f"confirmed_price_conflict_rows.{name} 必须是"
+                             "正整数")
+    for name in ("candidate_key", "source_sha256", "filename",
+                 "price_sheet", "declaration_sheet"):
+        if conf.get(name) != binding.get(name):
+            raise ValueError(f"confirmed_price_conflict_rows.{name} 必须与"
+                             "外层来源角色绑定一致")
+    rows = conf.get("rows")
+    if not isinstance(rows, list) or not rows \
+            or any(not isinstance(item, dict) for item in rows):
+        raise ValueError("confirmed_price_conflict_rows.rows 必须是非空"
+                         "对象列表")
+    seen_rows: set = set()
+    for item in rows:
+        row = item.get("row")
+        if isinstance(row, bool) or not isinstance(row, int) or row <= 0:
+            raise ValueError("confirmed_price_conflict_rows.rows[].row 必须"
+                             "是正整数（非布尔）")
+        if row in seen_rows:
+            raise ValueError(f"confirmed_price_conflict_rows 行号 {row} 重复")
+        seen_rows.add(row)
+        for name in ("price_cells", "declaration_cells"):
+            cells = item.get(name)
+            if not isinstance(cells, (list, tuple)) or len(cells) != 2:
+                raise ValueError(f"confirmed_price_conflict_rows.rows[].{name}"
+                                 " 必须恰好 2 个坐标")
+            normalized = [str(cell).strip().upper() for cell in cells]
+            if any(not _PRICE_CONFLICT_CELL_RE.match(cell)
+                   for cell in normalized):
+                raise ValueError(f"confirmed_price_conflict_rows.rows[].{name}"
+                                 " 含非法坐标")
+            if len(set(normalized)) != 2:
+                raise ValueError(f"confirmed_price_conflict_rows.rows[].{name}"
+                                 " 两个坐标必须互异")
+            for cell in normalized:
+                suffix = re.match(r"^[A-Z]{1,3}([0-9]{1,5})$", cell).group(1)
+                if suffix != str(row):
+                    raise ValueError(f"坐标 {cell} 的行号后缀与 row={row} "
+                                     "不一致")
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +658,11 @@ class _InvoiceParse:
     net_consistent: Optional[bool] = None
     aux_conflicts: list = field(default_factory=list)
     allocated: Optional[dict] = None
+    # 只读存证暂挂（summary 不导出）：逐行 M/N/O/P 已算得、其余核算全过、
+    # 唯一剩余阻断为票面合计与计算基准不一致时，由拒发路径暂存已算出的
+    # 中间值，供 layout 层在两页一致的严格条件下汇成只读证据块。绝不进入
+    # allocated、绝不被采用、绝不改变阻断/确认/发布语义。
+    allocated_evidence_pending: Optional[dict] = None
     checks: list = field(default_factory=list)
     valid: bool = False
     structure_ok: bool = True
@@ -481,31 +705,10 @@ class _InvoiceParse:
 
         kit_allocated_final_v1 启用后包含原 I/J 与最终 O/P/分摊费用：
         两页发票必须在这些字段上也逐行一致，总额巧合不构成等价证据。
+        行投影口径唯一：一律经模块级共享 helper
+        :func:`_record_business_dict`（绝不另写一份提取逻辑）。
         """
-        records = []
-        for r in self.records:
-            item = {
-                "part_code": r.part_code,
-                "kit_no": _value_text(r.fields.get("kit_no")),
-                "qty_per_set": _value_dec(r.fields.get("qty_per_set")),
-                "sets": _value_dec(r.fields.get("sets")),
-                "qty": _value_dec(r.fields.get("qty")),
-                "unit_price": _value_dec(r.fields.get("unit_price")),
-                "total_price": _value_dec(r.fields.get("total_price")),
-                "unit_weight": _value_dec(r.fields.get("unit_weight")),
-                "net_weight": _value_dec(r.fields.get("net_weight")),
-                "coo": _value_text(r.fields.get("coo")),
-                "hs_code": _value_text(r.fields.get("hs_code")),
-                "product_name": _value_text(r.fields.get("product_name")),
-                "spec": _value_text(r.fields.get("spec")),
-                "description": _value_text(r.fields.get("description")),
-            }
-            for name in ("original_unit_price", "original_line_total",
-                         "final_unit_price", "final_line_total",
-                         "fee_allocated", "amended_line_total"):
-                item[name] = _value_dec(r.fields.get(name))
-            records.append(item)
-        return records
+        return [_record_business_dict(r) for r in self.records]
 
 
 @dataclass
@@ -582,6 +785,36 @@ def _value_dec(field_value: Optional[FieldValue]) -> Optional[Decimal]:
         return None
     value = to_decimal(field_value.value)
     return value if _is_safe_decimal(value) else None
+
+
+def _record_business_dict(record: PartRecord) -> dict:
+    """单条物理记录 -> 规范业务字段字典（跨页比对唯一投影口径）。
+
+    由 ``_InvoiceParse.business_records()`` 与
+    ``_compare_role_bound_invoices()`` 共同调用，避免两套独立的业务
+    字段字典提取逻辑漂移；入参必须是解析出的原始 ``PartRecord``。
+    """
+    item = {
+        "part_code": record.part_code,
+        "kit_no": _value_text(record.fields.get("kit_no")),
+        "qty_per_set": _value_dec(record.fields.get("qty_per_set")),
+        "sets": _value_dec(record.fields.get("sets")),
+        "qty": _value_dec(record.fields.get("qty")),
+        "unit_price": _value_dec(record.fields.get("unit_price")),
+        "total_price": _value_dec(record.fields.get("total_price")),
+        "unit_weight": _value_dec(record.fields.get("unit_weight")),
+        "net_weight": _value_dec(record.fields.get("net_weight")),
+        "coo": _value_text(record.fields.get("coo")),
+        "hs_code": _value_text(record.fields.get("hs_code")),
+        "product_name": _value_text(record.fields.get("product_name")),
+        "spec": _value_text(record.fields.get("spec")),
+        "description": _value_text(record.fields.get("description")),
+    }
+    for name in ("original_unit_price", "original_line_total",
+                 "final_unit_price", "final_line_total",
+                 "fee_allocated", "amended_line_total"):
+        item[name] = _value_dec(record.fields.get(name))
+    return item
 
 
 # ---------------------------------------------------------------------------
@@ -899,6 +1132,43 @@ def _evaluate_allocated_final(*, info, ws, fee_amount_sum: Decimal,
             ))
         _check(issues, info, RULE_KIT_ALLOCATED_FINAL, None, False,
                f"证据不足 {len(reasons)} 项")
+        # 只读存证暂挂（不改变阻断、绝不采用）：仅当逐行 M/N/O/P 全部按既有
+        # 算法算得（rows_out 覆盖全部明细行）、ΣM/合计行链等其余核算全过
+        # （reasons 仅此一项）、且唯一剩余阻断为票面合计与计算基准不一致
+        # （amount_consistent=False 护栏）时，暂存已算出的中间值，供 layout
+        # 层在两页一致的严格条件下汇成只读证据块。拒发语义与返回 None 不变。
+        # 判定只用结构化条件（amount_consistent 且 reasons 计数），不依赖
+        # 人类可读 message 文本前缀（文本演进不会静默改变暂挂行为）。
+        if (rows_out and len(rows_out) == len(info.records)
+                and info.amount_consistent is False
+                and len(reasons) == 1):
+            info.allocated_evidence_pending = {
+                "policy": ALLOCATED_FINAL_POLICY,
+                "policy_version": ALLOCATED_FINAL_POLICY_VERSION,
+                "original_total": _amount_text(original_total),
+                "fee_total": _amount_text(fee_amount_sum),
+                "original_invoice_total": _amount_text(info.total_amount),
+                "computed_basis": _amount_text(
+                    original_total + fee_amount_sum),
+                "final_total": _amount_text(final_total),
+                "rounding_difference": _amount_text(
+                    final_total - (original_total + fee_amount_sum)),
+                "rounding_mode": "ROUND_HALF_UP(2)",
+                "qty_semantics": "total_qty",
+                "columns": {name: column_letter(col)
+                            for name, col in sorted(final_cols.items())},
+                "rows": {str(row): {
+                    "final_unit_price": _amount_text(
+                        values["final_unit_price"]),
+                    "final_line_total": _amount_text(
+                        values["final_line_total"]),
+                    "fee_allocated": _amount_text(values["fee_allocated"]),
+                    "amended_line_total": _amount_text(
+                        values["amended_line_total"]),
+                } for row, values in sorted(rows_out.items())},
+                "sheet": sheet,
+                "filename": filename,
+            }
         return None
 
     rounding_difference = final_total - (original_total + fee_amount_sum)
@@ -2203,6 +2473,215 @@ def _compare_invoice_parses(left: _InvoiceParse,
     return (not details), details[:20]
 
 
+def _compare_role_bound_invoices(
+        price_info: _InvoiceParse, decl_info: _InvoiceParse,
+        confirmed_price_conflict_rows=None) -> tuple:
+    """双发票页来源角色绑定（kit_dual_invoice_allocated_final_v1）的严格
+    跨页核对：返回 (agree, details, conflict_sources, resolved_rows)。
+
+    - ``price_info``：价格页（O/P 最终申报价链全部通过，allocated 非 None）；
+    - ``decl_info``：申报要素页（只提供 spec；不得再含费用行，费用只计一次）。
+    - **F-1 同一物理记录序列**：直接对 ``price_info.records`` 与
+      ``decl_info.records`` 做长度检查（不等即记录 ``record_count`` 差异）
+      后 ``zip`` 原始 ``PartRecord`` 序列，在循环体内才对每对记录调共享
+      helper ``_record_business_dict`` 投影比对——跨页比对与后续
+      ``spec`` 替换严格作用在同一物理 ``records`` 序列上（绝不按料号重排，
+      不受费用行等非商品行错位影响）。
+    - **绝不豁免**：invoice_no / total_net / 记录数不等 / 申报页费用行 /
+      ``decl_info.amount_consistent is not True`` / 价格页 allocated 缺失
+      （主入口在调用本函数前已 fail-closed），以及**任意行（含已确认行）
+      上的全部 11 个 identity_fields**（part_code/kit_no/qty_per_set/sets/
+      qty/unit_weight/net_weight/coo/hs_code/product_name/description）。
+    - **默认关闭窄豁免（A2 第六批）**：仅当
+      ``confirmed_price_conflict_rows`` 提供该票用户逐行确认，且该行存在
+      最终价差异（申报页 I/J ≠ 价格页 O/P）且同时满足全部 4 条时才豁免
+      该行的最终价差异并记入 ``resolved_rows``：
+      1. ``decl_rec.row_index == price_rec.row_index``；
+      2. 该行 4 个值（price.final_unit_price/final_line_total、
+         decl.unit_price/total_price）全部为非 None 有效数字
+         （``_is_safe_decimal``，绝不豁免缺失/非法数值）；
+      3. 实际价格页单价/行总价坐标（大写）精确等于 ``entry["price_cells"]``；
+      4. 实际申报页单价/行总价坐标（大写）精确等于
+         ``entry["declaration_cells"]``。
+      4 条任一不满足（或未命中确认）：照旧全部记入 ``details`` 与精确
+      ``conflict_sources``（fail-closed）。无最终价差异的行绝不写入
+      ``resolved_rows``。
+    - **陈旧/未命中确认行阻断**：循环结束后若 ``confirmed_by_row`` 非空且
+      与实际 ``resolved_rows`` 行集合不一致（例如确认了实际两页已相等的
+      行或不存在的行号），追加
+      ``confirmed_price_conflict_rows_unmatched`` 差异并补充两页 sheet 级
+      source，强制 fail-closed。
+    - ``conflict_sources``：行级差异对应的精确单元格 ``Source``（去重、
+      有界保留前 40 个；供脱敏诊断摘要抽取行号/格坐标，不泄漏任何值）；
+      无细胞级差异（仅整页级 ``invoice_no``/``total_net``/``fee_rows``/
+      ``record_count`` 差异）时回退两页 sheet 级 ``Source``。
+    """
+    details: list = []
+    conflict_sources: list = []
+    resolved_rows: dict = {}
+    # ``confirmed_price_conflict_rows`` 既可能是确认对象（含 ``rows`` 列表），
+    # 也可能是裸的条目列表；两者都按行号建立索引，非法形态直接视为无豁免。
+    if isinstance(confirmed_price_conflict_rows, dict):
+        row_entries = confirmed_price_conflict_rows.get("rows")
+        row_entries = row_entries if isinstance(row_entries, list) else []
+    elif isinstance(confirmed_price_conflict_rows, (list, tuple)):
+        row_entries = list(confirmed_price_conflict_rows)
+    else:
+        row_entries = []
+    confirmed_by_row: dict = {}
+    for entry in row_entries:
+        if isinstance(entry, dict):
+            row = entry.get("row")
+            if isinstance(row, int) and not isinstance(row, bool) and row > 0:
+                confirmed_by_row[row] = entry
+
+    def _add_source(source: Optional[Source]) -> None:
+        if source is not None and source not in conflict_sources \
+                and len(conflict_sources) < 40:
+            conflict_sources.append(source)
+
+    def _field_source(record: PartRecord, field_name: str,
+                      info: _InvoiceParse) -> Source:
+        field_value = record.fields.get(field_name)
+        source = field_value.source if field_value is not None else None
+        if source is None:
+            source = _source(info.filename, info.sheet)
+        return source
+
+    if _clean_text(price_info.invoice_no) != _clean_text(decl_info.invoice_no):
+        details.append({"field": "invoice_no",
+                        "values": {price_info.sheet: price_info.invoice_no,
+                                   decl_info.sheet: decl_info.invoice_no}})
+    if price_info.total_net is None or decl_info.total_net is None or not (
+            decimals_close(price_info.total_net, decl_info.total_net,
+                           max_dp=MAX_DP_WEIGHT)):
+        details.append({"field": "total_net",
+                        "values": {
+                            price_info.sheet: _weight_text(price_info.total_net),
+                            decl_info.sheet: _weight_text(decl_info.total_net)}})
+    # F-1：长度检查直接作用在物理 records 序列上（不等即记差异，仍 zip
+    # 截断比对可见行，绝不猜测对齐）。
+    if len(price_info.records) != len(decl_info.records):
+        details.append({"field": "record_count",
+                        "values": {price_info.sheet: len(price_info.records),
+                                   decl_info.sheet: len(decl_info.records)}})
+    if decl_info.fee_rows:
+        # 申报页不得再含费用行：费用已由价格页 kit_allocated_final_v1 平摊
+        # 进最终单价（O/P），申报页再计费用即双算。
+        details.append({
+            "field": "fee_rows",
+            "values": {
+                price_info.sheet: [fee.get("amount")
+                                   for fee in price_info.fee_rows],
+                decl_info.sheet: [fee.get("amount")
+                                  for fee in decl_info.fee_rows]}})
+    if decl_info.amount_consistent is not True:
+        details.append({"field": "amount_consistent",
+                        "values": {
+                            price_info.sheet: price_info.amount_consistent,
+                            decl_info.sheet: decl_info.amount_consistent}})
+    identity_fields = ("part_code", "kit_no", "qty_per_set", "sets", "qty",
+                       "unit_weight", "net_weight", "coo", "hs_code",
+                       "product_name", "description")
+    final_price_fields = (("final_unit_price", "unit_price"),
+                          ("final_line_total", "total_price"))
+    for price_rec, decl_rec in zip(price_info.records, decl_info.records):
+        # F-1：循环体内才对每对原始 PartRecord 做共享投影，保证与后续
+        # spec 替换严格同一物理 records 序列。
+        price_business = _record_business_dict(price_rec)
+        decl_business = _record_business_dict(decl_rec)
+        part_code = price_business.get("part_code")
+        row = price_rec.row_index
+        for field_name in identity_fields:
+            # 绝不豁免：已确认差价行上的身份字段漂移照旧阻断。
+            if not _values_agree(price_business, decl_business, field_name):
+                details.append({
+                    "field": field_name,
+                    "part_code": part_code,
+                    "row": row,
+                    "values": {
+                        price_info.sheet: _display_business_value(
+                            price_business.get(field_name)),
+                        decl_info.sheet: _display_business_value(
+                            decl_business.get(field_name))},
+                })
+                _add_source(_field_source(price_rec, field_name, price_info))
+                _add_source(_field_source(decl_rec, field_name, decl_info))
+        # spec 明确由申报页提供：两页 spec 不同不构成冲突（上方 identity
+        # 字段不含 spec）。最终价护栏逐行核对 decl I/J == price O/P。
+        row_price_diffs = []
+        for field_name, decl_field in final_price_fields:
+            price_value = price_business.get(field_name)
+            decl_value = decl_business.get(decl_field)
+            if price_value is None or decl_value is None \
+                    or not _price_equal(price_value, decl_value):
+                row_price_diffs.append(
+                    (field_name, decl_field, price_value, decl_value))
+        if not row_price_diffs:
+            # 无最终价差异：绝不写入 resolved_rows（确认了实际相等行的
+            # 陈旧确认由循环后的 unmatched 阻断处理）。
+            continue
+        entry = confirmed_by_row.get(row)
+        resolved = False
+        if entry is not None and decl_rec.row_index == price_rec.row_index:
+            price_fv_u = price_rec.fields.get("final_unit_price")
+            price_fv_t = price_rec.fields.get("final_line_total")
+            decl_fv_u = decl_rec.fields.get("unit_price")
+            decl_fv_t = decl_rec.fields.get("total_price")
+            price_cells = {
+                str((fv.source.cell if fv is not None and fv.source else "")
+                    or "").strip().upper()
+                for fv in (price_fv_u, price_fv_t)}
+            decl_cells = {
+                str((fv.source.cell if fv is not None and fv.source else "")
+                    or "").strip().upper()
+                for fv in (decl_fv_u, decl_fv_t)}
+            four_values = (price_business.get("final_unit_price"),
+                           price_business.get("final_line_total"),
+                           decl_business.get("unit_price"),
+                           decl_business.get("total_price"))
+            if (all(value is not None and _is_safe_decimal(value)
+                    for value in four_values)
+                    and price_cells == set(entry.get("price_cells") or ())
+                    and decl_cells == set(entry.get("declaration_cells") or ())
+                    and all(price_cells) and all(decl_cells)):
+                resolved = True
+                resolved_rows[row] = {
+                    "row": row,
+                    "price_cells": sorted(price_cells),
+                    "declaration_cells": sorted(decl_cells),
+                }
+        if resolved:
+            # 窄豁免：该行最终价差异不记入 details/conflict_sources。
+            continue
+        for field_name, decl_field, price_value, decl_value in row_price_diffs:
+            details.append({
+                "field": field_name,
+                "part_code": part_code,
+                "row": row,
+                "values": {
+                    price_info.sheet: _display_business_value(price_value),
+                    decl_info.sheet: _display_business_value(decl_value)},
+            })
+            _add_source(_field_source(price_rec, field_name, price_info))
+            _add_source(_field_source(decl_rec, decl_field, decl_info))
+    if confirmed_by_row \
+            and set(resolved_rows.keys()) != set(confirmed_by_row.keys()):
+        # 陈旧/未命中确认（确认了实际两页已相等的行或不存在的行号）：
+        # 强制 fail-closed，绝不让确认静默落空。
+        details.append({
+            "field": "confirmed_price_conflict_rows_unmatched",
+            "rows": sorted(set(confirmed_by_row) - set(resolved_rows))})
+        _add_source(_source(price_info.filename, price_info.sheet))
+        _add_source(_source(decl_info.filename, decl_info.sheet))
+    if not conflict_sources:
+        # 仅整页级差异（invoice_no/total_net/fee_rows/record_count 等）：
+        # 无细胞级差异可抽取，回退两页 sheet 级 Source。
+        conflict_sources = [_source(info.filename, info.sheet)
+                            for info in (price_info, decl_info)]
+    return (not details), details[:20], conflict_sources[:40], resolved_rows
+
+
 def _display_business_value(value):
     if isinstance(value, Decimal):
         return _amount_text(value)
@@ -2322,6 +2801,83 @@ def _validate_mail_row_numbers(mail_rows: list, issues: list) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _readonly_computed_baseline_evidence(invoice_infos, chosen_invoice,
+                                         invoice_conflict,
+                                         common_amount) -> Optional[dict]:
+    """两页一致票面合计路径的只读结构化存证（绝不采用、绝不放行）。
+
+    仅当全部下列条件成立才产出证据块（否则返回 None，报告与现行完全一致）：
+    - 多张发票页逐业务字段一致（无 invoice_conflict，已选定代表页），且
+      每页票面合计非空、相互一致（common_amount）；
+    - 代表页已按既有算法算得行级 M/N/O/P、其余核算全过，唯一剩余阻断为
+      该页票面合计与计算基准不一致（allocated_evidence_pending 暂挂）；
+      其余页可以是未定位公式链的纯数值副本（其逐行业务内容与费用行已与
+      代表页核对一致，不单独构成计算基准）；
+    - 所有暂挂页的计算基准完全一致，且多页一致票面合计确实不同于基准。
+
+    产出的块只读：status 仍 waiting_input、零产物、INVOICE_AMOUNT_TOTAL_
+    MISMATCH / ALLOCATED_FINAL_INSUFFICIENT 语义不变、allocated_final 仍
+    为 None、无 accept_exception、绝不回写票面承载格。单页票面矛盾、
+    公式/缓存/身份矛盾一律不产出（无可采信例外）。
+    """
+    if invoice_conflict or chosen_invoice is None:
+        return None
+    if len(invoice_infos) < 2 or common_amount is None:
+        return None
+    if any(info.total_amount is None
+           or not _price_equal(info.total_amount, common_amount)
+           for info in invoice_infos):
+        return None
+    first = chosen_invoice.allocated_evidence_pending
+    if first is None:
+        return None
+    stashed = [info.allocated_evidence_pending
+               for info in invoice_infos
+               if info.allocated_evidence_pending is not None]
+    identity_keys = ("original_total", "fee_total", "final_total",
+                     "rounding_difference", "computed_basis")
+    if any(item[key] != first[key] for key in identity_keys
+           for item in stashed):
+        return None
+    basis = Decimal(first["computed_basis"])
+    if _price_equal(common_amount, basis):
+        return None
+    face = common_amount
+    final = Decimal(first["final_total"])
+    return {
+        "kind": "readonly_computed_baseline",
+        "basis_rule": f"{first['policy']}_v{first['policy_version']}",
+        "face_total": _amount_text(face),
+        "computed_basis": _amount_text(basis),
+        "original_total": first["original_total"],
+        "fee_total": first["fee_total"],
+        "final_total": first["final_total"],
+        "rounding_difference": first["rounding_difference"],
+        "rounding_mode": first["rounding_mode"],
+        "qty_semantics": first["qty_semantics"],
+        "named_differences": {
+            "face_vs_computed_basis": _amount_text(face - basis),
+            "computed_basis_vs_final": _amount_text(basis - final),
+            "face_vs_final": _amount_text(face - final),
+        },
+        "rows": first["rows"],
+        "pages": [{"filename": info.filename, "sheet": info.sheet,
+                   "face_total": _amount_text(info.total_amount),
+                   "computed_basis": (
+                       info.allocated_evidence_pending["computed_basis"]
+                       if info.allocated_evidence_pending is not None
+                       else None),
+                   "final_chain": (
+                       "located" if info.allocated_evidence_pending is not None
+                       else "not_located_value_only_page")}
+                  for info in invoice_infos],
+        "readonly": True,
+        "accept_exception": None,
+        "effect": "无：status 仍 waiting_input、零产物；阻断码与 "
+                  "allocated_final=None 不变；只读存证，不构成采用或放行",
+    }
+
+
 def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
                                 mail_rows: list[dict],
                                 aliases=None) -> PartsParseResult:
@@ -2365,6 +2921,16 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
 
     alias_map = _kit_aliases(aliases)
     result.aliases = alias_map
+
+    # 双发票页来源角色绑定：与 app/core 门禁同一共享纯校验再核验一次
+    # （绝不信任请求自报状态）；无效绑定在发票选择阶段 fail-closed。
+    role_binding_error = None
+    role_binding = None
+    if candidate.get("invoice_source_roles") is not None:
+        try:
+            role_binding = validate_invoice_source_roles(candidate)
+        except ValueError as exc:
+            role_binding_error = str(exc)
 
     identity = candidate.get("identity") if isinstance(
         candidate.get("identity"), dict) else {}
@@ -2520,6 +3086,8 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
     # ---- 发票页：唯一/一致才采用；不一致报告冲突，不选口径 ----
     common_invoice_no = None
     chosen_invoice: Optional[_InvoiceParse] = None
+    decl_invoice: Optional[_InvoiceParse] = None
+    applied_role_binding: Optional[dict] = None
     invoice_conflict = False
     if not invoice_infos:
         issues.append(Issue(
@@ -2527,6 +3095,127 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
             message="已确认本票区域中没有可用的 Health Care Kit 发票页",
             required_action="请重新确认本票发票区域后重试",
         ))
+    elif role_binding is not None or role_binding_error is not None:
+        # A2 双发票页来源角色绑定（kit_dual_invoice_allocated_final_v1）：
+        # 价格页提供 kit_allocated_final_v1 最终申报价（O/P），申报要素页
+        # 只提供 spec 且不得再含费用行；跨页核对零差异才采用（价格页记录
+        # + 申报页 spec）。任何不符一律 fail-closed（零记录，绝不静默选页）。
+        def _block_role_bound(message: str) -> None:
+            nonlocal invoice_conflict
+            invoice_conflict = True
+            issues.append(Issue(
+                code="INVOICE_SHEET_CONFLICT",
+                message=message + "；fail-closed，未采用任何发票页",
+                sources=[_source(info.filename, info.sheet)
+                         for info in invoice_infos],
+                required_action="请人工核对双发票页内容，或重新登记有效的"
+                                "来源角色绑定",
+            ))
+            _check(issues, invoice_infos[0], RULE_KIT_INVOICE_SHEETS_AGREE,
+                   None, False, message)
+
+        if role_binding_error is not None:
+            _block_role_bound(f"发票来源角色绑定无效：{role_binding_error}")
+        else:
+            asset_sha = next(
+                (item["sha256"] for item in matched
+                 if item["filename"] == role_binding["filename"]), None)
+            if asset_sha != role_binding["source_sha256"]:
+                _block_role_bound(
+                    "发票来源角色绑定的 source_sha256 与已加载实际资产哈希"
+                    "不符（拒绝换资产/伪造绑定）")
+            else:
+                price_info = next(
+                    (info for info in invoice_infos
+                     if info.filename == role_binding["filename"]
+                     and info.sheet == role_binding["price_sheet"]), None)
+                decl_info = next(
+                    (info for info in invoice_infos
+                     if info.filename == role_binding["filename"]
+                     and info.sheet == role_binding["declaration_sheet"]),
+                    None)
+                if len(invoice_infos) != 2 \
+                        or not all(info.valid for info in invoice_infos) \
+                        or price_info is None or decl_info is None:
+                    _block_role_bound(
+                        f"角色绑定要求恰好两张有效发票页且分别命中 "
+                        f"{role_binding['filename']!r}/"
+                        f"{role_binding['price_sheet']!r} 与 "
+                        f"{role_binding['declaration_sheet']!r}，实际 "
+                        f"{[(info.filename, info.sheet, info.valid) for info in invoice_infos]}")
+                elif price_info.allocated is None:
+                    # 价格页最终申报价公式链定位/有理式恒等证明/缓存求值/
+                    # 费用只分摊一次/amount_consistent 任一未过：绝不采用
+                    # 任一页（底层 ALLOCATED_FINAL_INSUFFICIENT /
+                    # INVOICE_AMOUNT_TOTAL_MISMATCH 阻断已在该页登记）。
+                    _block_role_bound(
+                        f"价格页 {price_info.sheet} 的最终申报价证据不足"
+                        "（kit_allocated_final_v1 未通过）")
+                else:
+                    agree, details, conflict_sources, resolved_rows = \
+                        _compare_role_bound_invoices(
+                            price_info, decl_info,
+                            confirmed_price_conflict_rows=role_binding.get(
+                                "confirmed_price_conflict_rows"))
+                    if not agree:
+                        invoice_conflict = True
+                        layout["kit_invoice_sheet_diff"] = details
+                        issues.append(Issue(
+                            code="INVOICE_SHEET_CONFLICT",
+                            message="角色绑定的双发票页跨页核对不一致"
+                                    f"（价格页 {price_info.sheet} vs 申报页 "
+                                    f"{decl_info.sheet}）：差异 {len(details)} 项（"
+                                    + "、".join(sorted({
+                                        str(d.get("field")) for d in details}))
+                                    + "），未采用任何发票页",
+                            sources=conflict_sources,
+                            required_action="请人工核对两页单价/金额/申报要素",
+                        ))
+                        _check(issues, price_info,
+                               RULE_KIT_INVOICE_SHEETS_AGREE, None, False,
+                               f"跨页差异 {len(details)} 项")
+                    else:
+                        chosen_invoice = price_info
+                        decl_invoice = decl_info
+                        applied_role_binding = role_binding
+                        # 以价格页记录为基础（unit_price=O、original_*、
+                        # final_*、fee_allocated、amended_*、inputs/operation、
+                        # fee_once=True 全部保留），只把每条记录的 spec 替换为
+                        # 申报页对应物理行的 spec（完整保留其 申报页 Source
+                        # 溯源，绝不回写价格页坐标）。
+                        # F-1：spec 替换与上方跨页比对严格作用在同一物理
+                        # records 序列上；长度不等绝不截断 zip（该路径此前
+                        # 已因 record_count 差异走冲突分支，此处显式断言兜底）。
+                        assert len(price_info.records) == len(decl_info.records), \
+                            "跨页比对与 spec 替换必须作用在同一物理 records 序列"
+                        for price_rec, decl_rec in zip(price_info.records,
+                                                       decl_info.records):
+                            price_rec.fields["spec"] = \
+                                decl_rec.fields["spec"]
+                        _check(issues, price_info,
+                               RULE_KIT_INVOICE_SOURCE_ROLES, None, True,
+                               f"来源角色绑定生效：价格页 {price_info.sheet}，"
+                               f"申报页 {decl_info.sheet}（spec 采用申报页，"
+                               "跨页最终价护栏逐行一致）")
+                        _check(issues, price_info,
+                               RULE_KIT_INVOICE_SHEETS_AGREE, None, True,
+                               "角色绑定双发票页跨页核对零差异")
+                        if resolved_rows:
+                            # A2 第六批：精确差价行用户确认窄豁免生效
+                            # （仅豁免已确认行的最终价差异；身份/费用/合计/
+                            # 公式链任一不符仍 fail-closed，绝不产生金额例外）。
+                            _check(issues, price_info,
+                                   RULE_KIT_INVOICE_PRICE_CONFLICT_CONFIRMED,
+                                   None, True,
+                                   f"已确认差价行豁免 {len(resolved_rows)} 行："
+                                   + ",".join(
+                                       f"row {r}" for r in sorted(resolved_rows)))
+        # 发票号只要各页一致且身份校验通过即可作为身份；即使行级冲突也
+        # 不选口径（与无绑定路径同一语义）。
+        role_invoice_nos = {info.invoice_no for info in invoice_infos
+                            if info.invoice_no}
+        if len(role_invoice_nos) == 1:
+            common_invoice_no = next(iter(role_invoice_nos))
     else:
         invoice_nos = {info.invoice_no for info in invoice_infos
                        if info.invoice_no}
@@ -2582,29 +3271,36 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
         else:
             chosen_invoice = valid_infos[0] if valid_infos else None
 
-        # 两页一致/单页时采用记录；冲突时不产出任何记录
-        if chosen_invoice is not None and not invoice_conflict:
-            result.sheet_name = chosen_invoice.sheet
-            result.records = list(chosen_invoice.records)
-            result.invoice_source = chosen_invoice.invoice_source
-            layout["parts_invoice"] = {
-                "sheet": chosen_invoice.sheet,
-                "header_row": chosen_invoice.header_row,
-                "subheader_row": chosen_invoice.subheader_row,
-                "columns": {name: column_letter(col) for name, col in
-                            sorted(chosen_invoice.columns.items())},
-                "supplementary": {name: column_letter(col) for name, col in
-                                  sorted(chosen_invoice.supplementary.items())},
-                "data_first_row": (chosen_invoice.subheader_row
-                                   or chosen_invoice.header_row) + 1,
-                "data_last_row": chosen_invoice.total_row - 1
-                if chosen_invoice.total_row else None,
-            }
-        # 发票号只要各页一致且身份校验通过即可作为身份；即使行级价格
-        # 冲突也不选口径。身份不符（错票）时不回填任何发票号。
-        if common_invoice_no and all(info.identity_ok
-                                     for info in invoice_infos):
-            result.invoice_no = common_invoice_no
+    # 两页一致/单页/角色绑定采用记录；冲突时不产出任何记录
+    if chosen_invoice is not None and not invoice_conflict:
+        result.sheet_name = chosen_invoice.sheet
+        result.records = list(chosen_invoice.records)
+        result.invoice_source = chosen_invoice.invoice_source
+        layout["parts_invoice"] = {
+            "sheet": chosen_invoice.sheet,
+            "header_row": chosen_invoice.header_row,
+            "subheader_row": chosen_invoice.subheader_row,
+            "columns": {name: column_letter(col) for name, col in
+                        sorted(chosen_invoice.columns.items())},
+            "supplementary": {name: column_letter(col) for name, col in
+                              sorted(chosen_invoice.supplementary.items())},
+            "data_first_row": (chosen_invoice.subheader_row
+                               or chosen_invoice.header_row) + 1,
+            "data_last_row": chosen_invoice.total_row - 1
+            if chosen_invoice.total_row else None,
+        }
+        if decl_invoice is not None:
+            # 双发票页角色绑定：申报要素页留痕（canonical_structure 指纹
+            # 契约所需的只读定位键保持原样，只追加声明侧信息）。
+            layout["parts_invoice"]["declaration_sheet"] = decl_invoice.sheet
+            layout["parts_invoice"]["declaration_supplementary"] = {
+                name: column_letter(col)
+                for name, col in sorted(decl_invoice.supplementary.items())}
+    # 发票号只要各页一致且身份校验通过即可作为身份；即使行级价格
+    # 冲突也不选口径。身份不符（错票）时不回填任何发票号。
+    if common_invoice_no and all(info.identity_ok
+                                 for info in invoice_infos):
+        result.invoice_no = common_invoice_no
 
     common_amount = _common_decimal(
         [info.total_amount for info in invoice_infos],
@@ -2627,7 +3323,43 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
         # 业务记录采用口径在各自 info.allocated 与 records 字段中）。
         "allocated_final": chosen_invoice.allocated
         if chosen_invoice else None,
+        # A2 双发票页来源角色绑定摘要（kit_dual_invoice_allocated_final_v1；
+        # 未绑定的既有路径为 None，审计语义不变）。
+        "source_roles": ({
+            "binding_id": applied_role_binding["binding_id"],
+            "mode": applied_role_binding["mode"],
+            "filename": applied_role_binding["filename"],
+            "price_sheet": applied_role_binding["price_sheet"],
+            "declaration_sheet": applied_role_binding["declaration_sheet"],
+            "price_policy": applied_role_binding["price_policy"],
+            "declaration_fields": list(
+                applied_role_binding["declaration_fields"]),
+            "decision_mode": applied_role_binding["decision_mode"],
+            "plan_id": applied_role_binding.get("plan_id"),
+            "plan_version": applied_role_binding.get("plan_version"),
+            # A2 第六批：精确差价行确认的脱敏摘要（仅确认元数据与坐标，
+            # 不含任何金额；默认关闭为 None）。
+            "resolved_price_conflict_rows": ({
+                "confirmation_id": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["confirmation_id"],
+                "mode": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["mode"],
+                "decision_mode": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["decision_mode"],
+                "plan_id": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["plan_id"],
+                "plan_version": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["plan_version"],
+                "rows": applied_role_binding[
+                    "confirmed_price_conflict_rows"]["rows"],
+            } if resolved_rows else None),
+        } if applied_role_binding is not None else None),
     }
+    # 只读存证：仅两页一致票面合计与计算基准不同的纯路径产出证据块；
+    # 其余一切路径（正常票、单页矛盾、公式/缓存/身份矛盾）报告不变。
+    # 发射本身延后到本函数末尾（全部阻断就绪后）按报告级精确阻断集合门控。
+    baseline_evidence = _readonly_computed_baseline_evidence(
+        invoice_infos, chosen_invoice, invoice_conflict, common_amount)
     layout.setdefault("parts_invoice", {})
 
     # 发票记录核对：单页/一致多页时逐行 pass/fail 已写入各自 info.checks
@@ -2888,6 +3620,15 @@ def parse_confirmed_kit_sources(sources: list[dict], candidate: dict,
                           "FINAL_PRICE_COLUMNS_AMBIGUOUS",
                           "STALE_BL_INVOICE",
                           "SOURCE_IDENTITY_MISMATCH")]
+    # 只读证据块发射（全局校验后）：仅当报告级精确阻断集合只含既有票面
+    # 金额两码时透出；箱单/BL/身份等任何其它阻断并存时保持不发射，避免
+    # 金额差额被误读为「唯一待办」。状态/阻断码/零产物语义一律不变。
+    blocking_codes = {issue.code for issue in issues if issue.blocking}
+    if (baseline_evidence is not None and blocking_codes
+            and not (blocking_codes
+                     - _BASELINE_EVIDENCE_BLOCKING_CODES)):
+        layout["kit_invoice"]["computed_baseline_evidence"] = \
+            baseline_evidence
     _close_loaded(loaded)
     return result
 

@@ -65,7 +65,15 @@ def create_app(
     *,
     poller: PollingService | None = None,
     signer: SessionSigner | None = None,
+    a5_context: Any | None = None,
 ) -> FastAPI:
+    """构建本地管理 FastAPI 实例。
+
+    ``a5_context``（可选，默认 ``None``）：A5 集成服务上下文
+    （``cater.app.external.trusted_bridge.A5ServiceContext``）。仅当显式
+    传入时才挂载 A5 只读/受控变更端点（``attach_a5_routes``）；为
+    ``None`` 时行为与既有版本完全一致（对所有既有调用方 100% 向后兼容）。
+    """
     secret = ensure_web_secret(service.config.web_secret_path) if signer is None else None
     session_signer = signer or SessionSigner(
         secret or "", max_age_seconds=service.config.web.session_max_age_seconds
@@ -1863,5 +1871,12 @@ def create_app(
         return PlainTextResponse(
             "Internal error. See runtime/logs for the matching request id.", status_code=500
         )
+
+    # ------------------------------------------------------------------
+    # A5 集成端点（可选挂载：仅显式传入 a5_context 时；默认零行为变化）
+    # ------------------------------------------------------------------
+    if a5_context is not None:
+        from ..external.observability import attach_a5_routes
+        attach_a5_routes(app, service, a5_context)
 
     return app

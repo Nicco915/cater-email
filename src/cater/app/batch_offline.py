@@ -61,6 +61,52 @@ from .util import (is_within, sha256_bytes, sha256_file, sha256_text,
 REPORT_NAME = "offline_report.json"
 REPORT_SCHEMA = 1
 
+# 拒发报告只读证据投影：仅当核心响应来自真实引擎、status=waiting_input、
+# 零产物、且报告级精确阻断集合只含既有票面金额两码、证据块自身
+# readonly=true 且 accept_exception=null 时，才把
+# layout.kit_invoice.computed_baseline_evidence 按命名白名单逐项拷入报告。
+# 绝不整份拷贝 layout；不消费、不重解释、无放行语义；状态/阻断码/产物不变。
+_BASELINE_EVIDENCE_BLOCKING_CODES = frozenset({
+    "INVOICE_AMOUNT_TOTAL_MISMATCH",
+    "ALLOCATED_FINAL_INSUFFICIENT",
+})
+_BASELINE_EVIDENCE_FIELDS = (
+    "kind", "basis_rule", "face_total", "computed_basis",
+    "original_total", "fee_total", "final_total",
+    "rounding_difference", "rounding_mode", "qty_semantics",
+    "named_differences", "rows", "pages",
+    "readonly", "accept_exception", "effect",
+)
+
+
+def _project_readonly_baseline_evidence(response: Any) -> dict[str, Any] | None:
+    """白名单投影只读证据块；任一严格条件不满足即返回 None（fail-closed）。"""
+    if not isinstance(response, dict):
+        return None
+    if response.get("status") != "waiting_input":
+        return None
+    if response.get("artifacts"):
+        return None
+    issues = response.get("issues") or []
+    blocking = [issue for issue in issues
+                if isinstance(issue, dict) and issue.get("blocking", True)]
+    if not blocking:
+        return None
+    if {issue.get("code") for issue in blocking} != _BASELINE_EVIDENCE_BLOCKING_CODES:
+        # 精确集合语义：集合恰为既定票面金额两码（重复码不影响集合），
+        # 缺一码或出现第三阻断码一律拒绝（fail-closed）。
+        return None
+    block = ((response.get("layout") or {}).get("kit_invoice") or {}).get(
+        "computed_baseline_evidence")
+    if not isinstance(block, dict):
+        return None
+    if block.get("readonly") is not True:
+        return None
+    if block.get("accept_exception") is not None:
+        return None
+    return {key: block[key] for key in _BASELINE_EVIDENCE_FIELDS
+            if key in block}
+
 
 def load_offline_config(
     path: str | Path | None = None,
@@ -444,6 +490,17 @@ class BatchOfflineRunner:
                 }
                 for artifact in response["artifacts"]
             ]
+            # 拒发报告只读证据投影（严格条件见 helper；不拷整份 layout，
+            # 无消费者、无放行语义；正常票/其它阻断原因自动不出现该键）。
+            # 安全边界：只有真实引擎路径（self._process_job is None；
+            # register_trace 与注入并存已在入口拒绝）的响应才可能有权威
+            # 计算基准。注入 callback 即使回传同结构响应（含伪证据块）也
+            # 一律不投影——非引擎回传无可采信字段。
+            baseline_evidence = (None if self._process_job is not None
+                                 else _project_readonly_baseline_evidence(
+                                     response))
+            if baseline_evidence is not None:
+                report["computed_baseline_evidence"] = baseline_evidence
         except Exception as exc:  # 技术失败：如实 failed，不伪造成功
             report["status"] = "failed"
             report["error"] = f"{type(exc).__name__}: {exc}"

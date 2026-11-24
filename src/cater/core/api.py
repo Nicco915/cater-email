@@ -108,20 +108,53 @@ def _validate_confirmed_input(confirmed, sources: list) -> tuple[dict, list]:
     kind = candidate.get("kind")
     if kind not in ("machine", "parts"):
         _confirmed_fail(f"候选业务类型非法：{kind!r}（仅支持 machine/parts）")
-    if candidate.get("needs_confirmation"):
-        _confirmed_fail("候选仍处于待人工确认状态，不能按已确认路径执行")
     cand_issues = candidate.get("issues")
+    # 窄范围残留审查（白名单 code + 精确 occurrence）可消除对应阻断；
+    # 金额/身份/数值阻断永远保持阻断（cater.core.residue 单一语义）。
+    # 导入放在分支外：needs_confirmation 分支在 issues 缺失/None 时
+    # 同样要使用这些名字（None 安全，绝无 UnboundLocalError）。
+    from .residue import (approved_residue_occurrences,
+                          issue_blocking_after_review,
+                          residue_review_metas)
+    blocking: list = []
     if cand_issues is not None:
         if not isinstance(cand_issues, list) or any(
                 not isinstance(i, dict) for i in cand_issues):
             _confirmed_fail("candidate.issues 结构非法")
-        # 窄范围残留审查（白名单 code + 精确 occurrence）可消除对应阻断；
-        # 金额/身份/数值阻断永远保持阻断（cater.core.residue 单一语义）。
-        from .residue import issue_blocking_after_review
         blocking = [i for i in cand_issues if issue_blocking_after_review(i)]
-        if blocking:
-            codes = ", ".join(sorted({str(i.get("code")) for i in blocking}))
-            _confirmed_fail(f"候选仍存在阻断问题（{codes}），不能按已确认路径执行")
+    if blocking:
+        codes = ", ".join(sorted({str(i.get("code")) for i in blocking}))
+        _confirmed_fail(f"候选仍存在阻断问题（{codes}），不能按已确认路径执行")
+    if candidate.get("needs_confirmation"):
+        # 有效语义对齐（与 app confirmed_input 一致）：needs_confirmation
+        # 是 preview 期按原始 flags 派生的事实快照，窄范围审查后不再刷新。
+        # 需要确认的候选必须至少有一个原始阻断 issue，且其每一条有效审查
+        # 元数据都通过 residue 既有判定的 occurrence 绑定与 candidate_key/
+        # 当前资产内容哈希绑定真实解释（approved_residue_occurrences 同源
+        # 函数复核，执行期再核对一次）。只有非阻断警告、原始阻断被无审查
+        # 抹去（独立未解决状态）、或审查绑定别票/旧资产的，一律保守拒绝。
+        # issues 缺失/None 与空列表同语义：无原始阻断可解释，落入下方统一
+        # 结构化拒绝（None 安全，绝不迭代异常）。
+        originally_blocking = [i for i in (cand_issues or [])
+                               if i.get("blocking", True)]
+        approved_keys = {
+            (a["code"], a["filename"], a["sheet"], a["cell"])
+            for a in approved_residue_occurrences(candidate)
+        }
+        explained = all(
+            not issue_blocking_after_review(issue)
+            and all((issue.get("code"), str(m.get("filename") or ""),
+                     str(m.get("sheet") or ""),
+                     str(m.get("cell") or "").strip().upper())
+                    in approved_keys
+                    for m in residue_review_metas(issue))
+            for issue in originally_blocking
+        )
+        if not originally_blocking or not explained:
+            _confirmed_fail("候选仍处于待人工确认状态（needs_confirmation "
+                            "无原始阻断，或原始阻断未全部由本票、当前资产"
+                            "及精确 occurrence 的有效白名单审查解释），"
+                            "不能按已确认路径执行")
     refs = candidate.get("source_refs")
     if not isinstance(refs, list) or not refs:
         _confirmed_fail("候选缺少 source_refs 资产清单")
@@ -131,6 +164,14 @@ def _validate_confirmed_input(confirmed, sources: list) -> tuple[dict, list]:
         if not isinstance(sha, str) or len(sha.strip()) != 64:
             _confirmed_fail(f"候选 source_refs[{index}] 的 sha256 缺失或非法")
         ref_hashes.append(sha.strip().lower())
+    # A2 双发票页来源角色绑定：与 app 侧同一共享纯函数做完全一致的
+    # fail-closed 结构/绑定校验（candidate 未携带绑定时行为零变化）。
+    if candidate.get("invoice_source_roles") is not None:
+        from .parsing.kit_confirmed import validate_invoice_source_roles
+        try:
+            validate_invoice_source_roles(candidate)
+        except ValueError as exc:
+            _confirmed_fail(f"invoice_source_roles 绑定无效：{exc}")
     mail_rows = confirmed.get("mail_rows")
     if not isinstance(mail_rows, list) or any(
             not isinstance(r, dict) for r in mail_rows):
@@ -1651,8 +1692,19 @@ def _process_confirmed(confirmed, *, task_id, kind, destination, sources,
                                    _content_hash("parts", destination, []))
         # 窄范围残留审查的执行期复核：按已确认候选中的精确 occurrence
         # 消除再生的白名单残留阻断；事实保留，金额/身份阻断绝不受影响。
+        # parsed.issues 是 Issue 数据类而非 dict：apply_residue_reviews 的
+        # 单一可信语义按 dict 视图工作，此处取 to_dict 视图运行清除，再把
+        # blocking=False 写回对象（residue.py 本身不改动，绝不清白名单外
+        # 的任何阻断）。
         from .residue import apply_residue_reviews
-        cleared = apply_residue_reviews(parsed.issues, candidate)
+        issue_views = [i.to_dict() if hasattr(i, "to_dict") else i
+                       for i in parsed.issues]
+        cleared = apply_residue_reviews(issue_views, candidate)
+        if cleared:
+            for issue, view in zip(parsed.issues, issue_views):
+                if not isinstance(issue, dict) and issue.blocking \
+                        and not view.get("blocking", True):
+                    issue.blocking = False
         if mapping_verification is not None:
             # 冻结映射的消费点（P2 返工）：重放标准记录实际驱动配件明细
             # 输出（映射字段赢，未映射字段回退已确认解析；物理行一一配对、

@@ -745,13 +745,23 @@ def _kit_application_table(ws, filename: str, profile: WorkbookProfile) -> bool:
                        for r in residue_rows
                        for c in (oc_col, mso_col, serial_col) if c
                        and ws.cell(r, c).value not in (None, "")})
+        # 精确 occurrence（与 kit_confirmed._parse_application_identity 的
+        # 登记口径一致）：每条残留行取唯一非空身份列的精确单元格坐标，
+        # sheet 名保留原文（绝不 strip 尾随空格），供 apply_review 对主表
+        # 与第二页分别按 (filename, sheet, cell) 登记窄范围审查。
+        residue_sources = [
+            Source(type="workbook", filename=filename, sheet=ws.title,
+                   cell=f"{column_letter(col)}{r}", row=r)
+            for r in residue_rows
+            for col in (oc_col, mso_col, serial_col)
+            if col and ws.cell(r, col).value not in (None, "")
+        ]
         profile.issues.append(_issue(
             "TEMPLATE_RESIDUE_ROWS",
             f"应用表 {ws.title} 第 {residue_rows[0]}"
             f"{'-' + str(residue_rows[-1]) if len(residue_rows) > 1 else ''} 行"
             f"仅有单项身份字段（{vals}），疑似模板残留/页脚，未作为本票身份",
-            sources=[Source(type="workbook", filename=filename, sheet=ws.title,
-                            row=residue_rows[0])],
+            sources=residue_sources,
             action="请确认这些行为模板残留而非有效业务行",
             blocking=False))
     profile.regions.append(SheetRegion(

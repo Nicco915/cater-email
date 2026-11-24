@@ -209,17 +209,57 @@ def _validate_candidate(candidate: Any) -> tuple[dict, list[dict]]:
     kind = candidate.get("kind")
     if kind not in ("machine", "parts"):
         _fail(f"候选业务类型非法：{kind!r}（仅支持 machine/parts）")
-    if candidate.get("needs_confirmation"):
-        _fail("候选仍处于待人工确认状态，不能生成已确认请求")
     issues = candidate.get("issues")
+    # 有效阻断语义与公共确认（confirm_and_create）及 core 已确认路径
+    # 对齐（cater.core.residue.issue_blocking_after_review 单一可信定义，
+    # 函数内导入与 core/api 一致）：白名单残留 issue 仅在全部来源
+    # occurrence 都有精确绑定审查时不再阻断；金额/身份/数值阻断永远
+    # 保持阻断。needs_confirmation 是 preview 期按原始 flags 派生的事
+    # 实快照，窄范围审查后不再刷新，故不能按原始标志二次拒绝。
+    # 导入放在分支外：needs_confirmation 分支在 issues 缺失/None 时
+    # 同样要使用这些名字（None 安全，绝无 UnboundLocalError）。
+    from ..core.residue import (approved_residue_occurrences,
+                                issue_blocking_after_review,
+                                residue_review_metas)
+    blocking: list[dict] = []
     if issues is not None:
         if not isinstance(issues, list) or any(not isinstance(i, dict)
                                                for i in issues):
             _fail("candidate.issues 结构非法")
-        blocking = [i for i in issues if i.get("blocking", True)]
-        if blocking:
-            codes = ", ".join(sorted({str(i.get("code")) for i in blocking}))
-            _fail(f"候选仍存在阻断问题（{codes}），不能生成已确认请求")
+        blocking = [i for i in issues if issue_blocking_after_review(i)]
+    if blocking:
+        codes = ", ".join(sorted({str(i.get("code")) for i in blocking}))
+        _fail(f"候选仍存在阻断问题（{codes}），不能生成已确认请求")
+    if candidate.get("needs_confirmation"):
+        # needs_confirmation 是 preview 期按原始 flags 派生的事实快照，
+        # 窄范围审查后不再刷新，不能凭该过期标志二次拒绝；但它必须能由
+        # 候选自身 issues 真实解释：至少一个原始阻断 issue（审查闭合后
+        # 事实保留、blocking 仍为 True），且其每一条有效审查元数据都通过
+        # residue 既有判定的 occurrence 绑定与 candidate_key/当前资产内容
+        # 哈希绑定（approved_residue_occurrences 同源函数在门禁先行复核，
+        # 执行期再核对一次，不扩信任面）。只有非阻断警告、原始阻断被无
+        # 审查抹去（独立未解决状态）、或审查绑定别票/旧资产的，一律维持
+        # 拒绝。issues 缺失/None 与空列表同语义：无原始阻断可解释，落入
+        # 下方统一结构化拒绝（None 安全，绝不迭代异常）。
+        originally_blocking = [i for i in (issues or [])
+                               if i.get("blocking", True)]
+        approved_keys = {
+            (a["code"], a["filename"], a["sheet"], a["cell"])
+            for a in approved_residue_occurrences(candidate)
+        }
+        explained = all(
+            not issue_blocking_after_review(issue)
+            and all((issue.get("code"), str(m.get("filename") or ""),
+                     str(m.get("sheet") or ""),
+                     str(m.get("cell") or "").strip().upper())
+                    in approved_keys
+                    for m in residue_review_metas(issue))
+            for issue in originally_blocking
+        )
+        if not originally_blocking or not explained:
+            _fail("候选仍处于待人工确认状态（needs_confirmation 无原始阻断"
+                  "，或原始阻断未全部由本票、当前资产及精确 occurrence 的"
+                  "有效白名单审查解释），不能生成已确认请求")
     refs = candidate.get("source_refs")
     if not isinstance(refs, list):
         _fail("候选缺少 source_refs 列表")
@@ -245,6 +285,14 @@ def _validate_candidate(candidate: Any) -> tuple[dict, list[dict]]:
                 not isinstance(region, dict) for region in regions):
             _fail(f"候选 source_refs[{index}].regions 结构非法")
         refs_by_sha[sha] = ref
+    # A2 双发票页来源角色绑定：与 core 门禁同一共享纯函数做完全一致的
+    # fail-closed 结构/绑定校验（candidate 未携带绑定时行为零变化）。
+    if candidate.get("invoice_source_roles") is not None:
+        from ..core.parsing.kit_confirmed import validate_invoice_source_roles
+        try:
+            validate_invoice_source_roles(candidate)
+        except ValueError as exc:
+            _fail(f"invoice_source_roles 绑定无效：{exc}")
     return candidate, refs
 
 
