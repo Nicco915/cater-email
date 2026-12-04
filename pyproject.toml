@@ -37,7 +37,7 @@ cater-app = "cater.app.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["cater.app*", "cater.core*"]
+include = ["cater.app*", "cater.core*", "cater.lite*"]
 namespaces = true
 
 [tool.setuptools.package-data]
