@@ -96,6 +96,51 @@ def read_source_value(entry, workbooks, mail_tables=None):
     return FieldValue(actual, actual, location)
 
 
+def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_total_cell):
+    """Keep the known Care Kit allocation sheet authoritative over its duplicate."""
+    for sheet_name in workbook.sheetnames:
+        sheet = workbook[sheet_name]
+        header = sheet.cell(6, 7).value
+        if not isinstance(header, str) or header.splitlines()[0].strip() != f"INVOICE NO.: {invoice_no}":
+            continue
+        for row in range(12, min(sheet.max_row, 1000) + 1):
+            label = str(sheet.cell(row, 1).value or "").strip().upper()
+            if label not in {"APPLY TO CUTOMS CHARGE", "APPLY TO CUSTOMS CHARGE"}:
+                continue
+            total_row = row + 1
+            total_label = str(sheet.cell(total_row, 1).value or "").strip().upper()
+            if not total_label.startswith("TOTAL AMOUNT") or sheet.cell(total_row, 16).value is None:
+                continue
+            if (parsed.invoice_source.sheet != sheet_name or coverage["amount_column"] != "P"
+                    or coverage["total_cell"] != f"P{total_row}"
+                    or invoice_total_cell != f"J{total_row}"
+                    or any(record.fields["unit_price"].source.cell != f"O{record.row_index}"
+                           for record in parsed.records)):
+                raise ValueError(
+                    f"本票有费用分摊，价格须取 {sheet_name!r} 的 O 列和 P 列，"
+                    f"最终合计取 P{total_row}，发票金额取 J{total_row}。")
+            for supplemental_name in workbook.sheetnames:
+                if supplemental_name == sheet_name:
+                    continue
+                supplemental = workbook[supplemental_name]
+                if (supplemental.cell(6, 7).value != header
+                        or [supplemental.cell(11, col).value for col in (13, 14, 15)]
+                        != ["HS", "中文品名", "申报要素"]):
+                    continue
+                for record in parsed.records:
+                    for field, column in (("hs_code", "M"), ("product_name", "N"), ("spec", "O")):
+                        source = record.fields[field].source
+                        if (source.filename != parsed.invoice_source.filename
+                                or source.sheet != supplemental_name
+                                or source.cell != f"{column}{record.row_index}"
+                                or supplemental.cell(record.row_index, 4).value != record.part_code):
+                            raise ValueError(
+                                f"本票双发票页的 HS、中文品名、申报要素须取 "
+                                f"{supplemental_name!r} 的 M/N/O 列，并核对同行料号。")
+                break
+            return
+
+
 def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=None,
                  answers=None, confirmations=()):
     """Resolve a JSON ticket against task-local sources and write via the core."""
@@ -130,9 +175,12 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
                    for name in ("part_code", "qty", "unit_price")):
                 raise ValueError("配件明细须引用本票发票工作簿")
             parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
+        workbook = workbooks[header.source.filename]
+        check_allocated_kit_price(workbook, invoice_no, parsed, document["coverage"],
+                                  document["invoice_total_cell"])
         return process_parts_standard(
             invoice_no, parsed, destination, output_dir,
-            invoice=workbooks[header.source.filename][header.source.sheet],
+            invoice=workbook[header.source.sheet],
             coverage=document["coverage"], invoice_total_cell=document["invoice_total_cell"],
             confirmations=confirmations)
 
@@ -141,20 +189,22 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
     for record in document["records"]:
         cells = {name: verify(entry) for name, entry in record["invoice_fields"].items()}
         mail = {name: verify(entry) for name, entry in record["mail_fields"].items()}
-        if mail["invoice_no"].value != invoice_no or mail["mso"].value != cells["mso"].value:
-            raise ValueError(
-                f"邮件发票号 {mail['invoice_no'].value!r}、MSO {mail['mso'].value!r} "
-                f"须与工作簿 {invoice_no!r}、{cells['mso'].value!r} 对应。检查邮件行列均从 1 开始。")
-        if len({(f.source.filename, f.source.table_index, f.source.row)
-                for f in mail.values()}) != 1:
+        if any(f.source.type != "mail_html" for f in mail.values()) or len({
+                (f.source.filename, f.source.table_index, f.source.row) for f in mail.values()}) != 1:
             raise ValueError("整机邮件字段须来自同一行")
         if any(field.source.type != "workbook" or field.source.filename != header.source.filename
                for field in cells.values()):
             raise ValueError("整机发票字段须引用本票工作簿")
-        mso = cells["mso"].value
+        if "invoice_no" in mail and mail["invoice_no"].value != invoice_no:
+            raise ValueError(f"邮件发票号 {mail['invoice_no'].value!r} 与工作簿 {invoice_no!r} 不一致。邮件无发票号列时省略该字段。")
+        if "mso" in cells and cells["mso"].value != mail["mso"].value:
+            raise ValueError("邮件 MSO 与工作簿 MSO 不一致")
+        if cells["loader"].value != mail["serial_number"].value:
+            raise ValueError(f"邮件序列号 {mail['serial_number'].value!r} 与工作簿 {cells['loader'].value!r} 不一致")
+        mso = mail["mso"].value
         parsed.invoice_rows.append(MachineRow(
             mso, *(cells[key].value for key in ("model", "loader", "pin", "engine")),
-            cells["mso"].source))
+            cells.get("mso", cells["loader"]).source))
         mail_rows.append(MailRow({name: field.value for name, field in mail.items()},
                                  mail["mso"].source))
     for group in document["weight_groups"]:

@@ -51,6 +51,16 @@ def test_qm30_workbook(tmp_path):
             return run_standard(payload, {source.name: book}, str(tmp_path),
                                 answers={"destination": {"alpha3": "ARE"}}, confirmations=confirmations)
 
+        original_header = document["invoice_no"]
+        document["invoice_no"] = workbook_entry(source, supplement, "G6")
+        with pytest.raises(ValueError, match="有费用分摊"):
+            run()
+        document["invoice_no"] = original_header
+        original_spec = records[0]["fields"]["spec"]
+        records[0]["fields"]["spec"] = workbook_entry(source, invoice, "S12")
+        with pytest.raises(ValueError, match="申报要素须取"):
+            run()
+        records[0]["fields"]["spec"] = original_spec
         assert run()["issues"][0]["code"] == "INVOICE_DIFFERENCE"
         pending = invoice_difference("CQLALB261103KHCB", invoice["P28"].value, invoice["J28"].value, [])
         event = dict(pending, type="invoice_difference_confirmed",
@@ -110,6 +120,13 @@ def test_machine_workbooks(tmp_path):
         assert not list(tmp_path.glob("*.xlsx"))
         mail_fields["mso"]["value"] = actual
         result = run()
+        if result["status"] == "ready":
+            fields.pop("mso")
+            mail_fields.pop("invoice_no")
+            weight["msos"] = [mail_fields["mso"]]
+            serial_only = run()
+            assert serial_only["status"] == "ready", serial_only["issues"]
+            assert serial_only["content_hash"] == result["content_hash"]
     finally:
         book.close()
     assert result["status"] == "ready", result["issues"]
