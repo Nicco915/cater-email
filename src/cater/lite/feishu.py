@@ -1,6 +1,7 @@
 """Feishu transport and matching for a ticket-specific amount confirmation."""
 import json
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -21,8 +22,15 @@ class Feishu:
         if isinstance(body, dict):
             body = json.dumps(body, ensure_ascii=False).encode()
         request = Request("https://open.feishu.cn/open-apis" + path, data=body, headers=headers)
-        with urlopen(request, timeout=30) as response:
-            payload = json.load(response)
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = json.load(response)
+        except HTTPError as exc:
+            try:
+                with exc:
+                    payload = json.load(exc)
+            except (ValueError, UnicodeError):
+                raise RuntimeError(f"飞书 HTTP {exc.code}") from exc
         if payload["code"] != 0:
             raise RuntimeError(f"飞书 API {payload['code']}: {payload.get('msg', '')}")
         return payload
