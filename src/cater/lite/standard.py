@@ -16,6 +16,7 @@ def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
     """
     lines = []
     issues = []
+    pending = None
     amount_column = coverage["amount_column"]
     for record in parsed.records:
         line = {"row": record.row_index}
@@ -44,7 +45,10 @@ def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
         else:
             if pending:
                 issues.append(Issue(code="INVOICE_DIFFERENCE", message=str(pending)))
-    return process_standard(task_id, "parts", parsed, destination, output_dir, issues=issues)
+    result = process_standard(task_id, "parts", parsed, destination, output_dir, issues=issues)
+    if pending:
+        result["invoice_difference"] = pending
+    return result
 
 
 def load_standard(path):

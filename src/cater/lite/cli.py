@@ -34,7 +34,7 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 """
 
 
-def run_local(sources, output, complete, *, references=None, ask=input):
+def run_local(sources, output, complete, *, references=None, ask=input, confirm_difference=None):
     from .standard import run_standard
 
     sources = list(map(Path, sources))
@@ -120,7 +120,13 @@ def run_local(sources, output, complete, *, references=None, ask=input):
             path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
             result = run_standard(path, books, str(output), mail_tables=tables,
                                   references=references, answers=answers)
-            return {k: result[k] for k in ("status", "issues", "artifacts")}
+            pending = result.get("invoice_difference")
+            if pending and confirm_difference:
+                confirmation = confirm_difference(pending)
+                if confirmation:
+                    result = run_standard(path, books, str(output), mail_tables=tables,
+                                          references=references, answers=answers, confirmations=[confirmation])
+            return {k: result[k] for k in ("status", "issues", "artifacts", "business_identity")}
 
         string = {"type": "string"}
         integer = {"type": "integer"}
@@ -157,12 +163,46 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--model", default=settings["DEEPSEEK_MODEL"] or "deepseek-flash")
+    parser.add_argument("--feishu", action="store_true", help="send to the configured test group")
+    parser.add_argument("--reply-eml", type=Path, help="reply to this original test email")
+    parser.add_argument("--feishu-intake", action="store_true", help="the ticket arrived directly in Feishu")
     args = parser.parse_args()
+    if args.feishu and bool(args.reply_eml) == args.feishu_intake:
+        parser.error("飞书交付须指定 --reply-eml 或 --feishu-intake")
+    if not args.feishu and (args.reply_eml or args.feishu_intake):
+        parser.error("交付参数须与 --feishu 一起使用")
     key = settings["DEEPSEEK_API_KEY"]
     if not key:
         parser.error("请在本地环境设置 DEEPSEEK_API_KEY")
     refs = {"machines": import_machine_reference(str(args.reference))} if args.reference else {}
-    result = run_local(args.sources, args.output, deepseek(key, args.model), references=refs)
+    client = gateway = sender = confirmer = None
+    if args.feishu:
+        from cater.app.config import CredentialProvider, _mail_environment, load_config
+        from cater.app.mail.gateway import SmtpGateway
+        from .feishu import Feishu, confirm_difference
+
+        environment = _mail_environment()
+        if args.reply_eml:
+            config = load_config().mail
+            sender = config.account
+            credentials = CredentialProvider(environment)
+            if not config.smtp_host or not sender or not credentials.smtp_password(sender):
+                parser.error("请配置测试邮箱 SMTP 主机、账号和密码")
+            gateway = SmtpGateway(config, credentials)
+        client = Feishu(*(environment.get(f"CATER_FEISHU_{k}", "")
+                          for k in ("APP_ID", "APP_SECRET", "RECEIVE_ID")))
+
+        def confirmer(pending):
+            return confirm_difference(client, pending, args.output / "feishu-question.json")
+
+    result = run_local(args.sources, args.output, deepseek(key, args.model), references=refs,
+                       confirm_difference=confirmer)
+    if client and result["status"] == "ready":
+        from .deliver import deliver
+
+        result["delivery"] = deliver(
+            result, args.output / "delivery.json", task_id=result["business_identity"],
+            feishu=client, original=args.reply_eml, mail=gateway, from_address=sender)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "ready" else 1
 

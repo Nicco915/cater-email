@@ -1,0 +1,113 @@
+"""Feishu transport and matching for a ticket-specific amount confirmation."""
+import json
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+
+class Feishu:
+    def __init__(self, app_id, secret, chat_id):
+        if not app_id or not secret or not chat_id.startswith("oc_"):
+            raise ValueError("配置飞书应用凭据和测试群 chat_id")
+        self.chat_id = chat_id
+        self.token = self._request("/auth/v3/tenant_access_token/internal",
+                                   {"app_id": app_id, "app_secret": secret})["tenant_access_token"]
+
+    def _request(self, path, body=None, *, content_type="application/json"):
+        headers = {"Content-Type": content_type}
+        if getattr(self, "token", None):
+            headers["Authorization"] = f"Bearer {self.token}"
+        if isinstance(body, dict):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        request = Request("https://open.feishu.cn/open-apis" + path, data=body, headers=headers)
+        with urlopen(request, timeout=30) as response:
+            payload = json.load(response)
+        if payload["code"] != 0:
+            raise RuntimeError(f"飞书 API {payload['code']}: {payload.get('msg', '')}")
+        return payload
+
+    def send(self, kind, content, *, request_id=None):
+        body = dict(receive_id=self.chat_id, msg_type=kind,
+                    content=json.dumps(content, ensure_ascii=False))
+        if request_id:
+            body["uuid"] = request_id
+        return self._request("/im/v1/messages?receive_id_type=chat_id", body)["data"]["message_id"]
+
+    def send_file(self, path, *, request_id=None):
+        path = Path(path)
+        boundary = uuid4().hex
+        filename = path.name.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        body = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file_type"\r\n\r\nstream\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file_name"\r\n\r\n{filename}\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            'Content-Type: application/octet-stream\r\n\r\n'
+        ).encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        key = self._request("/im/v1/files", body,
+                            content_type=f"multipart/form-data; boundary={boundary}")["data"]["file_key"]
+        return self.send("file", {"file_key": key}, request_id=request_id)
+
+    def history(self, start_time):
+        query = dict(container_id_type="chat", container_id=self.chat_id,
+                     start_time=start_time, sort_type="ByCreateTimeAsc", page_size=50)
+        while True:
+            data = self._request("/im/v1/messages?" + urlencode(query))["data"]
+            yield from data.get("items", [])
+            if not data.get("has_more"):
+                break
+            query["page_token"] = data["page_token"]
+
+
+def difference_question(pending, question_id):
+    return (f"【{question_id} | {pending['ticket']}】请确认按最终单价申报。\n"
+            f"明细合计 {pending['currency']} {pending['final_total']}，"
+            f"发票总额 {pending['currency']} {pending['invoice_total']}，"
+            f"差额 {pending['currency']} {pending['difference']}。\n"
+            f"请引用本消息回复“确认”，或发送“{question_id} 确认”。")
+
+
+def difference_confirmation(messages, *, chat_id, question_id, message_id, pending):
+    for message in messages:
+        if (message.get("chat_id") != chat_id or message.get("deleted")
+                or message.get("msg_type") != "text"
+                or message.get("sender", {}).get("sender_type") != "user"
+                or not message.get("message_id")):
+            continue
+        text = json.loads(message["body"]["content"]).get("text", "").strip()
+        if ((text == "确认" and message.get("parent_id") == message_id)
+                or text == f"{question_id} 确认"):
+            return dict(pending, type="invoice_difference_confirmed", channel="feishu",
+                        reply_id=message["message_id"])
+    return None
+
+
+def confirm_difference(client, pending, journal, *, timeout=180):
+    """Publish one question and resume waiting from its saved message ID."""
+    import time
+
+    journal = Path(journal)
+    if journal.exists():
+        state = json.loads(journal.read_text(encoding="utf-8"))
+        if state["pending"] != pending or state["chat_id"] != client.chat_id:
+            raise ValueError("差额或测试群已变更，请使用新的任务目录")
+    else:
+        question_id = "Q" + uuid4().hex[:10].upper()
+        state = dict(pending=pending, chat_id=client.chat_id, start_time=int(time.time()),
+                     question_id=question_id)
+        state["message_id"] = client.send("text", {"text": difference_question(pending, question_id)},
+                                          request_id=question_id)
+        journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    if state.get("confirmation"):
+        return state["confirmation"]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        event = difference_confirmation(client.history(state["start_time"]), chat_id=client.chat_id,
+                                        question_id=state["question_id"],
+                                        message_id=state["message_id"], pending=pending)
+        if event:
+            state["confirmation"] = event
+            journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            return event
+        time.sleep(3)
+    return None
