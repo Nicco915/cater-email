@@ -6,8 +6,8 @@ from openpyxl import load_workbook
 from cater.core.api import import_machine_reference, process_job
 
 
-def cells(path):
-    workbook = load_workbook(path, read_only=True)
+def cells(path, *, read_only=True):
+    workbook = load_workbook(path, read_only=read_only)
     try:
         return {sheet.title: {c.coordinate: c.value for row in sheet for c in row
                               if c.value is not None} for sheet in workbook}
@@ -43,7 +43,7 @@ def main():
                     assert len(artifacts) == len(expected)
                     for artifact in artifacts:
                         reference = expected[0] if kind == "parts" else golden / artifact["filename"]
-                        print(artifact["filename"], "MATCH" if cells(reference) ==
+                        print(artifact["filename"], "MATCH" if cells(reference, read_only=False) ==
                               cells(artifact["path"]) else "DIFFERENT")
 
 
