@@ -1861,3 +1861,31 @@ def inspect_sources(request: dict) -> dict:
     from .split_preview import inspect_sources as _inspect
 
     return _inspect(request)
+
+
+def process_standard(task_id, kind, standard, destination, output_dir, *,
+                     references=None, mail_rows=(), issues=()):
+    """Write from checked parser records using the same tail as process_job.
+
+    The caller supplies source-verified records and blocking validation issues.
+    """
+    from .parsing.machine_wb import MachineWorkbookResult
+    from .parsing.parts import PartsParseResult
+
+    references = references or {}
+    countries = CountryIndex(references.get("countries"))
+    issues = list(issues)
+    if not destination or not (destination.get("alpha3") or destination.get("name")):
+        issues.append(Issue(code="MISSING_DESTINATION", field="destination",
+                            message="缺少已确认的目的国"))
+    if kind == "parts" and isinstance(standard, PartsParseResult):
+        if not standard.records:
+            issues.append(Issue(code="NO_RECORDS", message="配件标准件没有明细"))
+        return _finish_parts(task_id, destination, standard, countries,
+                             output_dir, [], issues)
+    if kind == "machine" and isinstance(standard, MachineWorkbookResult):
+        issues.extend(standard.issues)
+        machines = MachineIndex(references.get("machines"), references.get("machine_aliases"))
+        return _finish_machine(task_id, destination, standard, list(mail_rows), None,
+                               [], countries, machines, output_dir, [], issues)
+    raise ValueError("标准件类型与业务类型不匹配")

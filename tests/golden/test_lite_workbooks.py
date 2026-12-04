@@ -5,12 +5,13 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 
-from cater.core.api import _finish_machine, _finish_parts, import_machine_reference
+from cater.core.api import process_standard, import_machine_reference
 from cater.core.models import FieldValue, PartRecord, Source, WeightGroup
 from cater.core.parsing.mail_html import MailRow
 from cater.core.parsing.machine_wb import MachineRow, MachineWorkbookResult
 from cater.core.parsing.parts import PartsParseResult
-from cater.core.references import CountryIndex, MachineIndex
+from cater.lite.checker import invoice_difference
+from cater.lite.standard import process_parts_standard
 from lite_baseline import cells
 
 
@@ -52,8 +53,24 @@ def test_qm30_workbook(tmp_path):
         parsed.gross_weight, parsed.gross_source = gross.value, gross.source
         parsed.packages, parsed.packages_source = packages.value, packages.source
         parsed.invoice_no, parsed.invoice_source = invoice_number(number), number.source
-        result = _finish_parts("QM30", {"alpha3": "ARE"}, parsed, CountryIndex(),
-                               str(tmp_path), [], [])
+        def run(confirmations=()):
+            return process_parts_standard(
+                "QM30", parsed, {"alpha3": "ARE"}, str(tmp_path), invoice=invoice,
+                coverage=dict(first=12, last=26, key_column="D", amount_column="P", total_cell="P28"),
+                invoice_total_cell="J28", confirmations=confirmations)
+
+        assert run()["issues"][0]["code"] == "INVOICE_DIFFERENCE"
+        pending = invoice_difference(parsed.invoice_no, invoice["P28"].value, invoice["J28"].value, [])
+        event = dict(pending, type="invoice_difference_confirmed",
+                     channel="feishu", reply_id="historical-QM30-fixture")
+        record = parsed.records.pop()
+        assert run([event])["issues"][0]["code"] == "STANDARD_CHECK"
+        parsed.records.append(record)
+        qty = record.fields.pop("qty")
+        assert run([event])["issues"][0]["code"] == "MISSING_SOURCE"
+        record.fields["qty"] = qty
+        assert not list(tmp_path.iterdir())
+        result = run([event])
     finally:
         book.close()
     assert result["status"] == "ready", result["issues"]
@@ -85,9 +102,9 @@ def test_machine_workbooks(tmp_path):
     mail = MailRow({key: values[idx] for key, idx in columns.items()},
                    Source(type="mail_html", filename=html.name, table_index=0, row=2))
     refs = import_machine_reference(str(next(Path("database").glob("*.xlsx"))))
-    result = _finish_machine(parsed.invoice_no, {"name": "哈萨克斯坦", "alpha3": "KAZ"}, parsed,
-                             [mail], None, [], CountryIndex(), MachineIndex(refs),
-                             str(tmp_path), [], [])
+    result = process_standard(parsed.invoice_no, "machine", parsed,
+                              {"name": "哈萨克斯坦", "alpha3": "KAZ"}, str(tmp_path),
+                              references={"machines": refs}, mail_rows=[mail])
     assert result["status"] == "ready", result["issues"]
     golden = next(Path("output/整机").glob("Agent最小测试*/CQLMIT261026M-1"))
     for artifact in result["artifacts"]:
