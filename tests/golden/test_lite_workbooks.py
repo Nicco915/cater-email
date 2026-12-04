@@ -1,24 +1,27 @@
 """Offline M1 replay. Source locations are hand selected, expected values come from golden files."""
+import json
 from decimal import Decimal
 from pathlib import Path
 
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
+import pytest
 
 from cater.core.api import process_standard, import_machine_reference
-from cater.core.models import FieldValue, PartRecord, Source, WeightGroup
+from cater.core.models import PartRecord, Source, WeightGroup
 from cater.core.parsing.mail_html import MailRow
 from cater.core.parsing.machine_wb import MachineRow, MachineWorkbookResult
 from cater.core.parsing.parts import PartsParseResult
 from cater.lite.checker import invoice_difference
-from cater.lite.standard import process_parts_standard
+from cater.lite.standard import load_standard, process_parts_standard, read_source_value
 from lite_baseline import cells
 
 
 def workbook_value(path, sheet, coordinate):
     cell = sheet[coordinate]
-    return FieldValue(cell.value, cell.value, Source(
-        type="workbook", filename=path.name, sheet=sheet.title, cell=coordinate))
+    entry = {"value": cell.value, "source": {
+        "type": "workbook", "file": path.name, "sheet": sheet.title, "cell": coordinate}}
+    return read_source_value(entry, {path.name: sheet.parent})
 
 
 def invoice_number(cell):
@@ -40,13 +43,27 @@ def test_qm30_workbook(tmp_path):
     try:
         invoice, supplement, packing = (book[k] for k in ("Invoice ", "Invoice  (2)", "Packing list"))
         parsed = PartsParseResult()
+        records = []
         for row in range(12, 27):
             fields = {}
             for name, column in dict(part_code="D", coo="C", qty="H", unit_price="O",
                                      net_weight="L", hs_code="M", product_name="N", spec="O").items():
                 sheet = supplement if name in ("hs_code", "product_name", "spec") else invoice
-                fields[name] = workbook_value(source, sheet, f"{column}{row}")
-            parsed.records.append(PartRecord(fields["part_code"].value, fields, row))
+                cell = sheet[f"{column}{row}"]
+                fields[name] = {"value": cell.value, "source": {
+                    "type": "workbook", "file": source.name, "sheet": sheet.title,
+                    "cell": cell.coordinate}}
+            records.append({"row": row, "fields": fields})
+        payload = tmp_path / "parts-standard.json"
+        payload.write_text(json.dumps({"version": 1, "kind": "parts", "records": records}),
+                           encoding="utf-8")
+        for record in load_standard(payload)["records"]:
+            fields = {name: read_source_value(entry, {source.name: book})
+                      for name, entry in record["fields"].items()}
+            parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
+        changed = dict(records[0]["fields"]["qty"], value=-1)
+        with pytest.raises(ValueError, match="与原件不符"):
+            read_source_value(changed, {source.name: book})
         gross = workbook_value(source, packing, "K26")
         packages = workbook_value(source, packing, "H26")
         number = workbook_value(source, invoice, "G6")
@@ -69,7 +86,7 @@ def test_qm30_workbook(tmp_path):
         qty = record.fields.pop("qty")
         assert run([event])["issues"][0]["code"] == "MISSING_SOURCE"
         record.fields["qty"] = qty
-        assert not list(tmp_path.iterdir())
+        assert not list(tmp_path.glob("*.xlsx"))
         result = run([event])
     finally:
         book.close()
@@ -99,8 +116,19 @@ def test_machine_workbooks(tmp_path):
     assert values[8] == parsed.invoice_no and values[11] == machine.mso
     columns = dict(order=1, dealer_code=2, material=5, serial_number=6,
                    total_sales_price=7, mso=11, dealer_order=12)
-    mail = MailRow({key: values[idx] for key, idx in columns.items()},
-                   Source(type="mail_html", filename=html.name, table_index=0, row=2))
+    payload = tmp_path / "machine-standard.json"
+    payload.write_text(json.dumps({"version": 1, "kind": "machine", "mail_fields": {
+        key: {"value": values[idx], "source": {"type": "mail_html", "file": html.name,
+                                              "table": 0, "row": 2, "column": idx + 1}}
+        for key, idx in columns.items()}}), encoding="utf-8")
+    document = load_standard(payload)
+    tables = {html.name: [[[], values]]}
+    mail_values = {key: read_source_value(entry, {}, tables).value
+                   for key, entry in document["mail_fields"].items()}
+    document["mail_fields"]["mso"]["value"] = "different-mso"
+    with pytest.raises(ValueError, match="与原件不符"):
+        read_source_value(document["mail_fields"]["mso"], {}, tables)
+    mail = MailRow(mail_values, Source(type="mail_html", filename=html.name, table_index=0, row=2))
     refs = import_machine_reference(str(next(Path("database").glob("*.xlsx"))))
     result = process_standard(parsed.invoice_no, "machine", parsed,
                               {"name": "哈萨克斯坦", "alpha3": "KAZ"}, str(tmp_path),

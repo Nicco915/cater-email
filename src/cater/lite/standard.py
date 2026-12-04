@@ -43,3 +43,51 @@ def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
             if pending:
                 issues.append(Issue(code="INVOICE_DIFFERENCE", message=str(pending)))
     return process_standard(task_id, "parts", parsed, destination, output_dir, issues=issues)
+
+
+def load_standard(path):
+    """Load a versioned standard document from UTF-8 JSON."""
+    import json
+    from pathlib import Path
+
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    if (not isinstance(document, dict) or document.get("version") != 1
+            or document.get("kind") not in ("parts", "machine")):
+        raise ValueError("标准件须声明 version=1 及有效的 kind")
+    return document
+
+
+def read_source_value(entry, workbooks, mail_tables=None):
+    """Verify a declared scalar against sources opened by the current task.
+
+    Workbook keys and mail keys are task-local names. Mail positions use
+    one-based rows and columns and a zero-based table index.
+    """
+    from cater.core.models import FieldValue, Source
+    from cater.core.numbertext import to_decimal
+
+    source = entry["source"]
+    filename = source["file"]
+    value = entry["value"]
+    if source["type"] == "workbook":
+        sheet, cell = source["sheet"], source["cell"]
+        actual = workbooks[filename][sheet][cell].value
+        location = Source(type="workbook", filename=filename, sheet=sheet, cell=cell)
+    elif source["type"] == "mail_html":
+        table, row, column = (source[key] for key in ("table", "row", "column"))
+        if table < 0 or row < 1 or column < 1:
+            raise ValueError("邮件表格位置超出范围")
+        actual = (mail_tables or {})[filename][table][row - 1][column - 1]
+        location = Source(type="mail_html", filename=filename, table_index=table,
+                          row=row, detail=f"column={column}")
+    else:
+        raise ValueError("未知标准件来源类型")
+
+    if isinstance(actual, (int, float)) and not isinstance(actual, bool):
+        expected = to_decimal(value)
+        matched = expected is not None and expected.is_finite() and expected == to_decimal(actual)
+    else:
+        matched = isinstance(value, str) and isinstance(actual, str) and value.strip() == actual.strip()
+    if not matched:
+        raise ValueError(f"标准件值与原件不符：{location.to_dict()}")
+    return FieldValue(actual, actual, location)
