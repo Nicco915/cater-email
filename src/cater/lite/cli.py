@@ -162,6 +162,7 @@ def main():
     parser.add_argument("sources", nargs="*")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--config", type=Path, help="TOML configuration for original-mail reply")
     parser.add_argument("--model", default=settings["DEEPSEEK_MODEL"] or "deepseek-flash")
     parser.add_argument("--feishu", action="store_true", help="send to the configured test group")
     parser.add_argument("--reply-eml", type=Path, help="reply to this original test email")
@@ -189,7 +190,7 @@ def main():
 
         environment = _mail_environment()
         if args.reply_eml:
-            config = load_config().mail
+            config = load_config(args.config).mail
             sender = config.account
             credentials = CredentialProvider(environment)
             if not config.smtp_host or not sender or not credentials.smtp_password(sender):
