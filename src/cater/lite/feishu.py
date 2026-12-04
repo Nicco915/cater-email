@@ -83,6 +83,11 @@ def difference_confirmation(messages, *, chat_id, question_id, message_id, pendi
                 or not message.get("message_id")):
             continue
         text = json.loads(message["body"]["content"]).get("text", "").strip()
+        mention_keys = {item.get("key") for item in message.get("mentions", [])}
+        words = text.split()
+        while words and words[0] in mention_keys:
+            words.pop(0)
+        text = " ".join(words)
         if ((text == "确认" and message.get("parent_id") == message_id)
                 or text == f"{question_id} 确认"):
             return dict(pending, type="invoice_difference_confirmed", channel="feishu",

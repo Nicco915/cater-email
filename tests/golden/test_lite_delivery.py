@@ -24,7 +24,8 @@ class TestGroup:
             yield dict(chat_id=group, parent_id=parent, msg_type="text",
                        message_id=f"om_reply_{parent}_{group}",
                        sender={"sender_type": "user"},
-                       body={"content": json.dumps({"text": "确认"})})
+                       mentions=[{"key": "@_user_1"}],
+                       body={"content": json.dumps({"text": "@_user_1 确认"})})
 
     def send_file(self, path, *, request_id):
         self.files.append((path, request_id))
