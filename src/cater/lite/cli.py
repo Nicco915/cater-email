@@ -159,14 +159,20 @@ def deepseek_settings():
 def main():
     settings = deepseek_settings()
     parser = argparse.ArgumentParser()
-    parser.add_argument("sources", nargs="+")
+    parser.add_argument("sources", nargs="*")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--model", default=settings["DEEPSEEK_MODEL"] or "deepseek-flash")
     parser.add_argument("--feishu", action="store_true", help="send to the configured test group")
     parser.add_argument("--reply-eml", type=Path, help="reply to this original test email")
     parser.add_argument("--feishu-intake", action="store_true", help="the ticket arrived directly in Feishu")
+    parser.add_argument("--scan-feishu-since", type=int, metavar="UNIX_SECONDS",
+                        help="scan the test group and process user-submitted attachments")
     args = parser.parse_args()
+    if args.scan_feishu_since is not None and (args.sources or not args.feishu_intake):
+        parser.error("扫描模式须用 --feishu --feishu-intake，输入来自群附件")
+    if args.scan_feishu_since is None and not args.sources:
+        parser.error("请提供输入文件")
     if args.feishu and bool(args.reply_eml) == args.feishu_intake:
         parser.error("飞书交付须指定 --reply-eml 或 --feishu-intake")
     if not args.feishu and (args.reply_eml or args.feishu_intake):
@@ -175,7 +181,7 @@ def main():
     if not key:
         parser.error("请在本地环境设置 DEEPSEEK_API_KEY")
     refs = {"machines": import_machine_reference(str(args.reference))} if args.reference else {}
-    client = gateway = sender = confirmer = None
+    client = gateway = sender = None
     if args.feishu:
         from cater.app.config import CredentialProvider, _mail_environment, load_config
         from cater.app.mail.gateway import SmtpGateway
@@ -192,17 +198,38 @@ def main():
         client = Feishu(*(environment.get(f"CATER_FEISHU_{k}", "")
                           for k in ("APP_ID", "APP_SECRET", "RECEIVE_ID")))
 
-        def confirmer(pending):
-            return confirm_difference(client, pending, args.output / "feishu-question.json")
+    complete = deepseek(key, args.model)
 
-    result = run_local(args.sources, args.output, deepseek(key, args.model), references=refs,
-                       confirm_difference=confirmer)
-    if client and result["status"] == "ready":
+    def process(sources, output, task=None):
         from .deliver import deliver
 
-        result["delivery"] = deliver(
-            result, args.output / "delivery.json", task_id=result["business_identity"],
-            feishu=client, original=args.reply_eml, mail=gateway, from_address=sender)
+        callback = None
+        if client:
+            def callback(pending):
+                return confirm_difference(client, pending, output / "feishu-question.json")
+        result = run_local(sources, output, complete, references=refs, confirm_difference=callback)
+        if client and result["status"] == "ready":
+            result["delivery"] = deliver(
+                result, output / "delivery.json", task_id=task or result["business_identity"],
+                feishu=client, original=args.reply_eml, mail=gateway, from_address=sender)
+        return result
+
+    if args.scan_feishu_since is not None:
+        from .feishu import intake_tasks
+
+        exit_code = 0
+        for directory, source in intake_tasks(client, args.scan_feishu_since, args.output):
+            done = directory / "done.json"
+            if done.exists():
+                continue
+            result = process([source], directory / "output", task=directory.name)
+            if result["status"] == "ready":
+                done.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            else:
+                exit_code = 1
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return exit_code
+    result = process(args.sources, args.output)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "ready" else 1
 

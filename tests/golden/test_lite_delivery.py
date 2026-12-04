@@ -80,3 +80,30 @@ def test_feishu_only_delivery_and_unchecked_result(tmp_path):
                      task_id="QM30", feishu=group)
     assert result["mail"] == "飞书来件，无原邮件"
     assert len(group.files) == 1
+
+
+def test_intake_downloads_one_quoted_user_attachment(tmp_path):
+    from cater.lite.feishu import intake_tasks
+
+    def item(mid, kind, content, **extra):
+        return dict(message_id=mid, chat_id="oc_test", msg_type=kind,
+                    sender={"sender_type": "user"},
+                    body={"content": json.dumps(content)}, **extra)
+
+    messages = [
+        item("om_input", "file", {"file_name": "source.xlsx", "file_key": "file_test"}),
+        item("om_reply", "text", {"text": "CATER 建单"}, parent_id="om_input"),
+        item("om_other", "file", {"file_name": "other.xlsx", "file_key": "unused"}),
+    ]
+    requests = []
+
+    def download(message_id, key):
+        requests.append((message_id, key))
+        return b"workbook"
+
+    group = SimpleNamespace(chat_id="oc_test", history=lambda _: messages,
+                            download_attachment=download)
+    [(directory, source)] = list(intake_tasks(group, 0, tmp_path))
+    assert source.read_bytes() == b"workbook"
+    assert list(intake_tasks(group, 0, tmp_path)) == [(directory, source)]
+    assert requests == [("om_input", "file_test")]

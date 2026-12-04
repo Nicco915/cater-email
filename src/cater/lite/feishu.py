@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -55,6 +55,21 @@ class Feishu:
         key = self._request("/im/v1/files", body,
                             content_type=f"multipart/form-data; boundary={boundary}")["data"]["file_key"]
         return self.send("file", {"file_key": key}, request_id=request_id)
+
+    def download_attachment(self, message_id, file_key):
+        path = f"/im/v1/messages/{quote(message_id, safe='')}/resources/{quote(file_key, safe='')}"
+        request = Request("https://open.feishu.cn/open-apis" + path + "?type=file",
+                          headers={"Authorization": f"Bearer {self.token}"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                return response.read()
+        except HTTPError as exc:
+            try:
+                with exc:
+                    payload = json.load(exc)
+            except ValueError:
+                raise RuntimeError(f"飞书下载 HTTP {exc.code}") from exc
+            raise RuntimeError(f"飞书下载 {payload.get('code')}: {payload.get('msg', '')}") from exc
 
     def history(self, start_time):
         query = dict(container_id_type="chat", container_id=self.chat_id,
@@ -124,3 +139,41 @@ def confirm_difference(client, pending, journal, *, timeout=180):
             return event
         time.sleep(3)
     return None
+
+
+def intake_tasks(client, start_time, root, *, command="CATER 建单"):
+    """Stage attachments from user messages explicitly submitted to the bot."""
+    import re
+
+    messages = {m["message_id"]: m for m in client.history(start_time)
+                if m.get("message_id") and not m.get("deleted")
+                and m.get("chat_id") == client.chat_id
+                and m.get("sender", {}).get("sender_type") == "user"}
+    for reply in messages.values():
+        if reply.get("msg_type") != "text":
+            continue
+        content = json.loads(reply["body"]["content"])
+        words = content.get("text", "").split()
+        mentions = {item.get("key") for item in reply.get("mentions", [])}
+        while words and words[0] in mentions:
+            words.pop(0)
+        if " ".join(words) != command:
+            continue
+        message_id = reply.get("parent_id")
+        file = messages.get(message_id)
+        if not file or file.get("msg_type") != "file" or not re.fullmatch(r"om_[A-Za-z0-9_]+", message_id):
+            continue
+        content = json.loads(file["body"]["content"])
+        name = content.get("file_name", "")
+        if (not name or name in (".", "..") or any(char in name for char in '/\\:\r\n')
+                or Path(name).suffix.lower() not in (".xlsx", ".xls", ".eml")):
+            continue
+        directory = Path(root) / message_id
+        source = directory / "input" / name
+        if not source.exists():
+            source.parent.mkdir(parents=True, exist_ok=True)
+            data = client.download_attachment(message_id, content["file_key"])
+            temporary = source.with_suffix(".part")
+            temporary.write_bytes(data)
+            temporary.replace(source)
+        yield directory, source
