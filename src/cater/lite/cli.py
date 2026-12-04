@@ -103,9 +103,13 @@ def run_local(sources, output, complete, *, references=None, ask=input):
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
         def ask_business(question):
-            answer = ask(f"{question}\n答复（目的国请用 ISO 三位代码）> ").strip()
+            answer = ask(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ").strip()
             key = str(len(answers) + 1)
-            answers[key] = {"alpha3": answer.upper()} if len(answer) == 3 and answer.isalpha() else {"name": answer}
+            code, _, name = answer.partition(" ")
+            if len(code) == 3 and code.isascii() and code.isalpha():
+                answers[key] = {"alpha3": code.upper(), "name": name.strip()}
+            else:
+                answers[key] = {"name": answer}
             return {"answer_id": key, "answer": answer}
 
         def submit_standard(document):
