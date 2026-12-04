@@ -157,7 +157,7 @@ def intake_tasks(client, start_time, root, *, command="CATER 建单"):
         mentions = {item.get("key") for item in reply.get("mentions", [])}
         while words and words[0] in mentions:
             words.pop(0)
-        if " ".join(words) != command:
+        if "".join(words) != "".join(command.split()):
             continue
         message_id = reply.get("parent_id")
         file = messages.get(message_id)

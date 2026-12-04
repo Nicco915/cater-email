@@ -92,7 +92,7 @@ def test_intake_downloads_one_quoted_user_attachment(tmp_path):
 
     messages = [
         item("om_input", "file", {"file_name": "source.xlsx", "file_key": "file_test"}),
-        item("om_reply", "text", {"text": "CATER 建单"}, parent_id="om_input"),
+        item("om_reply", "text", {"text": "CATER建单"}, parent_id="om_input"),
         item("om_other", "file", {"file_name": "other.xlsx", "file_key": "unused"}),
     ]
     requests = []
