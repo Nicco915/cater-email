@@ -1,6 +1,8 @@
 """Read source cells and reconcile the detail lines of a parts invoice."""
 from decimal import Decimal, ROUND_HALF_UP
 
+from openpyxl.utils.cell import coordinate_to_tuple
+
 from cater.core.numbertext import to_decimal
 
 
@@ -8,7 +10,7 @@ def check_invoice_lines(sheet, lines, *, first, last, key_column, total_cell):
     """Check one declared invoice region. Return all discrepancies before writing."""
     errors = []
     expected = {r for r in range(first, last + 1)
-                if sheet[f"{key_column}{r}"].value not in (None, "")}
+                if sheet.cell(*coordinate_to_tuple(f"{key_column}{r}")).value not in (None, "")}
     seen = set()
     total = Decimal(0)
     for line in lines:
@@ -18,8 +20,8 @@ def check_invoice_lines(sheet, lines, *, first, last, key_column, total_cell):
         seen.add(row)
         for field in ("part_code", "qty", "unit_price", "amount"):
             entry = line[field]
-            cell = sheet[entry["cell"]]
-            if cell.row != row:
+            cell = sheet.cell(*coordinate_to_tuple(entry["cell"]))
+            if coordinate_to_tuple(cell.coordinate)[0] != row:
                 errors.append(f"{field}: wrong row {cell.coordinate}")
             if field == "part_code":
                 equal = (cell.coordinate == f"{key_column}{row}" and
@@ -40,7 +42,7 @@ def check_invoice_lines(sheet, lines, *, first, last, key_column, total_cell):
             total += amount
     if seen != expected:
         errors.append(f"coverage mismatch: {sorted(seen ^ expected)}")
-    expected_total = to_decimal(sheet[total_cell].value)
+    expected_total = to_decimal(sheet.cell(*coordinate_to_tuple(total_cell)).value)
     if expected_total is None or abs(expected_total - total) >= Decimal("0.005"):
         errors.append(f"total mismatch at {total_cell}")
     return errors

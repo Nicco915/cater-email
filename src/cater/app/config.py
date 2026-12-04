@@ -48,6 +48,8 @@ def _mail_environment() -> dict[str, str]:
                 line = line[7:].lstrip()
             key, separator, value = line.partition("=")
             key, value = key.strip(), value.strip()
+            if key in {"DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"} and separator:
+                continue
             if not separator or not key.startswith("CATER_"):
                 raise ConfigurationError(f"Invalid environment file entry at line {number}")
             if value.startswith((chr(34), chr(39))):

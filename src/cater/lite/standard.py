@@ -1,4 +1,6 @@
 """Validate a sourced parts standard before calling the core writer."""
+from openpyxl.utils.cell import coordinate_to_tuple
+
 from cater.core.api import process_standard
 from cater.core.models import Issue
 
@@ -26,7 +28,7 @@ def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
                 continue
             line[name] = {"cell": source.cell,
                           "value": record.part_code if name == "part_code" else field.value}
-        amount = invoice[f"{amount_column}{record.row_index}"]
+        amount = invoice.cell(*coordinate_to_tuple(f"{amount_column}{record.row_index}"))
         line["amount"] = {"cell": amount.coordinate, "value": amount.value}
         lines.append(line)
     if not issues:
@@ -35,8 +37,8 @@ def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
                       for error in check_invoice_lines(invoice, lines, **options))
     if not issues:
         try:
-            pending = invoice_difference(parsed.invoice_no, invoice[coverage["total_cell"]].value,
-                                         invoice[invoice_total_cell].value, confirmations)
+            pending = invoice_difference(parsed.invoice_no, invoice.cell(*coordinate_to_tuple(coverage["total_cell"])).value,
+                                         invoice.cell(*coordinate_to_tuple(invoice_total_cell)).value, confirmations)
         except ValueError as exc:
             issues.append(Issue(code="MISSING_TOTAL", message=str(exc)))
         else:
@@ -68,13 +70,14 @@ def read_source_value(entry, workbooks, mail_tables=None):
 
     source = entry["source"]
     filename = source["file"]
-    value = entry["value"]
+    value = entry.get("value")
     if source["type"] == "workbook":
         sheet, cell = source["sheet"], source["cell"]
-        actual = workbooks[filename][sheet][cell].value
+        row, column = coordinate_to_tuple(cell)
+        actual = workbooks[filename][sheet].cell(row, column).value
         location = Source(type="workbook", filename=filename, sheet=sheet, cell=cell)
     elif source["type"] == "mail_html":
-        table, row, column = (source[key] for key in ("table", "row", "column"))
+        table, row, column = (int(source[key]) for key in ("table", "row", "column"))
         if table < 0 or row < 1 or column < 1:
             raise ValueError("邮件表格位置超出范围")
         actual = (mail_tables or {})[filename][table][row - 1][column - 1]
@@ -88,7 +91,7 @@ def read_source_value(entry, workbooks, mail_tables=None):
         matched = expected is not None and expected.is_finite() and expected == to_decimal(actual)
     else:
         matched = isinstance(value, str) and isinstance(actual, str) and value.strip() == actual.strip()
-    if not matched:
+    if ("value" in entry and not matched) or actual in (None, ""):
         raise ValueError(f"标准件值与原件不符：{location.to_dict()}")
     return FieldValue(actual, actual, location)
 
@@ -139,7 +142,9 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
         cells = {name: verify(entry) for name, entry in record["invoice_fields"].items()}
         mail = {name: verify(entry) for name, entry in record["mail_fields"].items()}
         if mail["invoice_no"].value != invoice_no or mail["mso"].value != cells["mso"].value:
-            raise ValueError("邮件发票号或 MSO 与工作簿不一致")
+            raise ValueError(
+                f"邮件发票号 {mail['invoice_no'].value!r}、MSO {mail['mso'].value!r} "
+                f"须与工作簿 {invoice_no!r}、{cells['mso'].value!r} 对应。检查邮件行列均从 1 开始。")
         if len({(f.source.filename, f.source.table_index, f.source.row)
                 for f in mail.values()}) != 1:
             raise ValueError("整机邮件字段须来自同一行")

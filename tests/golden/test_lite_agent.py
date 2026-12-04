@@ -24,3 +24,18 @@ def test_tool_loop_retries_invalid_submission(tmp_path):
     assert result["status"] == "ready"
     messages = json.loads(history.read_text())
     assert json.loads(messages[3]["content"]) == {"error": "缺少版本"}
+
+
+def test_lite_reads_project_env(tmp_path, monkeypatch):
+    from cater.app.config import _mail_environment
+    from cater.lite.cli import deepseek_settings
+
+    path = tmp_path / ".env"
+    path.write_text('DEEPSEEK_API_KEY="test-key"\nCATER_IMAP_PASSWORD=mail-test\n')
+    monkeypatch.setenv("CATER_ENV_FILE", str(path))
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("CATER_IMAP_PASSWORD", raising=False)
+    assert deepseek_settings()["DEEPSEEK_API_KEY"] == "test-key"
+    assert _mail_environment()["CATER_IMAP_PASSWORD"] == "mail-test"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "override")
+    assert deepseek_settings()["DEEPSEEK_API_KEY"] == "override"

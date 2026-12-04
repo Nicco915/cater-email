@@ -44,5 +44,5 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
                     return result
                 if submissions == 4 or any(issue["code"] == "INVOICE_DIFFERENCE"
                                            for issue in result.get("issues", [])):
-                    return result
+                    return {"status": "waiting_input", **result}
     raise ValueError("模型调用轮数已达上限")
