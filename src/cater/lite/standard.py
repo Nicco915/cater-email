@@ -91,3 +91,78 @@ def read_source_value(entry, workbooks, mail_tables=None):
     if not matched:
         raise ValueError(f"标准件值与原件不符：{location.to_dict()}")
     return FieldValue(actual, actual, location)
+
+
+def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=None,
+                 answers=None, confirmations=()):
+    """Resolve a JSON ticket against task-local sources and write via the core."""
+    from cater.core.models import PartRecord, WeightGroup
+    from cater.core.numbertext import to_decimal
+    from cater.core.parsing.machine_wb import MachineRow, MachineWorkbookResult
+    from cater.core.parsing.mail_html import MailRow
+    from cater.core.parsing.parts import PartsParseResult
+
+    document = load_standard(path)
+
+    def verify(entry):
+        return read_source_value(entry, workbooks, mail_tables)
+
+    header = verify(document["invoice_no"])
+    label, sep, invoice_no = str(header.value).splitlines()[0].partition(":")
+    if header.source.type != "workbook" or not sep or label.strip().upper() != "INVOICE NO." or not invoice_no.strip():
+        raise ValueError("发票号来源缺少 INVOICE NO. 标记")
+    invoice_no = invoice_no.strip()
+    answer_id = document["destination_answer"]
+    destination = (answers or {}).get(answer_id)
+    if not destination:
+        raise ValueError("缺少目的国答复")
+    if document["kind"] == "parts":
+        gross, packages = (verify(document[key]) for key in ("gross_weight", "packages"))
+        parsed = PartsParseResult(invoice_no=invoice_no, invoice_source=header.source,
+                                  gross_weight=gross.value, gross_source=gross.source,
+                                  packages=packages.value, packages_source=packages.source)
+        for record in document["records"]:
+            fields = {name: verify(entry) for name, entry in record["fields"].items()}
+            if any(fields[name].source.filename != header.source.filename
+                   for name in ("part_code", "qty", "unit_price")):
+                raise ValueError("配件明细须引用本票发票工作簿")
+            parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
+        return process_parts_standard(
+            invoice_no, parsed, destination, output_dir,
+            invoice=workbooks[header.source.filename][header.source.sheet],
+            coverage=document["coverage"], invoice_total_cell=document["invoice_total_cell"],
+            confirmations=confirmations)
+
+    parsed = MachineWorkbookResult(invoice_no=invoice_no, invoice_source=header.source)
+    mail_rows = []
+    for record in document["records"]:
+        cells = {name: verify(entry) for name, entry in record["invoice_fields"].items()}
+        mail = {name: verify(entry) for name, entry in record["mail_fields"].items()}
+        if mail["invoice_no"].value != invoice_no or mail["mso"].value != cells["mso"].value:
+            raise ValueError("邮件发票号或 MSO 与工作簿不一致")
+        if len({(f.source.filename, f.source.table_index, f.source.row)
+                for f in mail.values()}) != 1:
+            raise ValueError("整机邮件字段须来自同一行")
+        if any(field.source.type != "workbook" or field.source.filename != header.source.filename
+               for field in cells.values()):
+            raise ValueError("整机发票字段须引用本票工作簿")
+        mso = cells["mso"].value
+        parsed.invoice_rows.append(MachineRow(
+            mso, *(cells[key].value for key in ("model", "loader", "pin", "engine")),
+            cells["mso"].source))
+        mail_rows.append(MailRow({name: field.value for name, field in mail.items()},
+                                 mail["mso"].source))
+    for group in document["weight_groups"]:
+        qty, net, gross = (verify(group[key]) for key in ("qty", "net", "gross"))
+        msos = [verify(entry).value for entry in group["msos"]]
+        count = to_decimal(qty.value)
+        if not count or count != len(set(msos)) or len(msos) != len(set(msos)):
+            raise ValueError("重量组数量与 MSO 清单不一致")
+        parsed.weight_groups.append(WeightGroup(
+            msos, int(count), to_decimal(net.value), to_decimal(gross.value),
+            net.source, qty.source, net.source, gross.source))
+    if {row.mso for row in parsed.invoice_rows} != {
+            mso for group in parsed.weight_groups for mso in group.msos}:
+        raise ValueError("重量组未覆盖全部整机记录")
+    return process_standard(invoice_no, "machine", parsed, destination, output_dir,
+                            references=references, mail_rows=mail_rows)
