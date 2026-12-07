@@ -274,6 +274,44 @@ def test_disconnect_then_recovery_within_one_run(tmp_path):
     assert "daemon exit reason=interrupt cycles=2" in log
 
 
+def test_completed_mail_group_logs_once_across_cycles(tmp_path):
+    group = tmp_path / "mail-abc"
+    (group / "subtasks" / "t1").mkdir(parents=True)
+    (group / "group.json").write_text(json.dumps(
+        {"key": "mail-abc", "subject": "第三批8台", "message_id": "<m@x>"}),
+        encoding="utf-8")
+    (group / "subtasks" / "t1" / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": TICKET,
+         "artifacts": [{"filename": "a.xlsx"}]}), encoding="utf-8")
+    receipts = {"mail": {"message_id": "<r@x>", "accepted_at": "2026-12-07T00:00:00Z"}}
+    (group / "delivery.json").write_text(json.dumps(receipts), encoding="utf-8")
+    document = {"status": "ready", "issues": [], "artifacts": [],
+                "business_identity": TICKET, "task": "mail-abc", "delivery": receipts}
+
+    def scan(name):
+        if name == "mail":
+            return 0, render([document]), ""
+        return 0, "", ""
+
+    config = tmp_path / "mail.toml"
+    config.write_text("[mail]\n", encoding="utf-8")
+    sleeps = iter([None])
+
+    def sleep(_seconds):
+        try:
+            next(sleeps)
+        except StopIteration:
+            raise KeyboardInterrupt
+
+    lite_daemon.run(make_args(tmp_path, once=False, config=config),
+                    run_scan=scan, sleep=sleep)
+
+    # 每轮三路扫描各产生一次中间状态：合并后只记真实变化，
+    # 已完成的邮件组不得每轮重复打印（票数多时不会放大日志）
+    log = read_log(tmp_path)
+    assert log.count(f"ticket {TICKET} task=mail-abc state=ready") == 1
+
+
 def test_disconnect_streak_counts_consecutive_errors(tmp_path):
     def scan(name):
         if name == "feishu":

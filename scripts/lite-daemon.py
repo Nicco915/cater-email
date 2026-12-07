@@ -384,6 +384,7 @@ def run(args, *, run_scan=None, sleep=time.sleep):
             heartbeat["cycles"] += 1
             cycle = heartbeat["cycles"]
             results = {}
+            documents = []
             for name in scanners:
                 logger.info("scan start cycle=%s source=%s", cycle, name)
                 began = time.monotonic()
@@ -392,30 +393,34 @@ def run(args, *, run_scan=None, sleep=time.sleep):
                 except Exception as exc:  # noqa: BLE001 — 周期错误不退出守护进程
                     returncode, out, err = 1, "", f"{type(exc).__name__}: {exc}"
                 duration = round(time.monotonic() - began, 1)
-                result, detail, documents, _ = classify(returncode, out, err)
+                result, detail, found, _ = classify(returncode, out, err)
                 results[name] = result
+                documents.extend(found)
                 heartbeat["sources"][name].update(last_scan_at=utc_now(),
                                                   last_result=result)
                 logger.log(logging.ERROR if result == "error" else logging.INFO,
                            "scan done cycle=%s source=%s rc=%s result=%s duration=%ss %s",
                            cycle, name, returncode, result, duration, detail)
-                tasks = merge_results(scan_tasks(root), documents, cycle_started)
-                for record in sorted(tasks.values(),
-                                     key=lambda item: (item["task"] or "", item["ticket"] or "")):
-                    key = record["task"] or f"ticket:{record['ticket']}"
-                    marker = (record["state"], record["detail"])
-                    if previous.get(key) != marker:
-                        previous[key] = marker
-                        logger.info("ticket %s task=%s state=%s question=%s %s",
-                                    record["ticket"] or "?", record["task"] or "?",
-                                    record["state"], record["question_id"] or "-",
-                                    record["detail"] or "")
-                atomic_write_json(tasks_path, {
-                    "updated_at": cycle_started,
-                    "tasks": sorted(tasks.values(),
-                                    key=lambda item: (item["task"] or "", item["ticket"] or "")),
-                })
                 beat()
+            # 三路扫描合并后再比较状态：同一任务在单轮内会被不同来源以不同
+            # detail 覆盖，逐来源比较会让已完成任务每轮重复打印并随票数放大
+            tasks = merge_results(scan_tasks(root), documents, cycle_started)
+            for record in sorted(tasks.values(),
+                                 key=lambda item: (item["task"] or "", item["ticket"] or "")):
+                key = record["task"] or f"ticket:{record['ticket']}"
+                marker = (record["state"], record["detail"])
+                if previous.get(key) != marker:
+                    previous[key] = marker
+                    logger.info("ticket %s task=%s state=%s question=%s %s",
+                                record["ticket"] or "?", record["task"] or "?",
+                                record["state"], record["question_id"] or "-",
+                                record["detail"] or "")
+            atomic_write_json(tasks_path, {
+                "updated_at": cycle_started,
+                "tasks": sorted(tasks.values(),
+                                key=lambda item: (item["task"] or "", item["ticket"] or "")),
+            })
+            beat()
             order = {"error": 2, "waiting": 1, "ok": 0}
             worst = max(results.values(), key=lambda item: order.get(item, 0))
             heartbeat["consecutive_errors"] = (
