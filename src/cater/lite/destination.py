@@ -99,8 +99,23 @@ def derive_destination(subject, body_text, *, index=None):
     return decide(evidence, index)
 
 
+def _is_strong(item):
+    """Strong evidence is an explicit destination label in the ticket's own
+    content (workbook cell or body text). Subject mentions and route phrases
+    ("from China to TZ") anywhere only nominate a candidate: the business
+    confirms those in Feishu before tables are produced."""
+    if item["rule"] == "workbook_label":
+        return True
+    return item["rule"] in {"label_zh", "label_en"} and item["source"] != "subject"
+
+
 def decide(evidence, index=None):
-    """Fold evidence items into one destination, a conflict, or None."""
+    """Fold evidence items into one destination, a conflict, or None.
+
+    A consistent result carries ``confirmation_needed``: True when no strong
+    (explicit content label) evidence supports it, so callers ask the
+    business to confirm the candidate instead of writing tables directly.
+    """
     if not evidence:
         return None
     codes = {item["alpha3"] for item in evidence}
@@ -109,7 +124,8 @@ def decide(evidence, index=None):
     index = index or CountryIndex()
     alpha3 = codes.pop()
     return {"alpha3": alpha3, "name": index.name_of(alpha3) or alpha3,
-            "evidence": evidence}
+            "evidence": evidence,
+            "confirmation_needed": not any(_is_strong(item) for item in evidence)}
 
 
 def workbook_destination(path, *, index=None, max_rows=120, max_cols=40):

@@ -109,14 +109,14 @@ class FakeGroup:
             body={"content": json.dumps({"text": text}, ensure_ascii=False)}))
 
 
-def make_eml(subject, *, html="<p>见附件。</p>", attachments=(), message_id="<m@test>",
-             sender=SENDER):
+def make_eml(subject, *, html="<p>见附件。</p>", text="见附件。", attachments=(),
+             message_id="<m@test>", sender=SENDER):
     message = EmailMessage()
     message["From"] = sender
     message["To"] = MONITOR
     message["Subject"] = subject
     message["Message-ID"] = message_id
-    message.set_content("见附件。")
+    message.set_content(text)
     message.add_alternative(html, subtype="html")
     for name, data in attachments:
         message.add_attachment(data, maintype="application",
@@ -145,6 +145,7 @@ def test_destination_from_real_tanzania_sample():
     result = derive_destination(str(message.get("Subject") or ""), text)
     assert result["alpha3"] == "TZA" and result["name"] == "坦桑尼亚"
     assert {item["rule"] for item in result["evidence"]} >= {"subject_leading", "route"}
+    assert result["confirmation_needed"] is True  # 仅主题/航线弱证据，须业务确认
 
 
 def test_destination_conflict_and_missing_ask_instead():
@@ -154,6 +155,7 @@ def test_destination_conflict_and_missing_ask_instead():
     assert derive_destination("QM35 配件发票", "见附件。") is None
     labelled = derive_destination("发货通知", "Destination: Tanzania")
     assert labelled["alpha3"] == "TZA"
+    assert labelled["confirmation_needed"] is False  # 正文明确标注，无需确认
 
 
 def test_machine_recipe_direct_output_with_derived_destination(tmp_path):
@@ -276,7 +278,9 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     root = tmp_path / "intake"
     cycle(mailbox, group, root)
     raw = make_eml("哈萨克斯坦 CQLMIT261026M-2 from China to KZ",
-                   html=BODY_1433.read_text(encoding="utf-8"),
+                   html=BODY_1433.read_text(encoding="utf-8").replace(
+                       "</body>", "<p>目的国：哈萨克斯坦</p></body>"),
+                   text="目的国：哈萨克斯坦",
                    attachments=[(M2_WORKBOOK.name, M2_WORKBOOK.read_bytes())],
                    message_id="<2a@test>")
     mailbox.messages.append(raw)
@@ -298,6 +302,35 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     assert subtask["destination_conflict"] is None
     again = cycle(mailbox, group, root)
     assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重发
+
+
+def test_2a_subject_only_destination_needs_feishu_confirmation(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("哈萨克斯坦 CQLMIT261026M-2 from China to KZ",
+                                     html=BODY_1433.read_text(encoding="utf-8"),
+                                     attachments=[(M2_WORKBOOK.name, M2_WORKBOOK.read_bytes())],
+                                     message_id="<2a-weak@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["AWAITING_ANSWER"]
+    assert len(group.questions) == 1
+    assert "初步识别为KAZ 哈萨克斯坦" in group.questions[0][2]
+    assert mailbox.sent == []  # 确认前不出表也不回原线程
+
+    cycle(mailbox, group, root)
+    assert len(group.questions) == 1  # 未答复前不重复发问
+
+    group.reply(f"{group.questions[0][0]} 确认")
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1 and len(mailbox.sent[0].attachments) == 2
+    subtask = json.loads((root / results[0]["task"] / "subtasks" / "t1" / "subtask.json")
+                         .read_text(encoding="utf-8"))
+    assert subtask["destination"]["alpha3"] == "KAZ"
+    assert subtask["destination"]["confirmation_needed"] is True  # 弱证据来源留档
 
 
 # --- 2B：目的国缺失走票内飞书问答，旧 answers.txt 无效 ---------------------------

@@ -48,9 +48,19 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
     if ask is None:
         ask = terminal_ask
     if destination and destination.get("alpha3"):
-        # 原件目的国明确且一致：直接采用并保留来源，不再询问
         derived = f"{destination['alpha3']} {destination.get('name') or ''}".strip()
-        ask = lambda question: derived  # noqa: E731
+        if destination.get("confirmation_needed"):
+            # 只有主题/航线等弱证据：先请业务确认候选目的国，再出表
+            original_ask = ask
+
+            def ask(question, _ask=original_ask, _derived=derived):
+                reply = _ask(f"目的国初步识别为{_derived}（依据主题或正文航线提及，"
+                             "原件内容中未见明确目的国标注）。确认请回复“确认”，"
+                             "否则请回复正确的目的国。")
+                return _derived if "确认" in reply else reply
+        else:
+            # 原件内容目的国明确且一致：直接采用并保留来源，不再询问
+            ask = lambda question: derived  # noqa: E731
     sources = list(map(Path, sources))
     if len({path.name for path in sources}) != len(sources):
         raise ValueError("输入文件名须唯一")
