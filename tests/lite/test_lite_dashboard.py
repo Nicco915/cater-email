@@ -110,24 +110,61 @@ def test_cancelled_subtask_visible_and_restore_endpoint(root, client):
     assert not (group / "subtasks" / "t1" / "cancelled.json").exists()
 
 
-def test_delete_requires_double_confirm_and_single_parent(root, client):
+def test_delete_requires_double_confirm_and_mail_group(root, client):
     client.get("/")
     multi = make_group(root, name="mail-multi9", subtasks=("t1", "t2"))
-    denied = client.post(f"/task/{multi.name}/delete",
-                         data={CSRF_FIELD: csrf(client), "confirm": multi.name},
-                         follow_redirects=False)
-    assert denied.status_code == 409 and multi.exists()
+    ok = client.post(f"/task/{multi.name}/delete",
+                     data={CSRF_FIELD: csrf(client), "confirm": multi.name},
+                     follow_redirects=False)
+    assert ok.status_code == 303 and not multi.exists()  # 多票父邮件允许整组永久删除
 
     single = make_group(root, name="mail-single9")
     wrong = client.post(f"/task/{single.name}/delete",
                         data={CSRF_FIELD: csrf(client), "confirm": "不对"},
                         follow_redirects=False)
     assert wrong.status_code == 409 and single.exists()
+    with_subtask = client.post(f"/task/{single.name}/delete",
+                               data={CSRF_FIELD: csrf(client), "confirm": single.name,
+                                     "subtask": "t1"}, follow_redirects=False)
+    assert with_subtask.status_code == 409 and single.exists()  # 子票不可删除
+    feishu = root / "om_del1"
+    (feishu / "input").mkdir(parents=True)
+    non_mail = client.post(f"/task/{feishu.name}/delete",
+                           data={CSRF_FIELD: csrf(client), "confirm": feishu.name},
+                           follow_redirects=False)
+    assert non_mail.status_code == 409 and feishu.exists()  # 非邮件目录不可删除
     ok = client.post(f"/task/{single.name}/delete",
                      data={CSRF_FIELD: csrf(client), "confirm": single.name},
                      follow_redirects=False)
     assert ok.status_code == 303
     assert not single.exists()
+
+
+def test_detail_hides_delete_for_non_mail_and_covers_question_kinds(root, client):
+    feishu_dir = root / "om_view1"
+    (feishu_dir / "input").mkdir(parents=True)
+    (feishu_dir / "output").mkdir()
+    (feishu_dir / "output" / "feishu-question.json").write_text(json.dumps(
+        {"pending": {"ticket": "T-D1"}, "question_id": "QDIFF9",
+         "start_time": int(time.time())}), encoding="utf-8")
+    text = client.get(f"/task/{feishu_dir.name}").text
+    assert "永久删除" not in text  # 永久删除仅对邮件任务组开放
+    assert "question_published" in text and "QDIFF9" in text  # 差额确认问题同样进时间线
+    assert "lite-logs.ps1" in text  # 无日志文件时如实给出替代入口
+
+
+def test_detail_renders_readonly_ticket_log(root, client):
+    log_file = root / "daemon.log"
+    log_file.write_text("2026-12-07 daemon start\n2026-12-07 ticket T-LOG1 processed ok\n",
+                        encoding="utf-8")
+    heartbeat = json.loads((root / "daemon-heartbeat.json").read_text(encoding="utf-8"))
+    heartbeat["log"]["file"] = str(log_file)
+    (root / "daemon-heartbeat.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+    group = make_group(root, name="mail-log1")
+    ready_subtask(group, "t1", "T-LOG1")
+    text = client.get(f"/task/{group.name}").text
+    assert "ticket T-LOG1 processed ok" in text
+    assert "daemon start" not in text  # 只显示与本票相关的行
 
 
 def test_detail_timeline_shows_events_and_ops(root, client):

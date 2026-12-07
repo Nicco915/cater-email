@@ -164,15 +164,66 @@ def test_partial_cancel_pauses_merged_reply_until_restored(tmp_path):
     assert len(gateway.sent) == 2  # 恢复并齐备后重新具备合并回执资格
 
 
-def test_delete_requires_single_parent_double_confirm_and_drops_dir(tmp_path):
+def test_delete_requires_mail_group_double_confirm_and_drops_dir(tmp_path):
+    # 多票父邮件允许整组永久删除（旧版本曾错误拒绝），子票与非邮件目录一律不行
     multi = make_group(tmp_path, name="mail-multi1", subtasks=("t1", "t2"))
-    with pytest.raises(ops.OpRefused, match="父任务"):
-        ops.delete(tmp_path, multi.name, confirm=multi.name)
+    ops.delete(tmp_path, multi.name, confirm=multi.name)
+    assert not multi.exists()  # 不留下任何去重标记
+
     single = make_group(tmp_path, name="mail-single")
     with pytest.raises(ops.OpRefused, match="二次确认"):
         ops.delete(tmp_path, single.name, confirm="错误")
-    ops.delete(tmp_path, single.name, confirm=single.name)
-    assert not single.exists()  # 不留下任何去重标记
+    with pytest.raises(ops.OpRefused, match="子票"):
+        ops.delete(tmp_path, single.name, confirm=single.name, subtask_name="t1")
+    feishu_dir = tmp_path / "om_x1"
+    (feishu_dir / "input").mkdir(parents=True)
+    with pytest.raises(ops.OpRefused, match="邮件任务组"):
+        ops.delete(tmp_path, feishu_dir.name, confirm=feishu_dir.name)
+    assert single.exists() and feishu_dir.exists()
+
+
+def test_target_dir_rejects_non_tasks_traversal_and_links(tmp_path):
+    group_dir = make_group(tmp_path)
+    watch = tmp_path / "local-input"  # 守护的本地监视目录，不是任务
+    watch.mkdir()
+    plain = tmp_path / "notes"
+    plain.mkdir()
+    for name in (watch.name, plain.name, "..", ".", "mail-x.part", "a/b", "a\\b", ""):
+        with pytest.raises(ops.OpRefused):
+            ops.cancel(tmp_path, name, "t1")
+    link = tmp_path / ("mail-" + "f" * 16)
+    link.symlink_to(group_dir, target_is_directory=True)
+    with pytest.raises(ops.OpRefused):
+        ops.cancel(tmp_path, link.name, "t1")
+    ops.cancel(tmp_path, group_dir.name, "t1")  # 真任务不受影响
+
+
+def test_subtask_name_must_be_legal_tn(tmp_path):
+    group_dir = make_group(tmp_path)
+    for name in ("../../x", "t1/../../x", "evil", "T1", "t", ".."):
+        with pytest.raises(ops.OpRefused):
+            ops.cancel(tmp_path, group_dir.name, name)
+    ops.cancel(tmp_path, group_dir.name, "t1")
+    assert ops.is_cancelled(group_dir / "subtasks" / "t1")
+
+
+def test_busy_guard_covers_any_processing_subtask_and_feishu_sending(tmp_path):
+    group_dir = make_group(tmp_path, subtasks=("t1", "t2"))
+    (group_dir / "subtasks" / "t2" / "processing.json").write_text("{}", encoding="utf-8")
+    ops.cancel(tmp_path, group_dir.name, "t1")  # 子票级操作只看本票标记
+    (group_dir / "subtasks" / "t1" / "cancelled.json").unlink()
+    with pytest.raises(ops.OpRefused, match="处理中"):  # 整组操作挡任一处理中子票
+        ops.cancel(tmp_path, group_dir.name)
+    with pytest.raises(ops.OpRefused, match="处理中"):
+        ops.delete(tmp_path, group_dir.name, confirm=group_dir.name)
+    (group_dir / "subtasks" / "t2" / "processing.json").unlink()
+    feishu_dir = tmp_path / "om_busy1"
+    (feishu_dir / "input").mkdir(parents=True)
+    (feishu_dir / "output").mkdir()
+    (feishu_dir / "output" / "delivery.json").write_text(
+        json.dumps({"sending": {"message_id": "m"}}), encoding="utf-8")
+    with pytest.raises(ops.OpRefused, match="发送"):
+        ops.archive(tmp_path, feishu_dir.name)
 
 
 def test_events_written_at_processing_start_state_change_and_delivery(tmp_path):
@@ -211,3 +262,156 @@ def test_state_derivation_pending_processing_overdue(tmp_path):
     (group_dir / "subtasks" / "t2" / "output" / "conversation.json").write_text("{}", encoding="utf-8")
     record = next(item for item in state.collect(tmp_path) if item["name"] == group_dir.name)
     assert record["children"][1]["state"] == "processing"
+
+
+def test_whole_group_cancel_freezes_mail_group(tmp_path):
+    group_dir = make_group(tmp_path, subtasks=("t1", "t2"))
+    waiting_subtask(group_dir, "t1")
+    ops.cancel(tmp_path, group_dir.name)
+    result = run_group(group_dir, run_ticket=process_refusing)  # 整组取消后不再处理
+    assert result["status"] == "cancelled"
+    assert any(event["type"] == "ticket_skipped" for event in events.read(group_dir))
+    record = next(item for item in state.collect(tmp_path) if item["name"] == group_dir.name)
+    assert record["state"] == "cancelled"
+    ops.restore(tmp_path, group_dir.name)
+    assert run_group(group_dir, run_ticket=process_refusing)["status"] == "waiting_input"
+
+
+def test_archived_subtask_with_output_stays_ready_but_cancelled_blocks(tmp_path):
+    from test_lite_phase2 import ready_ticket
+    gateway = FakeMailbox()
+    group_dir = make_group(tmp_path, subtasks=("t1", "t2"))
+    ready_subtask(group_dir, "t1", "T-1")
+    ready_subtask(group_dir, "t2", "T-2")
+    ops.archive(tmp_path, group_dir.name, "t1")
+    result = run_group(group_dir, gateway=gateway, run_ticket=ready_ticket)
+    assert result["status"] == "ready" and len(gateway.sent) == 1  # 归档票产物仍随合并回执交付
+
+    group2 = make_group(tmp_path, name="mail-blk222", subtasks=("t1", "t2"))
+    ready_subtask(group2, "t1", "T-1")
+    ready_subtask(group2, "t2", "T-2")
+    ops.cancel(tmp_path, group2.name, "t1")
+    result = run_group(group2, gateway=gateway, run_ticket=ready_ticket)
+    assert result["partially_cancelled"] is True
+    assert len(gateway.sent) == 1  # 取消仍阻断，未多发
+
+
+def test_task_lock_is_cross_process(tmp_path):
+    import subprocess
+    import sys as _sys
+    group_dir = make_group(tmp_path)
+    holder = (
+        "import sys, time\n"
+        "f = open(sys.argv[1], 'a+b')\n"
+        "if sys.platform == 'win32':\n"
+        "    import msvcrt\n"
+        "    f.seek(0, 2)\n"
+        "    if f.tell() == 0:\n"
+        "        f.write(b'\\0'); f.flush()\n"
+        "    f.seek(0)\n"
+        "    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+        "else:\n"
+        "    import fcntl\n"
+        "    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+        "print('locked', flush=True)\n"
+        "time.sleep(30)\n")
+    process = subprocess.Popen([_sys.executable, "-c", holder, str(group_dir / ".task.lock")],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().strip() == "locked"
+        with pytest.raises(ops.OpRefused, match="守护进程"):
+            ops.cancel(tmp_path, group_dir.name, "t1")
+        with pytest.raises(ops.OpRefused):  # 执行侧同样看得到外部持锁
+            run_group(group_dir)
+    finally:
+        process.terminate()
+        process.wait(timeout=15)
+    ops.cancel(tmp_path, group_dir.name, "t1")  # 持锁进程退出后操作成功（异常退出可恢复）
+    assert ops.is_cancelled(group_dir / "subtasks" / "t1")
+
+
+def test_operator_action_races_processing_and_lock(tmp_path):
+    group_dir = make_group(tmp_path)
+    seen = []
+
+    def run_ticket(sources, output, complete, **kwargs):
+        with pytest.raises(ops.OpRefused):  # 处理持锁期间操作被拒绝
+            ops.cancel(tmp_path, group_dir.name, "t1")
+        seen.append("ran")
+        from test_lite_phase2 import ready_ticket
+        return ready_ticket(sources, output, complete, **kwargs)
+
+    assert run_group(group_dir, run_ticket=run_ticket)["status"] == "ready"
+    assert seen == ["ran"]
+    ops.cancel(tmp_path, group_dir.name, "t1")  # 本轮结束后可以操作
+    assert ops.is_cancelled(group_dir / "subtasks" / "t1")
+
+
+def make_feishu_dir(root, name="om_test1"):
+    directory = Path(root) / name
+    (directory / "input").mkdir(parents=True)
+    (directory / "input" / "票.xlsx").write_bytes(b"data")
+    return directory
+
+
+def test_scanned_ticket_skips_operator_flagged_dirs_with_event(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+    directory = make_feishu_dir(tmp_path)
+    ops.cancel(tmp_path, directory.name)
+    called = []
+    assert run_scanned_ticket(directory, lambda: called.append(1), source="feishu") is None
+    assert called == []  # 取消的飞书目录不再处理，迟到答复不能复活
+    journal = directory / "output" / "feishu-answers.json"
+    journal.parent.mkdir(exist_ok=True)
+    journal.write_text(json.dumps({"entries": [
+        {"question": "?", "context": "票.xlsx", "question_id": "QLATE1",
+         "answer": {"answer": "KAZ 哈萨克斯坦", "reply_id": "om_9"}}]}), encoding="utf-8")
+    assert run_scanned_ticket(directory, lambda: called.append(1), source="feishu") is None
+    assert called == []
+    skipped = [e for e in events.read(directory) if e["type"] == "ticket_skipped"]
+    assert skipped and skipped[-1]["state"] == "cancelled"
+
+
+def test_scanned_ticket_runs_under_lock_with_marker_and_events(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+    directory = make_feishu_dir(tmp_path)
+    seen_marker = []
+
+    def work():
+        seen_marker.append((directory / "processing.json").exists())
+        return {"status": "ready", "business_identity": "T-F1"}
+
+    result = run_scanned_ticket(directory, work, source="local")
+    assert result["status"] == "ready"
+    assert seen_marker == [True]  # 逐票处理标记在处理期间存在
+    assert not (directory / "processing.json").exists()  # 结束后清除
+    types = [event["type"] for event in events.read(directory)]
+    assert "task_processing_started" in types and "task_ready" in types
+
+
+def test_scanned_ticket_work_exception_still_clears_marker(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+    directory = make_feishu_dir(tmp_path)
+
+    def work():
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        run_scanned_ticket(directory, work, source="feishu")
+    assert not (directory / "processing.json").exists()  # 异常退出可恢复
+    ops.cancel(tmp_path, directory.name)  # 锁也已释放
+
+
+def test_restore_after_cancel_renumbers_questions_without_subtasks(tmp_path):
+    # 无子票的飞书/本地目录：取消后恢复同样把未决问题换新编号
+    directory = make_feishu_dir(tmp_path)
+    (directory / "output").mkdir(exist_ok=True)
+    journal = directory / "output" / "feishu-answers.json"
+    journal.write_text(json.dumps({"entries": [
+        {"question": "请确认本票目的国。", "context": "票.xlsx", "question_id": "QOLD123456",
+         "start_time": int(time.time()) - 60}]}), encoding="utf-8")
+    ops.cancel(tmp_path, directory.name)
+    ops.restore(tmp_path, directory.name)
+    state_ = json.loads(journal.read_text(encoding="utf-8"))
+    assert state_["entries"] == []
+    assert state_["superseded"][0]["question_id"] == "QOLD123456"
