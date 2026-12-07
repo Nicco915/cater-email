@@ -82,9 +82,10 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
         for record in records:
             states[record["state"]] = states.get(record["state"], 0) + 1
         for child_state in ("pending", "processing", "waiting_reply"):
-            states[child_state] = sum(1 for record in records
-                                      for child in record.get("children", [])
-                                      if child["state"] == child_state)
+            states["child_" + child_state] = sum(
+                1 for record in records
+                for child in record.get("children", [])
+                if child["state"] == child_state)
         return states
 
     def filtered(request: Request, records):

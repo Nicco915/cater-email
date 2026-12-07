@@ -49,9 +49,9 @@
       <a class="chip {{ key }}" href="/?state={{ key }}">{{ label }} {{ states[key] }}</a>
       {% endif %}
     {% endfor %}
-    <span class="chip">队列（子票未开始） {{ states.get("pending", 0) }}</span>
-    <span class="chip">处理中（子票） {{ states.get("processing", 0) }}</span>
-    <span class="chip">待答复（子票） {{ states.get("waiting_reply", 0) }}</span>
+    <span class="chip">队列（子票未开始） {{ states.get("child_pending", 0) }}</span>
+    <span class="chip">处理中（子票） {{ states.get("child_processing", 0) }}</span>
+    <span class="chip">待答复（子票） {{ states.get("child_waiting_reply", 0) }}</span>
     <a class="chip" href="/?overdue=1">仅看逾期（≥{{ overdue_days }} 天）</a>
   </p>
 </section>
