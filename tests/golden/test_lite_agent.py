@@ -22,7 +22,7 @@ def test_tool_loop_retries_invalid_submission(tmp_path):
                        {"submit_standard": submit},
                        {"submit_standard": ("submit", {"document": {"type": "object"}})}, history)
     assert result["status"] == "ready"
-    messages = json.loads(history.read_text())
+    messages = json.loads(history.read_text(encoding="utf-8"))
     assert json.loads(messages[3]["content"]) == {"error": "缺少版本"}
 
 

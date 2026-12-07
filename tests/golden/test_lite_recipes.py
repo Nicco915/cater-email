@@ -23,7 +23,8 @@ def test_second_1433_ticket_uses_recipe_without_model(tmp_path):
 
 
 def test_qm35_reuses_qm30_layout_and_still_requires_confirmation(tmp_path):
-    workbook = next(Path("input/邮件研究").glob("*/1435/*_QM35_*.xlsx"))
+    workbook = next(path for path in Path("input/邮件研究").glob("*/1435/*_QM35_*.xlsx")
+                    if not path.name.startswith((".~", "~$")))
     recipe = Path("config/lite-recipes/cater-care-kit.json")
     options = dict(ask=lambda _: "ARE 阿联酋")
     waiting = run_local([workbook], tmp_path, None, **options)
