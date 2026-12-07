@@ -1,0 +1,20 @@
+[2026-12-07T07:14:35+00:00] INFO ticket BHZCY|CQLMIT261026M-2 task=mail-f7d244ec9968d571/t2 state=ready question=- 
+[2026-12-07T07:14:35+00:00] INFO ticket BHZCZ|CQLMIT261026M-3 task=mail-f7d244ec9968d571/t3 state=ready question=- 
+[2026-12-07T07:14:35+00:00] INFO ticket BHZDA|CQLMIT261026M-4 task=mail-f7d244ec9968d571/t4 state=ready question=- 
+[2026-12-07T07:14:35+00:00] INFO ticket BHZDB|CQLMIT261026M-5 task=mail-f7d244ec9968d571/t5 state=ready question=- 
+[2026-12-07T07:14:35+00:00] INFO ticket BHZDC|CQLMIT261026M-6 task=mail-f7d244ec9968d571/t6 state=ready question=- 
+[2026-12-07T07:14:35+00:00] INFO ticket BHZDD|CQLMIT261026M-7 task=mail-f7d244ec9968d571/t7 state=ready question=- 
+[2026-12-07T07:15:52+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571 state=ready question=- mail={'message_id': '<41575c6e-1572-5615-a098-753380f8c397@cater.local>', 'accepted_at': '2026-12-07T07:15:51Z'}; notice={'message_id': 'om_x100b7e519c4fd8b8c0a25cf51984114', 'at': '2026-12-07T07:15:51+00:00'}
+[2026-12-07T07:15:52+00:00] INFO ticket BHZDE|CQLMIT261026M-8 task=mail-f7d244ec9968d571/t8 state=ready question=- 
+[2026-12-07T07:15:53+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571 state=ready question=- 转发: 转发：第三批8台SEM655D | mail={'message_id': '<41575c6e-1572-5615-a098-753380f8c397@cater.local>', 'accepted_at': '2026-12-07T07:15:51Z'}; notice={'message_id': 'om_x100b7e519c4fd8b8c0a25cf51984114', 'at': '2026-12-07T07:15:51+00:00'}
+[2026-12-07T07:16:16+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571 state=ready question=- 转发: 转发：第三批8台SEM655D | mail={'message_id': '<41575c6e-1572-5615-a098-753380f8c397@cater.local>', 'accepted_at': '2026-12-07T07:15:51Z'}; notice={'message_id': 'om_x100b7e519c4fd8b8c0a25cf51984114', 'at': '2026-12-07T07:15:51+00:00'}
+[2026-12-07T07:16:16+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571/t1 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZCY|CQLMIT261026M-2 task=mail-f7d244ec9968d571/t2 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZCZ|CQLMIT261026M-3 task=mail-f7d244ec9968d571/t3 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZDA|CQLMIT261026M-4 task=mail-f7d244ec9968d571/t4 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZDB|CQLMIT261026M-5 task=mail-f7d244ec9968d571/t5 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZDC|CQLMIT261026M-6 task=mail-f7d244ec9968d571/t6 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZDD|CQLMIT261026M-7 task=mail-f7d244ec9968d571/t7 state=ready question=- 
+[2026-12-07T07:16:16+00:00] INFO ticket BHZDE|CQLMIT261026M-8 task=mail-f7d244ec9968d571/t8 state=ready question=- 
+[2026-12-07T07:16:17+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571 state=ready question=- mail={'message_id': '<41575c6e-1572-5615-a098-753380f8c397@cater.local>', 'accepted_at': '2026-12-07T07:15:51Z'}; notice={'message_id': 'om_x100b7e519c4fd8b8c0a25cf51984114', 'at': '2026-12-07T07:15:51+00:00'}
+[2026-12-07T07:16:19+00:00] INFO ticket BHZCX|CQLMIT261026M-1 task=mail-f7d244ec9968d571 state=ready question=- 转发: 转发：第三批8台SEM655D | mail={'message_id': '<41575c6e-1572-5615-a098-753380f8c397@cater.local>', 'accepted_at': '2026-12-07T07:15:51Z'}; notice={'message_id': 'om_x100b7e519c4fd8b8c0a25cf51984114', 'at': '2026-12-07T07:15:51+00:00'}

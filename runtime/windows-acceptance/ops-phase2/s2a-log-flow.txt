@@ -1,0 +1,8 @@
+[2026-12-07T05:40:51+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:40:51+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca/t1 state=ready question=- 
+[2026-12-07T05:41:26+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:42:01+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:42:36+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:43:11+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:43:45+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送
+[2026-12-07T05:44:20+00:00] INFO ticket BITOE|CQLDEL261109TZ task=mail-54f2fc62912f4eca state=send_unknown question=- 发送未授权（sending 开关未启用），出表已就绪待授权发送

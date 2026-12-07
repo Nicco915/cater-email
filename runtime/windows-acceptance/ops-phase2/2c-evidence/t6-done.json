@@ -1,0 +1,22 @@
+{
+  "status": "ready",
+  "issues": [],
+  "artifacts": [
+    {
+      "path": "D:\\project\\cater\\runtime\\windows-acceptance\\phase2-intake\\mail-f7d244ec9968d571\\subtasks\\t6\\output\\企业物料 上传.xlsx",
+      "filename": "企业物料 上传.xlsx",
+      "sha256": "30eb7c1395516e97cb889d10e934b3b3388ad039c47104dadb3ab5c800abee57",
+      "template": "machine_materials",
+      "template_sha256": "4cdf2f540bd584956410d135c30b2e9b2a6e7cf21ad0a9f3979873e3c2cee61f"
+    },
+    {
+      "path": "D:\\project\\cater\\runtime\\windows-acceptance\\phase2-intake\\mail-f7d244ec9968d571\\subtasks\\t6\\output\\SEM发运沟通表 上传.xlsx",
+      "filename": "SEM发运沟通表 上传.xlsx",
+      "sha256": "ba76fc1197dc349d6bd68de6010edac1962b3afa5f0ce0618303494a94246a0c",
+      "template": "machine_comm",
+      "template_sha256": "89f610be599f1f8581d1c9d442da869e8159c07f2102974db9fe1dd5e6200b12"
+    }
+  ],
+  "business_identity": "BHZDC|CQLMIT261026M-6",
+  "reading_recipe": "D:\\project\\cater\\config\\lite-recipes\\cater-1433-machine.json"
+}

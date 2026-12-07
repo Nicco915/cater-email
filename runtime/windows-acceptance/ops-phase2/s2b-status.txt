@@ -1,0 +1,13 @@
+﻿== 计划任务 ==
+  CATER-Lite-Intake  状态 Running  上次运行 2026-12-07 13:34:36  结果 267009
+== 守护进程 ==
+  PID 5868（存活）  心跳 10 秒前  阶段 idle  状态 running  周期 123  连续错误 0
+  最近周期 2026-12-07T06:57:29+00:00  结果 ok  feishu=ok mail=ok local=ok
+== 扫描 ==
+  飞书  最近 2026-12-07T06:57:31+00:00  结果 ok
+  邮箱  最近 2026-12-07T06:57:32+00:00  结果 ok
+  本地  最近 2026-12-07T06:57:34+00:00  结果 ok
+== 任务 ==
+  完成 4  待答复 0  已答复待恢复 0  失败 0  发送不确定 0  新到件 0
+== 日志 ==
+  D:\project\cater\runtime\windows-acceptance\phase2-intake\daemon.log（按天轮转，保留 30 天；用 scripts\lite-logs.ps1 查看）

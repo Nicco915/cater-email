@@ -1,0 +1,78 @@
+{
+  "key": "mail-54f2fc62912f4eca",
+  "message_id": "VI1PR10MB8254ED3AF6C00C8CE08D6544AF572@VI1PR10MB8254.EURPRD10.PROD.OUTLOOK.COM",
+  "subject": "转发: 坦桑尼亚: ATL2611039H KM1B SR 3000 from China to TZ 1XSEM 655D 1X40HQ BITOE POL:CNTAO QINGDAO POD:TZDAR DAR ES SALAAM ETD:NOV 17 放舱+运费",
+  "from": "nikozhong1995@outlook.com",
+  "uid": 1793927382,
+  "uid_validity": 1,
+  "staged_at": "2026-12-07T05:40:28+00:00",
+  "workbooks": [
+    "CI+PL---1X655D SM0003460.xls"
+  ],
+  "skipped_attachments": [
+    "image.png",
+    "image001.png",
+    "image002.png",
+    "image004.png",
+    "image005.png",
+    "image006.png",
+    "image007.png",
+    "S5515230 (1).jpeg",
+    "S5515230 (1).jpg",
+    "S5515230 (2).jpeg"
+  ],
+  "mail_destination": {
+    "alpha3": "TZA",
+    "name": "坦桑尼亚",
+    "evidence": [
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "subject"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "subject_leading",
+        "text": "坦桑尼亚",
+        "alpha3": "TZA",
+        "source": "subject"
+      }
+    ]
+  }
+}

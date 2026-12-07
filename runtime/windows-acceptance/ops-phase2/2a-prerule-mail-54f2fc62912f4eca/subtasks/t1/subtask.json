@@ -1,0 +1,59 @@
+{
+  "workbook": "CI+PL---1X655D SM0003460.xls",
+  "destination": {
+    "alpha3": "TZA",
+    "name": "坦桑尼亚",
+    "evidence": [
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "subject"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "route",
+        "text": "TZ",
+        "alpha3": "TZA",
+        "source": "body"
+      },
+      {
+        "rule": "subject_leading",
+        "text": "坦桑尼亚",
+        "alpha3": "TZA",
+        "source": "subject"
+      }
+    ]
+  },
+  "destination_conflict": null,
+  "workbook_evidence": []
+}
