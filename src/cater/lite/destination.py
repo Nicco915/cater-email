@@ -2,8 +2,11 @@
 
 Only explicit, labelled mentions are considered — never a free scan for any
 country name, so an origin like "from China to TZ" contributes TZ alone.
-The result is auto-usable only when every found mention resolves to one
-alpha3 code; missing or conflicting evidence falls back to asking.
+The result is auto-usable only when every piece of evidence attributed to
+that one ticket resolves to a single alpha3 code; missing or conflicting
+evidence falls back to asking. Mail-level evidence (subject/body) belongs
+to the whole mail and may only be used when the mail holds exactly one
+ticket; per-workbook evidence is located inside each ticket's own file.
 """
 import re
 
@@ -13,6 +16,10 @@ from cater.core.references import CountryIndex
 _LABEL_ZH = re.compile(r"(?:目的国|运抵国|到达国)\s*[:：]?\s*([^\s，。；;,、（()【】\[\]]{2,20})")
 # Destination: Tanzania / Destination country: KENYA
 _LABEL_EN = re.compile(r"(?i)\bdestination(?:\s+country)?\s*[:：]\s*([A-Za-z][A-Za-z .]{1,30})")
+# 工作簿单元格锚定标签：整格以标签开头，避免命中出口管制长句
+_LABEL_CELL = re.compile(
+    r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination(?:\s+country)?)\s*[:：]?\s*(.*)$",
+    re.I)
 # from China to TZ / FROM QINGDAO TO DAR ES SALAAM：只取 to 之后的一段
 _ROUTE = re.compile(r"(?i)\bfrom\s+[A-Za-z一-鿿 ]{1,40}?\s+to\s+"
                     r"([A-Za-z]{2,3}|[A-Za-z]+(?:\s[A-Za-z]+){0,2})(?=$|[\s,;，。；0-9])")
@@ -89,11 +96,69 @@ def derive_destination(subject, body_text, *, index=None):
     leading = _subject_leading(subject, index)
     if leading:
         evidence.append(leading)
+    return decide(evidence, index)
+
+
+def decide(evidence, index=None):
+    """Fold evidence items into one destination, a conflict, or None."""
     if not evidence:
         return None
     codes = {item["alpha3"] for item in evidence}
     if len(codes) > 1:
         return {"conflict": evidence}
+    index = index or CountryIndex()
     alpha3 = codes.pop()
     return {"alpha3": alpha3, "name": index.name_of(alpha3) or alpha3,
             "evidence": evidence}
+
+
+def workbook_destination(path, *, index=None, max_rows=120, max_cols=40):
+    """Labelled destination evidence inside one ticket's own workbook.
+
+    A cell counts only when it *starts* with a destination label, so export
+    boilerplate mentioning destinations mid-sentence is ignored. The value
+    is the rest of the label cell or, for a bare label, the next non-empty
+    cell to its right.
+    """
+    from openpyxl import load_workbook
+
+    index = index or CountryIndex()
+    evidence = []
+    book = load_workbook(path, data_only=True, read_only=True)
+    try:
+        for sheet in book.worksheets:
+            rows = sheet.iter_rows(max_row=min(sheet.max_row or 1, max_rows),
+                                   max_col=min(sheet.max_column or 1, max_cols))
+            for row in rows:
+                for position, cell in enumerate(row):
+                    if not isinstance(cell.value, str):
+                        continue
+                    match = _LABEL_CELL.match(cell.value)
+                    if not match:
+                        continue
+                    value = match.group(1).strip()
+                    if not value:
+                        for neighbour in row[position + 1:position + 4]:
+                            if isinstance(neighbour.value, str) and neighbour.value.strip():
+                                value = neighbour.value.strip()
+                                break
+                    alpha3, used = _resolve_shrinking(value, index) if value else (None, value)
+                    if alpha3:
+                        evidence.append({"rule": "workbook_label", "text": used,
+                                         "alpha3": alpha3,
+                                         "source": f"{sheet.title}!{cell.coordinate}"})
+    finally:
+        book.close()
+    return evidence
+
+
+def ticket_destination(mail_derived, workbook_evidence, *, index=None):
+    """Per-ticket decision: workbook evidence plus, when attributable,
+    mail-level evidence. Cross-source disagreement becomes a conflict."""
+    evidence = list(workbook_evidence or [])
+    if mail_derived:
+        if "conflict" in mail_derived:
+            evidence += mail_derived["conflict"]
+        else:
+            evidence += mail_derived.get("evidence", [])
+    return decide(evidence, index)
