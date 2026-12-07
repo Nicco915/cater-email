@@ -208,6 +208,19 @@ def test_quoted_reply_and_restart_recovery(tmp_path):
     assert len(group.questions) == 1
 
 
+def test_reworded_question_reuses_outstanding_entry(tmp_path):
+    group = FakeGroup()
+    ask = ticket_ask(group, tmp_path / "answers.json", "a.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask("请确认本票目的国。")
+    with pytest.raises(AwaitingAnswer):
+        ask("请问本票的目的国是哪个国家？")  # 模型换措辞重问同一疑问
+    assert len(group.questions) == 1  # 未答复期间不向群里重复发
+    group.reply(f"{group.questions[0][0]} TZA 坦桑尼亚")
+    assert ask("请问本票的目的国是哪个国家？") == "TZA 坦桑尼亚"
+    assert len(group.questions) == 1
+
+
 def test_confirm_difference_timeout_zero_is_nonblocking(tmp_path):
     group = FakeGroup()
     pending = dict(ticket="QM35", currency="USD", final_total="6914.00",

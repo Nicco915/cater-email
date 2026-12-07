@@ -158,6 +158,11 @@ def ask_business_question(client, journal, question, *, context):
     entry = next((item for item in state["entries"]
                   if item["question"] == question and item["context"] == context), None)
     if entry is None:
+        # 模型路径每轮从头重跑，同一疑问会换措辞重问：同票已有未答复
+        # 问题时复用原问题继续等，不再向群里发新消息
+        entry = next((item for item in state["entries"]
+                      if item["context"] == context and not item.get("answer")), None)
+    if entry is None:
         question_id = "Q" + uuid4().hex[:10].upper()
         entry = dict(question=question, context=context, question_id=question_id,
                      start_time=int(time.time()))
