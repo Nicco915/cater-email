@@ -250,6 +250,9 @@ def scan_tasks(root):
             if (entry / "group.json").exists():
                 tasks.update(scan_mail_group(entry))
                 continue
+            if not ((entry / "input").is_dir() or (entry / "output").is_dir()
+                    or (entry / "done.json").exists()):
+                continue  # 非任务目录（如 local-input 监视目录）
             record = dir_state(entry)
         except (OSError, json.JSONDecodeError) as exc:
             record = {"ticket": None, "state": "failed", "question_id": None,

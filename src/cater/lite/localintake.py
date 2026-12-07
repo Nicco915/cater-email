@@ -51,7 +51,10 @@ def pending_tasks(root):
     for directory in sorted(root.glob("local-*")):
         if not directory.is_dir() or (directory / "done.json").exists():
             continue
-        sources = sorted(path for path in (directory / "input").iterdir()
+        input_dir = directory / "input"
+        if not input_dir.is_dir():
+            continue  # 监视目录本身（root/local-input）也匹配 local-*，不是任务
+        sources = sorted(path for path in input_dir.iterdir()
                          if path.suffix.lower() in SUFFIXES)
         if sources:
             yield directory, sources
