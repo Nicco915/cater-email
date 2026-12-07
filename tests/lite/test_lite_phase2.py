@@ -449,3 +449,15 @@ def test_local_intake_stages_by_fingerprint_and_dedups(tmp_path):
     assert len([d for d in root.glob("local-*") if d.is_dir()]) == 1
     (directory / "done.json").write_text("{}", encoding="utf-8")
     assert list(pending_tasks(root)) == []  # 已完成任务不再处理
+
+
+def test_mail_without_workbooks_is_not_staged(tmp_path):
+    mailbox = FakeMailbox()
+    root = tmp_path / "intake"
+    cycle(mailbox, FakeGroup(), root)
+    mailbox.messages.append(make_eml("普通咨询", message_id="<nowb@test>",
+                                     attachments=[("说明.pdf", b"pdf")]))
+    assert cycle(mailbox, FakeGroup(), root) == []
+    assert not [d for d in root.glob("mail-*") if d.is_dir()]
+    state = json.loads((root / "mail-state.json").read_text(encoding="utf-8"))
+    assert next(iter(state.values()))["last_uid"] == 1  # 水位照常推进

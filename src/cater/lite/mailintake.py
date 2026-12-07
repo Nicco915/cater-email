@@ -80,6 +80,11 @@ def stage_message(raw, root, config):
     if (group_dir / "group.json").exists():
         return None
 
+    workbook_parts = [a for a in parsed.attachments
+                      if a.filename.lower().endswith(WORKBOOK_SUFFIXES)]
+    if not workbook_parts:
+        return None  # 无工作簿附件的来信不建任务，水位照常推进
+
     (group_dir / "attachments").mkdir(parents=True)
     (group_dir / "subtasks").mkdir()
     (group_dir / "original.eml").write_bytes(raw.raw)  # 原始 MIME 留档
@@ -87,7 +92,7 @@ def stage_message(raw, root, config):
 
     workbooks, skipped = [], []
     for attachment in parsed.attachments:
-        if attachment.filename.lower().endswith(WORKBOOK_SUFFIXES):
+        if attachment in workbook_parts:
             name = attachment.filename
             if (group_dir / "attachments" / name).exists():
                 stem, suffix = Path(name).stem, Path(name).suffix
