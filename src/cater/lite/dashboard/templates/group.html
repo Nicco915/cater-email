@@ -65,11 +65,11 @@
     </form>
     {% endif %}
   </div>
-  {% if not record.children or record.children | length <= 1 %}
+  {% if record.kind == "mail" %}
   <details class="danger">
     <summary>永久删除…</summary>
     <p class="muted">二次确认后清除该任务的本地记录、原件副本、产物与票级日志，不留去重标记；
-      原邮件及群源文件不受影响，后续重新扫描到同一来件会重新建单。多票邮件只能整封父任务删除。</p>
+      原邮件及群源文件不受影响，后续重新扫描到同一来件会重新建单。仅限整封父邮件任务。</p>
     <form method="post" action="/task/{{ record.name }}/delete" class="ops">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>输入任务键 <code>{{ record.key }}</code> 确认：
@@ -99,5 +99,15 @@
   {% if record and record._dir %}
   <p class="muted">任务目录：{{ record._dir }}</p>
   {% endif %}
+  <details>
+    <summary>本票日志（只读，最多 200 行）</summary>
+    {% if log is not none %}
+    <pre class="log">{% for line in log %}{{ line }}
+{% endfor %}</pre>
+    {% else %}
+    <p class="muted">守护未提供日志文件；可用
+      <code>scripts\lite-logs.ps1 -Ticket &lt;票号&gt;</code> 按票号过滤 daemon.log。</p>
+    {% endif %}
+  </details>
 </section>
 {% endblock %}

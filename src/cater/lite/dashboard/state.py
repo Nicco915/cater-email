@@ -89,6 +89,8 @@ def _subtask_record(group_dir, subtask):
                   workbook=_read(subtask / "subtask.json", {}).get("workbook"))
     done = _read(subtask / "done.json", {})
     record["ticket"] = done.get("business_identity")
+    # 已产出的子票被归档仍计入齐备（归档只影响展示）；取消始终阻断
+    record["ready_eligible"] = record["state"] != "cancelled" and bool(done)
     question = _read(subtask / "output" / "feishu-question.json", {})
     if question and question.get("confirmation"):
         record["state"] = "answered" if record["state"] == "waiting_reply" \
@@ -104,7 +106,12 @@ def group_record(group_dir):
     subtasks = sorted((group_dir / "subtasks").glob("t*"))
     children = [_subtask_record(group_dir, subtask) for subtask in subtasks]
     cancelled = [child for child in children if child["state"] == "cancelled"]
-    if "mail" in receipts:
+    group_flag = ops.operator_state(group_dir)
+    if group_flag == "cancelled":
+        state, detail = "cancelled", "已取消（网页操作）"
+    elif group_flag == "archived":
+        state, detail = "archived", "已归档（网页操作）"
+    elif "mail" in receipts:
         state, detail = "ready", "已在原线程合并回复"
     elif (group_dir / "supplement-conflict.json").exists():
         state, detail = "failed", "补件冲突待人工处理"
@@ -113,7 +120,7 @@ def group_record(group_dir):
         detail = "部分取消：" + ",".join(child["name"] for child in cancelled)
     elif "mail_unknown" in receipts or "sending" in receipts:
         state, detail = "send_unknown", "SMTP 投递状态不确定，待核验"
-    elif children and all(child["state"] == "ready" for child in children):
+    elif children and all(child.get("ready_eligible") for child in children):
         state, detail = "pending", "全部子票齐备，待合并发送"
     elif any(child["state"] == "failed" for child in children):
         state, detail = "failed", "有子票未通过核验"
@@ -198,6 +205,38 @@ def collect(root, overdue_days=3):
     return records
 
 
+def _question_items(directory, subtask=None):
+    """Business question/answer timeline items from one ticket's output dir.
+
+    Covers both per-ticket free-text journals (feishu-answers.json) and the
+    invoice-difference confirmation (feishu-question.json), for mail
+    subtasks, Feishu intake dirs and local intake dirs alike.
+    """
+    output = Path(directory) / "output"
+    items = []
+    prefix = {"subtask": subtask} if subtask else {}
+    for entry in _read(output / "feishu-answers.json", {}).get("entries", []):
+        items.append({"at": _epoch(entry.get("start_time")), "type": "question_published",
+                      "question_id": entry.get("question_id"),
+                      "context": entry.get("context"), "question": entry.get("question"),
+                      **prefix})
+        if entry.get("answer"):
+            items.append({"at": "", "type": "question_answered",
+                          "question_id": entry.get("question_id"),
+                          "answer": entry["answer"].get("answer"), **prefix})
+    question = _read(output / "feishu-question.json", {})
+    if question:
+        items.append({"at": _epoch(question.get("start_time")), "type": "question_published",
+                      "question_id": question.get("question_id"),
+                      "context": (question.get("pending") or {}).get("ticket"),
+                      "question": "发票差额确认", **prefix})
+        if question.get("confirmation"):
+            items.append({"at": "", "type": "question_answered",
+                          "question_id": question.get("question_id"),
+                          "answer": "确认", **prefix})
+    return items
+
+
 def timeline(root, task_name):
     """Event timeline of one task, enriched with current question journals."""
     root = Path(root)
@@ -205,30 +244,38 @@ def timeline(root, task_name):
     if directory.parent != root.resolve() or not directory.is_dir():
         return None
     items = events.read(directory)
-    for entry in _read(directory / "output" / "feishu-answers.json", {}).get("entries", []):
-        items.append({"at": _epoch(entry.get("start_time")), "type": "question_published",
-                      "question_id": entry.get("question_id"),
-                      "context": entry.get("context"), "question": entry.get("question")})
-        if entry.get("answer"):
-            items.append({"at": "", "type": "question_answered",
-                          "question_id": entry.get("question_id"),
-                          "answer": entry["answer"].get("answer")})
+    items += _question_items(directory)
     if (directory / "group.json").exists():
         for child in sorted((directory / "subtasks").glob("t*")):
-            for entry in _read(child / "output" / "feishu-answers.json", {}).get("entries", []):
-                items.append({"at": _epoch(entry.get("start_time")),
-                              "type": "question_published", "subtask": child.name,
-                              "question_id": entry.get("question_id"),
-                              "context": entry.get("context"),
-                              "question": entry.get("question")})
-                if entry.get("answer"):
-                    items.append({"at": "", "type": "question_answered",
-                                  "subtask": child.name,
-                                  "question_id": entry.get("question_id"),
-                                  "answer": entry["answer"].get("answer")})
-    order = {"mail_staged": 0, "subtask_processing_started": 1, "question_published": 2}
+            items += _question_items(child, subtask=child.name)
+    order = {"mail_staged": 0, "subtask_processing_started": 1, "task_processing_started": 1,
+             "question_published": 2}
     items.sort(key=lambda item: (order.get(item.get("type"), 5), item.get("at") or ""))
     return items
+
+
+def ticket_log(root, record, limit=200):
+    """Last daemon.log lines mentioning this task or its tickets, if any.
+
+    The dashboard renders these read-only under the ticket detail; when no
+    log file is known the caller must show the lite-logs.ps1 fallback instead
+    of claiming the field is covered.
+    """
+    path = (_read(Path(root) / "daemon-heartbeat.json", {}).get("log") or {}).get("file")
+    if not path or not Path(path).is_file():
+        return None
+    needles = {record["name"], record.get("key") or ""}
+    needles |= {str(child.get("ticket") or "") for child in record.get("children", [])}
+    needles.discard("")
+    lines = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if any(needle in line for needle in needles):
+                    lines.append(line.rstrip())
+    except OSError:
+        return None
+    return lines[-limit:]
 
 
 def _epoch(value):

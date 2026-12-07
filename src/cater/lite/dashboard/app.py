@@ -134,7 +134,8 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
             raise HTTPException(status_code=404, detail="任务不存在")
         return {"record": record, "timeline": state.timeline(root, name), "name": name,
                 "state_names": state.STATE_NAMES,
-                "overdue_days": request.app.state.overdue_days}
+                "overdue_days": request.app.state.overdue_days,
+                "log": state.ticket_log(root, record)}
 
     @app.get("/task/{name}", response_class=HTMLResponse)
     def task_detail(request: Request, name: str):
@@ -153,7 +154,8 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
             elif action == "restore":
                 ops.restore(root, name, subtask, reason=reason)
             elif action == "delete":
-                ops.delete(root, name, confirm=str(form.get("confirm") or ""))
+                ops.delete(root, name, confirm=str(form.get("confirm") or ""),
+                           subtask_name=subtask)
                 return RedirectResponse("/", status_code=303)
             else:  # pragma: no cover - 路由层已限定
                 raise HTTPException(status_code=404)

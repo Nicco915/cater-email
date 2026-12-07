@@ -121,3 +121,15 @@ details.danger {
   padding: 12px;
 }
 details.danger summary { cursor: pointer; color: var(--bad); }
+
+pre.log {
+  max-height: 320px;
+  overflow: auto;
+  background: #0f1720;
+  color: #d5e0ea;
+  border-radius: var(--radius);
+  padding: 10px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
