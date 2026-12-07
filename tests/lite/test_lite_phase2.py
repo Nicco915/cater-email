@@ -223,6 +223,22 @@ def test_reworded_question_reuses_outstanding_entry(tmp_path):
     assert len(group.questions) == 1
 
 
+def test_reply_quoting_any_outstanding_question_resumes_the_ticket(tmp_path):
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    journal.write_text(json.dumps({"entries": [
+        {"question": "旧问法", "context": "a.xlsx", "question_id": "QOLD000000",
+         "start_time": 1, "message_id": "om_old"},
+        {"question": "新问法", "context": "a.xlsx", "question_id": "QNEW000000",
+         "start_time": 2, "message_id": "om_new"}]}), encoding="utf-8")
+    group.reply("坦桑尼亚", parent_id="om_new")  # 用户引用的是最新那条遗留问题
+    found = ask_business_question(group, journal, "第三问法", context="a.xlsx")
+    assert found["answer"] == "坦桑尼亚"
+    assert len(group.questions) == 0  # 等答复期间没有新发问题
+    assert ask_business_question(group, journal, "第四问法",
+                                 context="a.xlsx")["answer"] == "坦桑尼亚"
+
+
 def test_confirm_difference_timeout_zero_is_nonblocking(tmp_path):
     group = FakeGroup()
     pending = dict(ticket="QM35", currency="USD", final_total="6914.00",
