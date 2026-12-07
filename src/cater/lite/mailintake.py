@@ -39,7 +39,7 @@ from cater.app.errors import MailTransportError, SendRejectedError, SendUnknownE
 from cater.app.mail.message import parse_mail
 from cater.app.supplement import _QUOTE_BOUNDARIES, strip_quoted
 
-from . import events
+from . import events, ops
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
 from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
@@ -486,17 +486,35 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
                   from_address=None, run_ticket=None):
     """Advance one mail task group: run pending subtasks, then merge-deliver.
 
-    Subtasks cancelled or archived by the operator stay frozen (their files
-    are kept); any cancelled subtask pauses the merged reply until it is
-    restored and complete again.
+    The whole round runs under the group's cross-process task lock, so an
+    operator action either lands before the round (the round then sees the
+    flag) or is refused with ``OpRefused`` until the round ends. Subtasks
+    cancelled by the operator stay frozen and block the merged reply; a
+    subtask that is archived but already produced its output keeps counting
+    toward readiness (archive only hides it from the active list).
     """
-    from . import ops
+    group_dir = Path(group_dir)
+    with ops.task_lock(group_dir):
+        return _process_group(group_dir, config, gateway, client, complete=complete,
+                              references=references, from_address=from_address,
+                              run_ticket=run_ticket)
+
+
+def _process_group(group_dir, config, gateway, client, *, complete=None, references=None,
+                   from_address=None, run_ticket=None):
     from .cli import run_local
 
     run_ticket = run_ticket or run_local
     group_dir = Path(group_dir)
     group = _read_json(group_dir / "group.json", {})
     key = group.get("key", group_dir.name)
+    flag = ops.operator_state(group_dir)
+    if flag:
+        # 整组取消/归档：全部文件保留，处理与投递都不发生，迟到答复不能复活
+        events.record(group_dir, "ticket_skipped", state=flag)
+        return {"status": flag, "task": key, "business_identity": key, "tickets": [],
+                "issues": [], "artifacts": [],
+                "delivery": _read_json(group_dir / "delivery.json", {}) or None}
     conflict = _read_json(group_dir / "supplement-conflict.json", None)
     if conflict:
         return {"status": "waiting_input", "task": key, "business_identity": key,
@@ -513,63 +531,66 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
     for subtask in sorted((group_dir / "subtasks").glob("t*")):
         cancelled, archived = ops.is_cancelled(subtask), ops.is_archived(subtask)
         partially_cancelled = partially_cancelled or cancelled
-        if cancelled or archived:
-            # 网页操作与守护更新互不覆盖：操作态只读，处理被跳过
-            state = "cancelled" if cancelled else "archived"
+        done = subtask / "done.json"
+        if cancelled:
+            # 取消仍阻断：即使有产物也不计入齐备，合并回执暂停
             events.record(group_dir, "subtask_skipped",
-                          subtask=subtask.name, state=state)
-            result = {"status": state, "artifacts": [],
-                      "business_identity": _read_json(subtask / "done.json", {})
-                      .get("business_identity"),
+                          subtask=subtask.name, state="cancelled")
+            result = {"status": "cancelled", "artifacts": [],
+                      "business_identity": _read_json(done, {}).get("business_identity"),
                       "issues": []}
+        elif done.exists():
+            # 已齐备的产物永远算数：归档只影响展示，不把可用产物变回未齐备
+            result = _read_json(done, {})
+        elif archived:
+            events.record(group_dir, "subtask_skipped",
+                          subtask=subtask.name, state="archived")
+            result = {"status": "archived", "artifacts": [],
+                      "business_identity": None, "issues": []}
         else:
-            done = subtask / "done.json"
-            if done.exists():
-                result = _read_json(done, {})
+            blocked = subtask / "blocked.json"
+            if blocked.exists():
+                result = _read_json(blocked, {})
             else:
-                blocked = subtask / "blocked.json"
-                if blocked.exists():
-                    result = _read_json(blocked, {})
+                output = subtask / "output"
+                subtask_meta = _read_json(subtask / "subtask.json", {})
+                workbook = group_dir / "attachments" / subtask_meta["workbook"]
+                sources = ([workbook] + ([body_html] if has_body else [])
+                           + supplement_sources(group_dir, subtask.name))
+                events.record(group_dir, "subtask_processing_started",
+                              subtask=subtask.name)
+                marker = subtask / "processing.json"
+                _write_json(marker, {"at": _utc_now()})
+                try:
+                    result = run_ticket(
+                        sources, output, complete, references=references,
+                        ask=ticket_ask(client, output / "feishu-answers.json",
+                                       workbook.name),
+                        confirm_difference=lambda pending: confirm_difference(
+                            client, pending, output / "feishu-question.json", timeout=0),
+                        destination=subtask_meta.get("destination"))
+                except AwaitingAnswer as waiting:
+                    result = {"status": "waiting_input", "artifacts": [],
+                              "issues": [{"code": "AWAITING_ANSWER",
+                                          "message": str(waiting)}]}
+                except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
+                    result = {"status": "error", "artifacts": [],
+                              "issues": [{"code": "PROCESS_ERROR",
+                                          "message": f"{type(exc).__name__}: {exc}"}]}
+                finally:
+                    marker.unlink(missing_ok=True)
+                if result.get("status") == "ready":
+                    result.setdefault("business_identity", None)
+                    _write_json(done, result)
+                    events.record(group_dir, "subtask_ready",
+                                  subtask=subtask.name,
+                                  ticket=result.get("business_identity"))
                 else:
-                    output = subtask / "output"
-                    subtask_meta = _read_json(subtask / "subtask.json", {})
-                    workbook = group_dir / "attachments" / subtask_meta["workbook"]
-                    sources = ([workbook] + ([body_html] if has_body else [])
-                               + supplement_sources(group_dir, subtask.name))
-                    events.record(group_dir, "subtask_processing_started",
-                                  subtask=subtask.name)
-                    marker = subtask / "processing.json"
-                    _write_json(marker, {"at": _utc_now()})
-                    try:
-                        result = run_ticket(
-                            sources, output, complete, references=references,
-                            ask=ticket_ask(client, output / "feishu-answers.json",
-                                           workbook.name),
-                            confirm_difference=lambda pending: confirm_difference(
-                                client, pending, output / "feishu-question.json", timeout=0),
-                            destination=subtask_meta.get("destination"))
-                    except AwaitingAnswer as waiting:
-                        result = {"status": "waiting_input", "artifacts": [],
-                                  "issues": [{"code": "AWAITING_ANSWER",
-                                              "message": str(waiting)}]}
-                    except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
-                        result = {"status": "error", "artifacts": [],
-                                  "issues": [{"code": "PROCESS_ERROR",
-                                              "message": f"{type(exc).__name__}: {exc}"}]}
-                    finally:
-                        marker.unlink(missing_ok=True)
-                    if result.get("status") == "ready":
-                        result.setdefault("business_identity", None)
-                        _write_json(done, result)
-                        events.record(group_dir, "subtask_ready",
-                                      subtask=subtask.name,
-                                      ticket=result.get("business_identity"))
-                    else:
-                        codes = {str(issue.get("code")) for issue in result.get("issues", [])}
-                        events.record(group_dir, "subtask_waiting",
-                                      subtask=subtask.name, codes=sorted(codes))
-                        if result.get("status") != "error" and not codes <= BUSINESS_ISSUES:
-                            _write_json(blocked, result)  # 组不确定或数据问题只停本票
+                    codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+                    events.record(group_dir, "subtask_waiting",
+                                  subtask=subtask.name, codes=sorted(codes))
+                    if result.get("status") != "error" and not codes <= BUSINESS_ISSUES:
+                        _write_json(blocked, result)  # 组不确定或数据问题只停本票
 
         if result.get("business_identity"):
             tickets.append(result["business_identity"])
@@ -630,7 +651,10 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
         if not group_dir.is_dir() or group_dir.suffix == ".part":
             continue  # 暂存中的任务组尚未落地
         if (group_dir / "group.json").exists():
-            results.append(process_group(group_dir, config, gateway, client,
-                                         complete=complete, references=references,
-                                         from_address=from_address, run_ticket=run_ticket))
+            try:
+                results.append(process_group(group_dir, config, gateway, client,
+                                             complete=complete, references=references,
+                                             from_address=from_address, run_ticket=run_ticket))
+            except ops.OpRefused:
+                continue  # 与本周期交错的网页操作先执行了，下周期由守护看到
     return results

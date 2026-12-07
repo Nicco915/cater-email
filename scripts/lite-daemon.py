@@ -124,6 +124,8 @@ def classify(returncode, stdout, stderr):
     blocked, waiting, send_pending = [], [], []
     for document in documents:
         identity = document.get("business_identity") or "?"
+        if document.get("status") in ("cancelled", "archived"):
+            continue  # 网页操作状态，磁盘状态已如实显示，不算阻塞也不算等待
         if document.get("status") == "waiting_input":
             codes = issue_codes(document)
             if set(codes) <= BUSINESS_ISSUES:
@@ -229,7 +231,11 @@ def scan_mail_group(entry):
             receipts = json.loads(delivery.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             receipts = {}
-    if "mail" in receipts:
+    if (entry / "cancelled.json").exists():
+        state, detail = "cancelled", "已取消（网页操作）"
+    elif (entry / "archived.json").exists():
+        state, detail = "archived", "已归档（网页操作）"
+    elif "mail" in receipts:
         state, detail = "ready", delivery_detail(receipts)
     elif (entry / "supplement-conflict.json").exists():
         try:
@@ -299,7 +305,11 @@ def merge_results(tasks, documents, stamp):
                       "question_id": None, "detail": "", "updated_at": None}
             tasks[f"ticket:{identity}"] = record
             by_ticket[identity] = record
-        if document.get("status") == "ready":
+        if document.get("status") in ("cancelled", "archived"):
+            record.update(state=document["status"],
+                          detail="已取消（网页操作）" if document["status"] == "cancelled"
+                          else "已归档（网页操作）")
+        elif document.get("status") == "ready":
             record.update(state="ready",
                           detail=delivery_detail(document.get("delivery")) or record["detail"])
         else:

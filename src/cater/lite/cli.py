@@ -55,6 +55,44 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 """
 
 
+def run_scanned_ticket(directory, work, *, source):
+    """Honor operator flags and the task lock around one scanned ticket.
+
+    Shared by the Feishu and local drop-folder loops so all three intake
+    sources behave alike: a cancelled or archived directory is skipped (with
+    an event, files untouched — a late answer can never revive it), and actual
+    processing plus delivery runs under the same cross-process task lock the
+    web dashboard's operations take, with a per-ticket processing marker.
+    Returns the work result, or None when the ticket was operator-flagged.
+    """
+    from . import events as lite_events
+    from . import ops as lite_ops
+
+    directory = Path(directory)
+    flag = lite_ops.operator_state(directory)
+    if flag:
+        lite_events.record(directory, "ticket_skipped", state=flag, source=source)
+        return None
+    with lite_ops.task_lock(directory):
+        flag = lite_ops.operator_state(directory)  # 锁内复查，操作要么先落地要么本轮拒绝
+        if flag:
+            lite_events.record(directory, "ticket_skipped", state=flag, source=source)
+            return None
+        marker = directory / "processing.json"
+        marker.write_text(json.dumps(
+            {"at": datetime.now(timezone.utc).isoformat(timespec="seconds")}),
+            encoding="utf-8")
+        lite_events.record(directory, "task_processing_started", source=source)
+        try:
+            result = work()
+        finally:
+            marker.unlink(missing_ok=True)
+    if result.get("status") == "ready":
+        lite_events.record(directory, "task_ready",
+                           ticket=result.get("business_identity"), source=source)
+    return result
+
+
 def terminal_ask(question):
     return input(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ")
 
@@ -316,15 +354,25 @@ def main():
 
         exit_code = 0
         for directory, source in intake_tasks(client, args.scan_feishu_since, args.output):
-            done = directory / "done.json"
-            if done.exists():
+            directory = Path(directory)
+            if (directory / "done.json").exists():
                 continue
-            result = process([source], directory / "output", task=directory.name)
+
+            def work(directory=directory, source=source):
+                result = process([source], directory / "output", task=directory.name)
+                if result.get("status") == "ready":
+                    result["delivery"] = deliver(
+                        result, directory / "output" / "delivery.json",
+                        task_id=directory.name, feishu=client)
+                return result
+
+            result = run_scanned_ticket(directory, work, source="feishu")
+            if result is None:
+                continue
             result["task"] = directory.name
             if result["status"] == "ready":
-                result["delivery"] = deliver(result, directory / "output" / "delivery.json",
-                                             task_id=directory.name, feishu=client)
-                done.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                (directory / "done.json").write_text(
+                    json.dumps(result, ensure_ascii=False), encoding="utf-8")
             else:
                 exit_code = 1
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -342,8 +390,8 @@ def main():
         exit_code = 0
         for result in run_cycle(app_config, mail_gateway, client, args.output,
                                 complete=complete, references=refs, from_address=sender):
-            if result["status"] != "ready":
-                exit_code = 1
+            if result["status"] not in ("ready", "cancelled", "archived"):
+                exit_code = 1  # 网页操作状态不算扫描失败
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return exit_code
 
@@ -353,7 +401,12 @@ def main():
         stage_local(args.scan_local, args.output)
         exit_code = 0
         for directory, sources in pending_tasks(args.output):
-            result = process(sources, directory / "output", task=directory.name)
+            result = run_scanned_ticket(
+                directory,
+                lambda d=directory, s=sources: process(s, d / "output", task=d.name),
+                source="local")
+            if result is None:
+                continue
             result["task"] = directory.name
             if result["status"] == "ready":
                 result["delivery"] = {"local": "本地来件，出表留存任务目录，无外发回执"}
