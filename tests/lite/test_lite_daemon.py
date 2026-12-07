@@ -123,6 +123,19 @@ def test_classify_blocked_issues_are_failures():
     assert "STANDARD_CHECK" in detail and TICKET in detail
 
 
+def test_classify_send_pending_is_waiting_not_error():
+    send_unknown = {"status": "waiting_input", "artifacts": [],
+                    "business_identity": TICKET,
+                    "issues": [{"code": "SEND_UNKNOWN", "message": "SMTP 结果不确定"}]}
+    result, detail, _, _ = lite_daemon.classify(1, render([send_unknown]), "")
+    assert result == "waiting" and "send pending" in detail
+    send_disabled = {"status": "waiting_input", "artifacts": [],
+                     "business_identity": TICKET,
+                     "issues": [{"code": "SEND_DISABLED", "message": "发送未授权"}]}
+    result, detail, _, _ = lite_daemon.classify(1, render([send_disabled]), "")
+    assert result == "waiting" and TICKET in detail
+
+
 def test_classify_simulated_disconnect():
     result, detail, documents, _ = lite_daemon.classify(1, "", NETWORK_STDERR)
     assert result == "error"
@@ -396,3 +409,20 @@ def test_scan_tasks_reads_mail_groups_and_send_unknown(tmp_path):
         {"mail": {"message_id": "<x@cater.local>", "accepted_at": "t"}}), encoding="utf-8")
     tasks = lite_daemon.scan_tasks(tmp_path)
     assert tasks["mail-abc123"]["state"] == "ready"
+
+
+def test_scan_tasks_shows_sending_marker_and_skips_part_dirs(tmp_path):
+    group = tmp_path / "mail-def456"
+    (group / "subtasks" / "t1").mkdir(parents=True)
+    (group / "group.json").write_text(json.dumps(
+        {"key": "mail-def456", "subject": "单票"}), encoding="utf-8")
+    (group / "delivery.json").write_text(json.dumps(
+        {"sending": {"message_id": "<y@cater.local>", "at": "t"}}), encoding="utf-8")
+    staging = tmp_path / "mail-ghi789.part"  # 原子暂存目录不参与状态
+    staging.mkdir()
+    (staging / "group.json").write_text("{}", encoding="utf-8")
+
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["mail-def456"]["state"] == "send_unknown"  # 发送中断待核验
+    assert "mail-ghi789.part" not in tasks
+    assert not any(record["task"] == "mail-ghi789.part" for record in tasks.values())

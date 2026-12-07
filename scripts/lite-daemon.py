@@ -47,6 +47,8 @@ NETWORK_MARKERS = (
 )
 # 仅业务等待（发票差额确认、票内目的国答复）不算失败，其余 issue 视为该票失败
 BUSINESS_ISSUES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
+# 发送侧待处理：SMTP 不确定或授权未开启，等待人工核验/授权，不计入扫描错误
+SEND_PENDING_ISSUES = {"SEND_UNKNOWN", "SEND_DISABLED"}
 SCAN_TIMEOUT = 1800
 
 
@@ -117,19 +119,23 @@ def classify(returncode, stdout, stderr):
         return "ok", f"processed={len(documents)}", documents, tickets
     if any(marker in stderr for marker in NETWORK_MARKERS):
         return "error", f"network: {last_line(stderr)}", documents, tickets
-    blocked, waiting = [], []
+    blocked, waiting, send_pending = [], [], []
     for document in documents:
         identity = document.get("business_identity") or "?"
         if document.get("status") == "waiting_input":
             codes = issue_codes(document)
             if set(codes) <= BUSINESS_ISSUES:
                 waiting.append(identity)
+            elif set(codes) <= BUSINESS_ISSUES | SEND_PENDING_ISSUES:
+                send_pending.append(identity)
             else:
                 blocked.append(f"{identity}: issues={','.join(codes)}")
         elif document.get("status") != "ready":
             blocked.append(f"{identity}: status={document.get('status')}")
     if blocked:
         return "error", "blocked: " + "; ".join(blocked), documents, tickets
+    if send_pending:
+        return "waiting", "send pending: " + ", ".join(send_pending), documents, tickets
     if waiting:
         return "waiting", "awaiting business reply: " + ", ".join(waiting), documents, tickets
     return "error", f"rc={returncode}: {last_line(stderr)}", documents, tickets
@@ -215,9 +221,10 @@ def scan_mail_group(entry):
             receipts = {}
     if "mail" in receipts:
         state, detail = "ready", delivery_detail(receipts)
-    elif "mail_unknown" in receipts:
+    elif "mail_unknown" in receipts or "sending" in receipts:
+        marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
         state = "send_unknown"
-        detail = f"SMTP 投递状态不确定：{receipts['mail_unknown'].get('error', '')}"
+        detail = f"SMTP 投递状态不确定：{marker.get('error') or '发送中断，待核验'}"
     elif any(record["state"] == "failed" for record in sub_states):
         state, detail = "failed", "有子票未通过核验"
     elif any(record["state"] in ("waiting_reply", "answered") for record in sub_states):
@@ -237,8 +244,8 @@ def scan_tasks(root):
     """Derive per-ticket state from the task directories under the intake root."""
     tasks = {}
     for entry in sorted(root.iterdir()):
-        if not entry.is_dir():
-            continue
+        if not entry.is_dir() or entry.suffix == ".part":
+            continue  # .part 为邮件任务组的原子暂存目录，尚未落地
         try:
             if (entry / "group.json").exists():
                 tasks.update(scan_mail_group(entry))
@@ -275,7 +282,10 @@ def merge_results(tasks, documents, stamp):
             if set(codes) <= BUSINESS_ISSUES:
                 record.update(state="waiting_reply",
                               detail="等待业务答复: " + ",".join(codes))
-            elif set(codes) == {"SEND_UNKNOWN"}:
+            elif "SEND_DISABLED" in codes:
+                record.update(state="send_unknown",
+                              detail="发送未授权（sending 开关未启用），出表已就绪待授权发送")
+            elif set(codes) <= BUSINESS_ISSUES | {"SEND_UNKNOWN"}:
                 record.update(state="send_unknown", detail="SMTP 投递状态不确定")
             else:
                 record.update(state="failed", detail="issues=" + ",".join(codes))

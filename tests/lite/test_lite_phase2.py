@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cater.app.config import AllowlistConfig, MailConfig
+from cater.app.config import AllowlistConfig, MailConfig, SendingConfig
 from cater.app.errors import SendUnknownError
 from cater.app.mail.gateway import RawMessage, ScanResult
 from cater.core.api import import_machine_reference
@@ -40,11 +40,12 @@ QM35 = next(p for p in Path("input/邮件研究").glob("*/1435/*_QM35_*.xlsx")
             if not p.name.startswith((".~", "~$")))
 
 
-def config():
+def config(*, sending=None):
     return SimpleNamespace(
         mail=MailConfig(account=MONITOR, imap_host="imap.test", smtp_host="smtp.test",
                         sent_folder="Sent"),
-        allowlist=AllowlistConfig(mode="test", test=(SENDER,)))
+        allowlist=AllowlistConfig(mode="test", test=(SENDER,)),
+        sending=sending or SendingConfig(enabled=True, dry_run=False))
 
 
 class FakeMailbox:
@@ -123,10 +124,10 @@ def make_eml(subject, *, html="<p>见附件。</p>", attachments=(), message_id=
     return message.as_bytes()
 
 
-def cycle(mailbox, group, root, **kwargs):
+def cycle(mailbox, group, root, *, cfg=None, **kwargs):
     options = dict(complete=None, references=REFS, from_address=MONITOR)
     options.update(kwargs)
-    return run_cycle(config(), mailbox, group, root, **options)
+    return run_cycle(cfg or config(), mailbox, group, root, **options)
 
 
 # --- 目的国推导 -----------------------------------------------------------------
@@ -289,8 +290,12 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     group_dir = root / results[0]["task"]
     assert (group_dir / "original.eml").read_bytes() == raw
     staged = json.loads((group_dir / "group.json").read_text(encoding="utf-8"))
-    assert staged["destination"]["alpha3"] == "KAZ"
-    assert staged["destination"]["evidence"]  # 目的国来源可审计
+    assert staged["mail_destination"]["alpha3"] == "KAZ"
+    subtask = json.loads((group_dir / "subtasks" / "t1" / "subtask.json")
+                         .read_text(encoding="utf-8"))
+    assert subtask["destination"]["alpha3"] == "KAZ"
+    assert subtask["destination"]["evidence"]  # 目的国来源可审计
+    assert subtask["destination_conflict"] is None
     again = cycle(mailbox, group, root)
     assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重发
 
@@ -416,7 +421,8 @@ def test_send_unknown_recovers_from_sent_folder_without_resend(tmp_path):
     assert receipts["mail"]["recovered"] == "sent-folder"
 
 
-def test_send_unknown_resends_same_message_id_when_sent_folder_lacks_it(tmp_path):
+def test_send_unknown_never_auto_resends_and_needs_explicit_resend_ok(tmp_path):
+    """Sent 查不到不代表未送达：保持未知，放置 resend.ok 才用同一 Message-ID 补发。"""
     mailbox, group, root = deliver_setup(tmp_path)
     mailbox.fail_next_send = SendUnknownError("提交后连接中断")
     cycle(mailbox, group, root, run_ticket=ready_ticket)
@@ -424,11 +430,199 @@ def test_send_unknown_resends_same_message_id_when_sent_folder_lacks_it(tmp_path
     unknown_id = receipts["mail_unknown"]["message_id"]
 
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    assert "resend.ok" in results[0]["issues"][0]["message"]
+    assert mailbox.send_attempts == 1  # 禁止自动重复发送
+    assert not mailbox.sent
+
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    (group_dir / "resend.ok").write_text("人工确认未送达，授权补发", encoding="utf-8")
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
     assert results[0]["status"] == "ready"
     assert mailbox.send_attempts == 2
     assert mailbox.sent[0].message_id == unknown_id  # 同一 Message-ID 补发，可被查重
-    assert "mail_unknown" not in json.loads(
-        next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    receipts = json.loads((group_dir / "delivery.json").read_text(encoding="utf-8"))
+    assert "mail_unknown" not in receipts and "sending" not in receipts
+    assert not (group_dir / "resend.ok").exists()  # 授权一次性使用
+
+
+def test_crash_after_smtp_accept_recovers_from_sent_folder(tmp_path):
+    """SMTP 已接受、回执落盘前崩溃：凭 sending 标记查 Sent 恢复，不重发。"""
+    mailbox, group, root = deliver_setup(tmp_path)
+
+    class CrashAfterAccept(Exception):
+        pass
+
+    original_send = mailbox.send
+
+    def crash_after_accept(message, *, from_address):
+        original_send(message, from_address=from_address)  # SMTP 侧已接受
+        raise CrashAfterAccept("回执落盘前进程崩溃")
+
+    mailbox.send = crash_after_accept
+    with pytest.raises(CrashAfterAccept):
+        cycle(mailbox, group, root, run_ticket=ready_ticket)
+    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    assert "sending" in receipts and "mail" not in receipts  # 可恢复的 sending 标记
+
+    mailbox.send = original_send
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 1  # 查 Sent 命中即恢复，未重复发送
+    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    assert receipts["mail"]["recovered"] == "sent-folder"
+    assert "sending" not in receipts
+
+
+def test_sending_requires_explicit_authorization(tmp_path):
+    """仅存在 test.local.toml 不足以真发：sending 开关未开时停发且不写发送标记。"""
+    mailbox, group, root = deliver_setup(tmp_path)
+    offline = config(sending=SendingConfig())  # 出厂默认 dry_run=True, enabled=False
+    results = cycle(mailbox, group, root, cfg=offline, run_ticket=ready_ticket)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_DISABLED"]
+    assert mailbox.send_attempts == 0
+    assert not list(root.glob("mail-*/delivery.json"))  # 未授权时不留 sending/unknown 标记
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)  # 授权后同一组补发
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 1
+
+
+# --- 按子票的目的国证据 ----------------------------------------------------------
+
+
+def make_labelled_workbook(path, label):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet["A1"] = label
+    book.save(path)
+    return path
+
+
+def test_mail_level_destination_refused_for_multi_ticket_mail(tmp_path):
+    """邮件级目的国证据无法分配时不套到多个子票；异国子票各用各的原件证据。"""
+    from cater.app.mail.gateway import RawMessage
+
+    root = tmp_path / "intake"
+    root.mkdir()
+    plain = make_labelled_workbook(tmp_path / "plain.xlsx", "品名 挖掘机配件")
+    single = stage_message(RawMessage(account=MONITOR, folder="INBOX", uid_validity=1,
+                                      uid=1, size=0, raw=make_eml(
+                                          "目的国：阿联酋 配件",
+                                          attachments=[("plain.xlsx", plain.read_bytes())],
+                                          message_id="<single@test>")),
+                           root, config())
+    subtask = json.loads((single / "subtasks" / "t1" / "subtask.json")
+                         .read_text(encoding="utf-8"))
+    assert subtask["destination"]["alpha3"] == "ARE"  # 单票：邮件级证据归属该票
+
+    tanzania = make_labelled_workbook(tmp_path / "tza.xlsx", "目的国：坦桑尼亚")
+    kenya = make_labelled_workbook(tmp_path / "ken.xlsx", "Destination: Kenya")
+    multi = stage_message(RawMessage(account=MONITOR, folder="INBOX", uid_validity=1,
+                                     uid=2, size=0, raw=make_eml(
+                                         "目的国：阿联酋 配件",
+                                         attachments=[("tza.xlsx", tanzania.read_bytes()),
+                                                      ("ken.xlsx", kenya.read_bytes()),
+                                                      ("plain.xlsx", plain.read_bytes())],
+                                         message_id="<multi-dest@test>")),
+                          root, config())
+    group = json.loads((multi / "group.json").read_text(encoding="utf-8"))
+    assert group["mail_destination"]["alpha3"] == "ARE"  # 邮件级证据仍留档
+    decisions = [json.loads((multi / "subtasks" / name / "subtask.json")
+                            .read_text(encoding="utf-8"))
+                 for name in ("t1", "t2", "t3")]
+    assert decisions[0]["destination"]["alpha3"] == "TZA"  # 异国子票各用各的原件
+    assert decisions[1]["destination"]["alpha3"] == "KEN"
+    assert decisions[2]["destination"] is None  # 无本票证据：拒绝套用邮件的阿联酋
+    assert all(record["destination_conflict"] is None for record in decisions)
+
+
+def test_workbook_label_conflicting_with_subject_parks_for_answer(tmp_path):
+    """跨源冲突（主题国 vs 本票工作簿标签）必须问，不得自动采用任一来源。"""
+    from cater.app.mail.gateway import RawMessage
+
+    root = tmp_path / "intake"
+    root.mkdir()
+    workbook = make_labelled_workbook(tmp_path / "wb.xlsx", "目的国：坦桑尼亚")
+    group_dir = stage_message(RawMessage(
+        account=MONITOR, folder="INBOX", uid_validity=1, uid=1, size=0,
+        raw=make_eml("目的国：阿联酋 配件",
+                     attachments=[("wb.xlsx", workbook.read_bytes())],
+                     message_id="<conflict@test>")), root, config())
+    record = json.loads((group_dir / "subtasks" / "t1" / "subtask.json")
+                        .read_text(encoding="utf-8"))
+    assert record["destination"] is None  # 冲突不直出
+    conflict = {item["alpha3"] for item in record["destination_conflict"]}
+    assert conflict == {"ARE", "TZA"}
+    sources = {item["rule"] for item in record["destination_conflict"]}
+    assert "workbook_label" in sources  # 冲突双方来源可定位
+
+
+def test_workbook_label_agreeing_with_subject_delivers_directly(tmp_path):
+    """本票工作簿标签与邮件证据一致时仍属 2A 明确直出。"""
+    from cater.app.mail.gateway import RawMessage
+
+    root = tmp_path / "intake"
+    root.mkdir()
+    workbook = make_labelled_workbook(tmp_path / "wb.xlsx", "目的国：坦桑尼亚")
+    group_dir = stage_message(RawMessage(
+        account=MONITOR, folder="INBOX", uid_validity=1, uid=1, size=0,
+        raw=make_eml("坦桑尼亚 配件资料",
+                     attachments=[("wb.xlsx", workbook.read_bytes())],
+                     message_id="<agree@test>")), root, config())
+    record = json.loads((group_dir / "subtasks" / "t1" / "subtask.json")
+                        .read_text(encoding="utf-8"))
+    assert record["destination"]["alpha3"] == "TZA"
+    rules = {item["rule"] for item in record["destination"]["evidence"]}
+    assert "workbook_label" in rules  # 本票原件证据在内
+
+
+# --- 原子暂存与重扫 -------------------------------------------------------------
+
+
+def test_staging_crash_rebuilds_atomically_on_rescan(tmp_path):
+    """构建目录中途崩溃留下的 .part/半成品重扫时安全重建，进度不越过任务。"""
+    import hashlib
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    raw = make_eml("目的国：阿联酋 QM35", message_id="<crash-stage@test>",
+                   attachments=[(QM35.name, QM35.read_bytes())])
+    key = "mail-" + hashlib.sha256(b"crash-stage@test").hexdigest()[:16]  # parse_mail 去尖括号
+    stale_part = root / f"{key}.part"
+    (stale_part / "attachments").mkdir(parents=True)  # 上次崩溃的暂存
+    (stale_part / "original.eml").write_bytes(b"partial")
+    half = root / key
+    half.mkdir()  # 旧版本留下的无 group.json 半成品
+    (half / "junk.txt").write_text("x", encoding="utf-8")
+    mailbox.messages.append(raw)
+
+    results = cycle(mailbox, group, root)
+    assert not stale_part.exists()  # 暂存已清理并原子落地
+    group_dir = root / results[0]["task"]
+    assert (group_dir / "group.json").exists()
+    assert (group_dir / "original.eml").read_bytes() == raw
+    assert not (group_dir / "junk.txt").exists()  # 半成品整体重建
+    again = cycle(mailbox, group, root)  # 重扫幂等，不重建不报错
+    assert again[0]["task"] == results[0]["task"]
+
+
+def test_part_directory_is_never_processed(tmp_path):
+    """暂存目录即便内容完整也不参与处理与状态扫描。"""
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    stray = root / "mail-zzz.part"
+    stray.mkdir()
+    (stray / "group.json").write_text("{}", encoding="utf-8")
+    assert cycle(mailbox, group, root) == []
 
 
 # --- 本地 input 收件 ------------------------------------------------------------
