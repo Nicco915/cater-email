@@ -68,12 +68,12 @@ def run_scanned_ticket(directory, work, *, source):
     from . import events as lite_events
     from . import ops as lite_ops
 
-    directory = Path(directory)
+    directory = Path(directory).resolve()
     flag = lite_ops.operator_state(directory)
     if flag:
         lite_events.record(directory, "ticket_skipped", state=flag, source=source)
         return None
-    with lite_ops.task_lock(directory):
+    with lite_ops.task_lock(directory.parent, directory.name):
         flag = lite_ops.operator_state(directory)  # 锁内复查，操作要么先落地要么本轮拒绝
         if flag:
             lite_events.record(directory, "ticket_skipped", state=flag, source=source)

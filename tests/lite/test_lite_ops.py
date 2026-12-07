@@ -87,12 +87,9 @@ def test_cancel_writes_flag_skips_processing_and_stays_across_rescan(tmp_path):
     assert not (group_dir / "subtasks" / "t1" / "done.json").exists()
 
 
-def test_busy_guard_refuses_cancel_while_processing_or_sending(tmp_path):
+def test_busy_guard_refuses_cancel_while_sending(tmp_path):
+    # processing.json 是显示标记，崩溃遗留不阻塞（见 stale marker 测试）；发送中仍拒绝
     group_dir = make_group(tmp_path)
-    (group_dir / "subtasks" / "t1" / "processing.json").write_text("{}", encoding="utf-8")
-    with pytest.raises(ops.OpRefused, match="处理中"):
-        ops.cancel(tmp_path, group_dir.name, "t1")
-    (group_dir / "subtasks" / "t1" / "processing.json").unlink()
     (group_dir / "delivery.json").write_text(json.dumps(
         {"sending": {"message_id": "m"}}), encoding="utf-8")
     with pytest.raises(ops.OpRefused, match="发送"):
@@ -207,16 +204,38 @@ def test_subtask_name_must_be_legal_tn(tmp_path):
     assert ops.is_cancelled(group_dir / "subtasks" / "t1")
 
 
-def test_busy_guard_covers_any_processing_subtask_and_feishu_sending(tmp_path):
+def test_delete_lock_lives_outside_removed_tree_and_never_recreates_it(tmp_path):
+    group_dir = make_group(tmp_path, name="mail-tree1")
+    lock_file = tmp_path / ".locks" / (group_dir.name + ".lock")
+    ops.delete(tmp_path, group_dir.name, confirm=group_dir.name)
+    assert not group_dir.exists()
+    assert lock_file.exists()  # 锁不在被删树内，删除不受打开句柄影响（Windows）
+    assert not (group_dir / ".task.lock").exists()  # 旧位置的锁已不存在
+    with pytest.raises(ops.OpRefused, match="任务不存在"):
+        ops.cancel(tmp_path, group_dir.name, "t1")
+    assert not group_dir.exists()  # 对已删除任务的加锁尝试不会重新创建任务目录
+    with ops.task_lock(tmp_path, group_dir.name):  # 同名锁仍可用于再建单后的新任务
+        pass
+
+
+def test_busy_guard_blocks_sending_but_ignores_stale_processing_markers(tmp_path):
     group_dir = make_group(tmp_path, subtasks=("t1", "t2"))
+    # processing.json 只是显示标记：崩溃遗留不得阻塞已拿到真实任务锁的操作
+    (group_dir / "processing.json").write_text("{}", encoding="utf-8")
     (group_dir / "subtasks" / "t2" / "processing.json").write_text("{}", encoding="utf-8")
-    ops.cancel(tmp_path, group_dir.name, "t1")  # 子票级操作只看本票标记
-    (group_dir / "subtasks" / "t1" / "cancelled.json").unlink()
-    with pytest.raises(ops.OpRefused, match="处理中"):  # 整组操作挡任一处理中子票
-        ops.cancel(tmp_path, group_dir.name)
-    with pytest.raises(ops.OpRefused, match="处理中"):
+    ops.cancel(tmp_path, group_dir.name, "t1")
+    ops.archive(tmp_path, group_dir.name, "t2")
+    ops.restore(tmp_path, group_dir.name)
+    ops.delete(tmp_path, group_dir.name, confirm=group_dir.name)
+    assert not group_dir.exists()
+
+    group_dir = make_group(tmp_path, name="mail-send1", subtasks=("t1",))
+    (group_dir / "delivery.json").write_text(json.dumps(
+        {"sending": {"message_id": "m"}}), encoding="utf-8")
+    with pytest.raises(ops.OpRefused, match="发送"):
+        ops.cancel(tmp_path, group_dir.name, "t1")
+    with pytest.raises(ops.OpRefused, match="发送"):
         ops.delete(tmp_path, group_dir.name, confirm=group_dir.name)
-    (group_dir / "subtasks" / "t2" / "processing.json").unlink()
     feishu_dir = tmp_path / "om_busy1"
     (feishu_dir / "input").mkdir(parents=True)
     (feishu_dir / "output").mkdir()
@@ -300,8 +319,10 @@ def test_task_lock_is_cross_process(tmp_path):
     import subprocess
     import sys as _sys
     group_dir = make_group(tmp_path)
+    lock_file = tmp_path / ".locks" / (group_dir.name + ".lock")
     holder = (
-        "import sys, time\n"
+        "import sys, time, os\n"
+        "os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)\n"
         "f = open(sys.argv[1], 'a+b')\n"
         "if sys.platform == 'win32':\n"
         "    import msvcrt\n"
@@ -315,7 +336,7 @@ def test_task_lock_is_cross_process(tmp_path):
         "    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
         "print('locked', flush=True)\n"
         "time.sleep(30)\n")
-    process = subprocess.Popen([_sys.executable, "-c", holder, str(group_dir / ".task.lock")],
+    process = subprocess.Popen([_sys.executable, "-c", holder, str(lock_file)],
                                stdout=subprocess.PIPE, text=True)
     try:
         assert process.stdout.readline().strip() == "locked"

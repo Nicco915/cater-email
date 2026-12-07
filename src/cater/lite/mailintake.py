@@ -488,13 +488,15 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
 
     The whole round runs under the group's cross-process task lock, so an
     operator action either lands before the round (the round then sees the
-    flag) or is refused with ``OpRefused`` until the round ends. Subtasks
-    cancelled by the operator stay frozen and block the merged reply; a
-    subtask that is archived but already produced its output keeps counting
-    toward readiness (archive only hides it from the active list).
+    flag) or is refused with ``OpRefused`` until the round ends. The lock
+    lives in ``<root>/.locks/`` outside the task directory, so it can never
+    keep an open handle inside a tree being deleted. Subtasks cancelled by
+    the operator stay frozen and block the merged reply; a subtask that is
+    archived but already produced its output keeps counting toward readiness
+    (archive only hides it from the active list).
     """
-    group_dir = Path(group_dir)
-    with ops.task_lock(group_dir):
+    group_dir = Path(group_dir).resolve()
+    with ops.task_lock(group_dir.parent, group_dir.name):
         return _process_group(group_dir, config, gateway, client, complete=complete,
                               references=references, from_address=from_address,
                               run_ticket=run_ticket)

@@ -5,7 +5,8 @@ write small atomic state files that the executor honours (skipped processing,
 paused merged delivery) plus an audit event. Rules (plan/lite/web-dashboard.md):
 
 - cancel/archive/restore act on one subtask (or a whole single-ticket group);
-- in-process or mid-send work is refused until the round finishes;
+- a merged reply that is mid-send (or interrupted, pending verification) blocks
+  operations until the daemon's recovery pass settles it;
 - cancel keeps all files and survives rescans and late answers;
 - restore re-asks unresolved business questions under a NEW question number;
 - permanent delete is only available for a whole parent mail group (never a
@@ -15,11 +16,18 @@ paused merged delivery) plus an audit event. Rules (plan/lite/web-dashboard.md):
 
 Concurrency: every state modification and every executor section that changes
 task state (start processing, write results, deliver, delete) runs under a
-cross-process task lock (``.task.lock``, flock/msvcrt). A web operation
-either runs before the executor's section — the executor then sees the flag —
-or fails fast with :class:`OpRefused` while the executor owns the task. The OS
+cross-process task lock addressed by task identity. The lock files live in a
+separate ``<root>/.locks/<task-name>.lock`` directory — never inside the task
+directory — so holding a lock cannot keep an open handle inside a tree being
+deleted (Windows refuses to delete files that are still open), a failed lock
+acquisition never recreates a deleted task directory, and leftover lock files
+are not dedup records and never make a directory look like a task. The OS
 releases the lock when a holder crashes, so an abnormal exit never wedges the
-task. The busy-file checks in :func:`guard_busy` remain as a second layer.
+task.
+
+``processing.json`` markers are display-only: a crash can leave one behind, so
+operator actions must never be refused by a marker once they hold the real
+lock — genuine concurrent processing is refused by the lock itself.
 """
 import json
 import os
@@ -33,7 +41,8 @@ from . import events
 
 CANCELLED = "cancelled.json"
 ARCHIVED = "archived.json"
-LOCK_FILE = ".task.lock"
+LOCKS_DIR = ".locks"
+LOCK_SUFFIX = ".lock"
 _PROCESSING = "processing.json"
 _SUBTASK_NAME = re.compile(r"t[0-9]+")
 
@@ -56,16 +65,28 @@ def _write_json(path, data):
     temporary.replace(path)
 
 
+def lock_path(root, task_name):
+    """Lock file for one task identity; lives outside the task directory."""
+    return Path(root).resolve() / LOCKS_DIR / (task_name + LOCK_SUFFIX)
+
+
 @contextmanager
-def task_lock(directory):
-    """Exclusive, non-blocking, cross-process lock on one task directory.
+def task_lock(root, task_name):
+    """Exclusive, non-blocking, cross-process lock on one task identity.
 
     The executor holds this while it owns the task (processing, delivery,
     delete); operator actions take the same lock so the check-and-act race
-    between the dashboard and the daemon cannot interleave. ``OSError`` from
-    a contended lock is surfaced as :class:`OpRefused`.
+    between the dashboard and the daemon cannot interleave. The lock file is
+    addressed by task name under ``<root>/.locks/``, so acquiring it never
+    touches — much less recreates — the task directory itself. ``OSError``
+    from a contended lock is surfaced as :class:`OpRefused`.
     """
-    path = Path(directory) / LOCK_FILE
+    task_name = str(task_name or "")
+    if (not task_name or task_name in (".", "..")
+            or "/" in task_name or "\\" in task_name or Path(task_name).name != task_name):
+        raise OpRefused(f"非法任务名：{task_name}")
+    path = lock_path(root, task_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")
     try:
         if sys.platform == "win32":
@@ -91,7 +112,7 @@ def task_lock(directory):
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         except OSError:
-            pass  # 锁文件可能已随目录删除；句柄关闭即彻底释放
+            pass  # 锁文件清理失败不影响：句柄关闭即彻底释放
         handle.close()
 
 
@@ -140,7 +161,8 @@ def target_dir(root, task_name):
 
     Rejects path traversal, staging (``.part``) directories, symlinks and
     junctions, and directories that are not Lite tasks — e.g. the
-    ``local-input`` watch folder must never be cancellable or deletable.
+    ``local-input`` watch folder and the ``.locks`` directory must never be
+    cancellable or deletable.
     """
     task_name = str(task_name or "")
     if (not task_name or task_name in (".", "..")
@@ -168,29 +190,24 @@ def _subtask_dir(group_dir, subtask_name):
 
 
 def guard_busy(group_dir, subtask_name=None):
-    """Refuse operations while the executor owns (part of) this task.
+    """Refuse operations while a merged reply is mid-send or interrupted.
 
-    A subtask-scoped operation checks that subtask's processing marker plus
-    any sending marker; a whole-task operation (restore, delete) refuses when
-    ANY subtask is processing or a reply is mid-send.
+    Only the sending marker gates operations: it is written before the SMTP
+    call and normally cleared right after, and when a crash leaves it behind
+    the daemon's next cycle resolves it against the Sent folder (send-unknown
+    recovery). ``processing.json`` markers are display-only and never refuse
+    an operation — genuine concurrent processing is refused by the task lock,
+    which the caller must already hold.
     """
     group_dir = Path(group_dir)
-    if subtask_name:
-        markers = [group_dir / "subtasks" / subtask_name / _PROCESSING]
-    else:
-        markers = [group_dir / _PROCESSING,
-                   *sorted((group_dir / "subtasks").glob(f"*/{_PROCESSING}"))]
-    for marker in markers:
-        if marker.exists():
-            raise OpRefused("该票正在处理中，本轮结束后再操作")
     for receipts_path in (group_dir / "delivery.json", group_dir / "output" / "delivery.json"):
         if "sending" in _read_json(receipts_path, {}):
-            raise OpRefused("合并回执正在发送，本轮结束后再操作")
+            raise OpRefused("合并回执正在发送或发送中断待核验，本轮结束后再操作")
 
 
 def cancel(root, task_name, subtask_name=None, *, reason=""):
     group_dir = target_dir(root, task_name)
-    with task_lock(group_dir):
+    with task_lock(root, task_name):
         guard_busy(group_dir, subtask_name)
         directory = _subtask_dir(group_dir, subtask_name) if subtask_name else group_dir
         _write_json(directory / CANCELLED, {"by": "web", "reason": reason,
@@ -201,7 +218,7 @@ def cancel(root, task_name, subtask_name=None, *, reason=""):
 
 def archive(root, task_name, subtask_name=None, *, reason=""):
     group_dir = target_dir(root, task_name)
-    with task_lock(group_dir):
+    with task_lock(root, task_name):
         guard_busy(group_dir, subtask_name)
         directory = _subtask_dir(group_dir, subtask_name) if subtask_name else group_dir
         _write_json(directory / ARCHIVED, {"by": "web", "reason": reason,
@@ -235,7 +252,7 @@ def _supersede_unresolved_questions(task_directory):
 
 def restore(root, task_name, subtask_name=None, *, reason=""):
     group_dir = target_dir(root, task_name)
-    with task_lock(group_dir):
+    with task_lock(root, task_name):
         guard_busy(group_dir, subtask_name)
         directory = _subtask_dir(group_dir, subtask_name) if subtask_name else group_dir
         was_cancelled = (directory / CANCELLED).exists()
@@ -245,6 +262,7 @@ def restore(root, task_name, subtask_name=None, *, reason=""):
             # 取消后恢复：未决业务问题一律换新编号（含无子票的飞书/本地目录）
             _supersede_unresolved_questions(directory)
         (directory / "blocked.json").unlink(missing_ok=True)  # 恢复后重新核验
+        (directory / _PROCESSING).unlink(missing_ok=True)  # 崩溃遗留的显示标记一并清掉
         events.record(group_dir, "ticket_restored",
                       subtask=subtask_name, was_cancelled=was_cancelled, reason=reason)
 
@@ -255,16 +273,19 @@ def delete(root, task_name, *, confirm, subtask_name=None):
     Only mail task groups can be permanently deleted — never a subtask and
     never a Feishu/local directory (those have no group.json). Only local
     files are removed; no dedup marker survives, so the original source mail
-    can stage a fresh task when scanned again.
+    can stage a fresh task when scanned again. The lock lives outside the
+    deleted tree (``<root>/.locks/``) and is held until the removal finishes,
+    so concurrent operations are excluded without keeping an open handle
+    inside the directory being removed.
     """
     if subtask_name:
         raise OpRefused("永久删除仅限整个父邮件任务，子票不支持删除")
     group_dir = target_dir(root, task_name)
     if not (group_dir / "group.json").is_file():
         raise OpRefused("永久删除仅支持邮件任务组")
-    with task_lock(group_dir):
+    with task_lock(root, task_name):
         guard_busy(group_dir)
-        key = _read_json(group_dir / "group.json", {}).get("key") or group_dir.name
+        key = _read_json(group_dir / "group.json", {}).get("key") or task_name
         if confirm != key:
             raise OpRefused("永久删除需要二次确认：请输入任务键")
         shutil.rmtree(group_dir)
