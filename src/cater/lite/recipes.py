@@ -7,11 +7,8 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from cater.core.numbertext import to_decimal
 
 
-def read_machine_recipe(path, workbooks, mail_tables, *, answer_id):
+def read_machine_recipe(recipe, workbooks, mail_tables, *, answer_id):
     """Return a fresh standard only on an unambiguous structural and identity match."""
-    recipe = json.loads(Path(path).read_text(encoding="utf-8"))
-    if recipe["version"] != 1 or recipe["kind"] != "machine":
-        raise ValueError("读取配方须为 v1 整机配置")
     if len(workbooks) != 1:
         return None
     filename, workbook = next(iter(workbooks.items()))
@@ -74,3 +71,64 @@ def read_machine_recipe(path, workbooks, mail_tables, *, answer_id):
     return dict(version=1, kind="machine", invoice_no=reference(invoice_name, recipe["invoice_number"]),
                 destination_answer=answer_id, records=[dict(invoice_fields=fields, mail_fields=mail)],
                 weight_groups=[weights])
+
+
+def read_parts_recipe(recipe, workbooks, *, answer_id):
+    """Match the known dual-invoice Care Kit layout, using this ticket's cells."""
+    if len(workbooks) != 1:
+        return None
+    filename, workbook = next(iter(workbooks.items()))
+    roles = {role: recipe[role + "_sheet"] for role in ("invoice", "supplement", "packing")}
+    if not set(roles.values()).issubset(workbook.sheetnames):
+        return None
+
+    def value(role, address):
+        return workbook[roles[role]].cell(*coordinate_to_tuple(address)).value
+
+    for role, headers in recipe["headers"].items():
+        if any(value(role, address) != expected for address, expected in headers.items()):
+            return None
+    number = recipe["invoice_number"]
+    header = value("invoice", number)
+    if not isinstance(header, str) or not header.startswith("INVOICE NO.:"):
+        return None
+    if value("supplement", number) != header:
+        return None
+
+    def reference(role, cell):
+        return {"source": dict(type="workbook", file=filename, sheet=roles[role], cell=cell)}
+
+    packing = workbook[roles["packing"]]
+    totals = [row for row in range(9, packing.max_row + 1)
+              if value("packing", f"A{row}") == "TOTAL"
+              and value("packing", f"I{row}") == "PACKAGES"]
+    if len(totals) != 1:
+        return None
+    total = totals[0]
+    coverage = recipe["coverage"]
+    records = []
+    for row in range(coverage["first"], coverage["last"] + 1):
+        key_cell = f"{coverage['key_column']}{row}"
+        code = value("invoice", key_cell)
+        if not code or value("supplement", key_cell) != code:
+            return None
+        fields = {key: reference(role, f"{column}{row}")
+                  for role in ("invoice", "supplement")
+                  for key, column in recipe[role + "_columns"].items()}
+        records.append(dict(row=row, fields=fields))
+    return dict(version=1, kind="parts", invoice_no=reference("invoice", number),
+                destination_answer=answer_id, records=records, coverage=coverage,
+                gross_weight=reference("packing", f"K{total}"),
+                packages=reference("packing", f"H{total}"),
+                invoice_total_cell=recipe["invoice_total_cell"])
+
+
+def read_recipe(path, workbooks, mail_tables, *, answer_id):
+    recipe = json.loads(Path(path).read_text(encoding="utf-8"))
+    if recipe["version"] != 1:
+        raise ValueError("不支持的读取配方版本")
+    if recipe["kind"] == "parts":
+        return read_parts_recipe(recipe, workbooks, answer_id=answer_id)
+    if recipe["kind"] == "machine":
+        return read_machine_recipe(recipe, workbooks, mail_tables, answer_id=answer_id)
+    raise ValueError("不支持的读取配方类型")

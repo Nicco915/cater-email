@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "kind": "parts",
+  "invoice_sheet": "Invoice ",
+  "supplement_sheet": "Invoice  (2)",
+  "packing_sheet": "Packing list",
+  "headers": {
+    "invoice": {"A10": "Health Care Kit No", "D10": "DESCRIPTION OF GOODS", "H10": "TOTAL Qty", "L11": "总净重", "A27": "APPLY TO CUTOMS CHARGE"},
+    "supplement": {"M11": "HS", "N11": "中文品名", "O11": "申报要素"},
+    "packing": {"A8": "KIT", "H8": "Packages", "K8": "Weight"}
+  },
+  "invoice_number": "G6",
+  "invoice_total_cell": "J28",
+  "coverage": {"first": 12, "last": 26, "key_column": "D", "amount_column": "P", "total_cell": "P28"},
+  "invoice_columns": {"part_code": "D", "qty": "H", "unit_price": "O", "net_weight": "L", "coo": "C"},
+  "supplement_columns": {"hs_code": "M", "product_name": "N", "spec": "O"}
+}
