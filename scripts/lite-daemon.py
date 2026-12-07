@@ -275,6 +275,8 @@ def merge_results(tasks, documents, stamp):
             if set(codes) <= BUSINESS_ISSUES:
                 record.update(state="waiting_reply",
                               detail="等待业务答复: " + ",".join(codes))
+            elif set(codes) == {"SEND_UNKNOWN"}:
+                record.update(state="send_unknown", detail="SMTP 投递状态不确定")
             else:
                 record.update(state="failed", detail="issues=" + ",".join(codes))
         if identity and not record.get("ticket"):
