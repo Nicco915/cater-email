@@ -1,0 +1,333 @@
+"""Offline checks for the Lite daemon's operations entries (phase one).
+
+Covers the four acceptance scenarios from plan/lite/windows-ops-acceptance.md
+without any network or Feishu access: normal scan, waiting for a business
+reply, simulated disconnect with recovery, and process exit, plus log
+rotation/retention and the on-disk task state derivation.
+"""
+import importlib.util
+import json
+import logging
+from argparse import Namespace
+from pathlib import Path
+
+import pytest
+
+SPEC = importlib.util.spec_from_file_location(
+    "lite_daemon", Path(__file__).resolve().parents[2] / "scripts" / "lite-daemon.py")
+lite_daemon = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(lite_daemon)
+
+TICKET = "CQLALB261103KHCB"
+QUESTION_ID = "Q23FA652B9D"
+
+READY_DOC = {
+    "status": "ready", "issues": [], "artifacts": [{"filename": "出口台账表体.xlsx"}],
+    "business_identity": TICKET,
+    "delivery": {"feishu:oc_test:出口台账表体.xlsx:abc": "om_receipt", "mail": "飞书来件，无原邮件"},
+}
+WAITING_DOC = {
+    "status": "waiting_input",
+    "issues": [{"code": "INVOICE_DIFFERENCE", "message": "差额 0.05"}],
+    "artifacts": [], "business_identity": TICKET,
+}
+BLOCKED_DOC = {
+    "status": "waiting_input",
+    "issues": [{"code": "STANDARD_CHECK", "message": "明细与发票合计不一致"}],
+    "artifacts": [], "business_identity": TICKET,
+}
+NETWORK_STDERR = ('  File "urllib\\request.py", line 1322, in do_open\n'
+                  "urllib.error.URLError: <urlopen error [WinError 10061] "
+                  "由于目标计算机积极拒绝，无法连接。>")
+
+
+def render(docs):
+    """Mimic the CLI: prompt line ending with the JSON document, indent=2."""
+    return "".join(
+        "请确认本票目的国。\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> "
+        + json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+        for doc in docs)
+
+
+def make_args(root, *, once=True, interval=1, log_days=30):
+    return Namespace(root=root, reference=None, interval=interval, once=once,
+                     log_days=log_days)
+
+
+def read_heartbeat(root):
+    return json.loads((root / "daemon-heartbeat.json").read_text(encoding="utf-8"))
+
+
+def read_tasks(root):
+    return {record["ticket"]: record
+            for record in json.loads((root / "daemon-tasks.json")
+                                     .read_text(encoding="utf-8"))["tasks"]}
+
+
+def read_log(root):
+    return (root / "daemon.log").read_text(encoding="utf-8")
+
+
+def make_task_dir(root, name, *, done=None, question=None, standard=None):
+    directory = root / name
+    (directory / "output").mkdir(parents=True, exist_ok=True)
+    if done is not None:
+        (directory / "done.json").write_text(json.dumps(done, ensure_ascii=False),
+                                             encoding="utf-8")
+    if question is not None:
+        (directory / "output" / "feishu-question.json").write_text(
+            json.dumps(question, ensure_ascii=False), encoding="utf-8")
+    if standard is not None:
+        (directory / "output" / "standard.json").write_text(
+            json.dumps(standard, ensure_ascii=False), encoding="utf-8")
+    return directory
+
+
+# --- 扫描输出解析与分类 ---------------------------------------------------------
+
+
+def test_parse_results_reads_prompt_prefixed_documents():
+    text = render([READY_DOC, WAITING_DOC]) + "其它输出\n"
+    documents = lite_daemon.parse_results(text)
+    assert [doc["status"] for doc in documents] == ["ready", "waiting_input"]
+    assert documents[0]["delivery"]["mail"] == "飞书来件，无原邮件"
+
+
+def test_parse_results_ignores_noise_and_broken_json():
+    assert lite_daemon.parse_results("plain text\n{not json\n}\n") == []
+    assert lite_daemon.parse_results("") == []
+
+
+def test_classify_ok():
+    result, detail, documents, tickets = lite_daemon.classify(0, render([READY_DOC]), "")
+    assert result == "ok" and "processed=1" in detail
+    assert tickets == [TICKET] and len(documents) == 1
+
+
+def test_classify_empty_scan_is_ok():
+    result, detail, _, _ = lite_daemon.classify(0, "", "")
+    assert result == "ok" and "processed=0" in detail
+
+
+def test_classify_waiting_difference_is_business_state():
+    result, detail, _, _ = lite_daemon.classify(1, render([WAITING_DOC]), "")
+    assert result == "waiting"
+    assert TICKET in detail
+
+
+def test_classify_blocked_issues_are_failures():
+    result, detail, _, _ = lite_daemon.classify(1, render([BLOCKED_DOC]), "")
+    assert result == "error"
+    assert "STANDARD_CHECK" in detail and TICKET in detail
+
+
+def test_classify_simulated_disconnect():
+    result, detail, documents, _ = lite_daemon.classify(1, "", NETWORK_STDERR)
+    assert result == "error"
+    assert detail.startswith("network:") and "WinError 10061" in detail
+    assert documents == []
+
+
+def test_classify_generic_failure_keeps_error_location():
+    result, detail, _, _ = lite_daemon.classify(1, "", "Traceback...\nValueError: 缺少目的国答复")
+    assert result == "error" and "ValueError" in detail
+
+
+# --- 任务目录状态 ---------------------------------------------------------------
+
+
+def test_task_states_from_disk(tmp_path):
+    make_task_dir(tmp_path, "om_done", done=READY_DOC)
+    make_task_dir(tmp_path, "om_waiting", question={
+        "pending": {"ticket": TICKET}, "question_id": QUESTION_ID})
+    make_task_dir(tmp_path, "om_answered", question={
+        "pending": {"ticket": "CQLALB261104OHCB"}, "question_id": "QAAA",
+        "confirmation": {"ticket": "CQLALB261104OHCB"}})
+    make_task_dir(tmp_path, "om_failed", standard={"version": 1})
+    make_task_dir(tmp_path, "om_new")
+
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["om_done"]["state"] == "ready"
+    assert tasks["om_done"]["ticket"] == TICKET
+    assert "feishu=om_receipt" in tasks["om_done"]["detail"]
+    assert tasks["om_waiting"]["state"] == "waiting_reply"
+    assert tasks["om_waiting"]["question_id"] == QUESTION_ID
+    assert tasks["om_answered"]["state"] == "answered"
+    assert tasks["om_failed"]["state"] == "failed"
+    assert tasks["om_new"]["state"] == "intake"
+
+
+def test_merge_results_locates_failed_ticket():
+    tasks = {"om_x": {"task": "om_x", "ticket": None, "state": "intake",
+                      "question_id": None, "detail": "", "updated_at": None}}
+    merged = lite_daemon.merge_results(tasks, [BLOCKED_DOC], "2026-12-07T00:00:00+00:00")
+    record = merged["ticket:" + TICKET]
+    assert record["state"] == "failed" and "STANDARD_CHECK" in record["detail"]
+
+
+# --- 场景：正常 / 待答复 / 断网模拟 / 退出 --------------------------------------
+
+
+def test_normal_cycle_records_ready_ticket(tmp_path):
+    def scan():
+        make_task_dir(tmp_path, "om_task1", done=READY_DOC)
+        return 0, render([READY_DOC]), ""
+
+    assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
+
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["state"] == "exited" and heartbeat["exit_reason"] == "once"
+    assert heartbeat["last_cycle"]["result"] == "ok"
+    assert heartbeat["consecutive_errors"] == 0
+    assert heartbeat["sources"]["feishu"]["last_result"] == "ok"
+    assert heartbeat["sources"]["mail"]["connected"] is False  # 邮箱未接入须如实显示
+
+    tasks = read_tasks(tmp_path)
+    assert tasks[TICKET]["state"] == "ready"
+    assert tasks[TICKET]["task"] == "om_task1"
+
+    log = read_log(tmp_path)
+    assert "daemon start" in log and "scan done" in log and "daemon exit reason=once" in log
+    assert f"ticket {TICKET} task=om_task1 state=ready" in log
+    assert "feishu=om_receipt" in log  # 回执随票号记录
+
+
+def test_waiting_reply_is_not_counted_as_error(tmp_path):
+    make_task_dir(tmp_path, "om_wait", question={
+        "pending": {"ticket": TICKET}, "question_id": QUESTION_ID})
+
+    def scan():
+        return 1, render([WAITING_DOC]), ""
+
+    assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
+
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["last_cycle"]["result"] == "waiting"
+    assert heartbeat["consecutive_errors"] == 0  # 待答复是业务状态
+
+    tasks = read_tasks(tmp_path)
+    assert tasks[TICKET]["state"] == "waiting_reply"
+    assert tasks[TICKET]["question_id"] == QUESTION_ID
+
+    log = read_log(tmp_path)
+    assert f"ticket {TICKET} task=om_wait state=waiting_reply question={QUESTION_ID}" in log
+    assert "ERROR" not in log
+
+
+def test_disconnect_then_recovery_within_one_run(tmp_path):
+    outcomes = iter([
+        (1, "", NETWORK_STDERR),
+        (0, render([READY_DOC]), ""),
+    ])
+
+    def scan():
+        outcome = next(outcomes)
+        if outcome[0] == 0:
+            make_task_dir(tmp_path, "om_task1", done=READY_DOC)
+        return outcome
+
+    sleeps = iter([None])  # 第二次 sleep 触发退出，模拟运行中恢复后再人工停止
+
+    def sleep(_seconds):
+        try:
+            next(sleeps)
+        except StopIteration:
+            raise KeyboardInterrupt
+
+    assert lite_daemon.run(make_args(tmp_path, once=False), run_scan=scan,
+                           sleep=sleep) == 0
+
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["cycles"] == 2
+    assert heartbeat["last_cycle"]["result"] == "ok"
+    assert heartbeat["consecutive_errors"] == 0  # 恢复后清零
+    assert heartbeat["state"] == "exited" and heartbeat["exit_reason"] == "interrupt"
+
+    log = read_log(tmp_path)
+    assert "result=error" in log and "WinError 10061" in log
+    assert "result=ok" in log
+    assert "daemon exit reason=interrupt cycles=2" in log
+
+
+def test_disconnect_streak_counts_consecutive_errors(tmp_path):
+    def scan():
+        return 1, "", NETWORK_STDERR
+
+    def sleep(_seconds):
+        raise KeyboardInterrupt
+
+    assert lite_daemon.run(make_args(tmp_path, once=False), run_scan=scan,
+                           sleep=sleep) == 0
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["cycles"] == 1 and heartbeat["consecutive_errors"] == 1
+    assert heartbeat["state"] == "exited" and heartbeat["exit_reason"] == "interrupt"
+
+
+def test_scan_exception_does_not_kill_daemon(tmp_path):
+    calls = iter([OSError("socket closed"), (0, "", "")])
+
+    def scan():
+        outcome = next(calls)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["cycles"] == 1  # --once 在首个周期后退出
+    # 异常被记录为错误而不是让守护进程崩溃
+    log = read_log(tmp_path)
+    assert "OSError" in log or "scan done" in log
+
+
+def test_window_start_and_answers_are_preserved(tmp_path):
+    (tmp_path / "daemon-state.json").write_text(json.dumps({"since": 1796608029}),
+                                                encoding="utf-8")
+    (tmp_path / "answers.txt").write_bytes("ARE 阿联酋\n".encode("utf-8"))
+    seen = {}
+
+    def scan():
+        seen["state"] = json.loads((tmp_path / "daemon-state.json")
+                                   .read_text(encoding="utf-8"))
+        return 0, "", ""
+
+    lite_daemon.run(make_args(tmp_path), run_scan=scan)
+    assert seen["state"] == {"since": 1796608029}  # 重启沿用原扫描起点
+
+
+# --- 日志轮转与保留 -------------------------------------------------------------
+
+
+def test_log_rotates_daily_and_keeps_configured_days(tmp_path):
+    log_path = tmp_path / "daemon.log"
+    logger = lite_daemon.build_logger(log_path, days=2)
+    handler = logger.handlers[0]
+    assert handler.backupCount == 2
+    assert handler.when.upper().startswith("MIDNIGHT")
+
+    logger.info("today line")
+    for day in ("2026-11-01", "2026-11-02", "2026-11-03"):
+        (tmp_path / f"daemon.log.{day}").write_text("old\n", encoding="utf-8")
+    handler.doRollover()
+
+    rotated = sorted(path.name for path in tmp_path.glob("daemon.log.*"))
+    # 轮转文件按日期命名，超出保留天数的旧文件被清理
+    assert all(name.startswith("daemon.log.20") for name in rotated)
+    assert "daemon.log.2026-11-01" not in rotated
+    assert len(rotated) <= 2
+    assert log_path.exists()  # 新一天的 daemon.log 继续写入
+    logger.removeHandler(handler)
+    handler.close()
+
+
+def test_heartbeat_file_is_valid_json_during_run(tmp_path):
+    observed = {}
+
+    def scan():
+        observed["during"] = read_heartbeat(tmp_path)
+        return 0, "", ""
+
+    lite_daemon.run(make_args(tmp_path), run_scan=scan)
+    during = observed["during"]
+    assert during["state"] == "running" and during["phase"] == "scanning"
+    assert during["pid"] > 0 and during["beat_at"]

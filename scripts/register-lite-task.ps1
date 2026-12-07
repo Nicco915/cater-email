@@ -68,3 +68,5 @@ Register-ScheduledTask `
 Write-Host "Registered $TaskName (at logon, interval ${Interval}s, root $Root)."
 Write-Host "Start now:  Start-ScheduledTask -TaskName '$TaskName'"
 Write-Host "Inspect:    Get-ScheduledTask -TaskName '$TaskName'"
+Write-Host "Status:     PowerShell -ExecutionPolicy Bypass -File scripts\lite-status.ps1"
+Write-Host "Logs:       PowerShell -ExecutionPolicy Bypass -File scripts\lite-logs.ps1 -Tail 50"
