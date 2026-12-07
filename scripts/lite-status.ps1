@@ -158,6 +158,7 @@ if ($Json) {
 $stateNames = @{
     ready = "完成"; waiting_reply = "待答复"; answered = "已答复待恢复"
     failed = "失败"; intake = "新到件"; unknown = "待定位"; send_unknown = "发送不确定"
+    cancelled = "已取消"; archived = "已归档"; partially_cancelled = "部分取消"
 }
 $sourceNames = @{ feishu = "飞书"; mail = "邮箱"; local = "本地" }
 Write-Host "== 计划任务 =="

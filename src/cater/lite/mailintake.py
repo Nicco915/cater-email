@@ -39,6 +39,7 @@ from cater.app.errors import MailTransportError, SendRejectedError, SendUnknownE
 from cater.app.mail.message import parse_mail
 from cater.app.supplement import _QUOTE_BOUNDARIES, strip_quoted
 
+from . import events
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
 from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
@@ -134,6 +135,8 @@ def _halt_supplement(group_dir, base, reason):
     _write_json(Path(group_dir) / "supplement-conflict.json",
                 {"reason": reason, "supplement_message_id": base["message_id"],
                  "at": _utc_now()})
+    events.record(group_dir, "supplement_conflict", reason=reason,
+                  supplement=base["message_id"])
 
 
 def _unfreeze(group_dir, subtask_names):
@@ -179,6 +182,8 @@ def _apply_supplement(group_dir, parsed, raw, base):
         _record_supplement(group_dir, {**base, "status": "applied", "kind": "attachments",
                                        "subtask": subtasks[0], "files": files,
                                        "eml": f"{skey}.eml"})
+        events.record(group_dir, "supplement_applied", kind="attachments",
+                      subtask=subtasks[0], files=files)
         _unfreeze(group_dir, [subtasks[0]])
         return
     # 无附件的正文补件：与原始正文一致全组共享，只取新写内容（引用历史已剔除）
@@ -188,6 +193,7 @@ def _apply_supplement(group_dir, parsed, raw, base):
     _record_supplement(group_dir, {**base, "status": "applied", "kind": "body",
                                    "subtask": None, "files": [f"{skey}.html"],
                                    "eml": f"{skey}.eml"})
+    events.record(group_dir, "supplement_applied", kind="body", files=[f"{skey}.html"])
     _unfreeze(group_dir, unfinished)
 
 
@@ -339,6 +345,8 @@ def stage_message(raw, root, config):
         shutil.rmtree(staging)
         return None
     staging.rename(group_dir)  # 同卷原子落地，任务完整后才算收件
+    events.record(group_dir, "mail_staged", key=key, sender=sender,
+                  subject=parsed.subject, workbooks=workbooks)
     return group_dir
 
 
@@ -418,6 +426,8 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address, client
             receipts["mail"] = {"message_id": reply.message_id, "accepted_at": None,
                                 "recovered": "sent-folder"}
             _write_json(receipts_path, receipts)
+            events.record(group_dir, "delivery_recovered_from_sent",
+                          message_id=reply.message_id)
             _notify_sent(group_dir, group, receipts, receipts_path, client)
             return None
         marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
@@ -452,23 +462,35 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address, client
         receipts["mail_unknown"] = {"message_id": reply.message_id, "error": str(exc),
                                     "at": _utc_now()}
         _write_json(receipts_path, receipts)
+        events.record(group_dir, "delivery_unknown",
+                      message_id=reply.message_id, error=str(exc))
         return {"code": "SEND_UNKNOWN", "message": f"SMTP 投递状态不确定：{exc}"}
     except (SendRejectedError, MailTransportError) as exc:
         receipts.pop("sending", None)
         _write_json(receipts_path, receipts)  # 确定未送达；旧未知标记仍在，保守待人工核验
+        events.record(group_dir, "delivery_failed",
+                      message_id=reply.message_id, error=str(exc))
         return {"code": "SEND_FAILED", "message": f"{type(exc).__name__}: {exc}"}
     receipts.pop("sending", None)
     receipts.pop("mail_unknown", None)
     (group_dir / "resend.ok").unlink(missing_ok=True)  # 授权通常已在发送前消耗，此处兜底
     receipts["mail"] = {"message_id": reply.message_id, "accepted_at": receipt.accepted_at}
     _write_json(receipts_path, receipts)
+    events.record(group_dir, "delivery_sent", message_id=reply.message_id,
+                  accepted_at=receipt.accepted_at)
     _notify_sent(group_dir, group, receipts, receipts_path, client)
     return None
 
 
 def process_group(group_dir, config, gateway, client, *, complete=None, references=None,
                   from_address=None, run_ticket=None):
-    """Advance one mail task group: run pending subtasks, then merge-deliver."""
+    """Advance one mail task group: run pending subtasks, then merge-deliver.
+
+    Subtasks cancelled or archived by the operator stay frozen (their files
+    are kept); any cancelled subtask pauses the merged reply until it is
+    restored and complete again.
+    """
+    from . import ops
     from .cli import run_local
 
     run_ticket = run_ticket or run_local
@@ -487,43 +509,67 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
     has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
 
     all_ready, issues, tickets, artifacts = True, [], [], []
+    partially_cancelled = False
     for subtask in sorted((group_dir / "subtasks").glob("t*")):
-        done = subtask / "done.json"
-        if done.exists():
-            result = _read_json(done, {})
+        cancelled, archived = ops.is_cancelled(subtask), ops.is_archived(subtask)
+        partially_cancelled = partially_cancelled or cancelled
+        if cancelled or archived:
+            # 网页操作与守护更新互不覆盖：操作态只读，处理被跳过
+            state = "cancelled" if cancelled else "archived"
+            events.record(group_dir, "subtask_skipped",
+                          subtask=subtask.name, state=state)
+            result = {"status": state, "artifacts": [],
+                      "business_identity": _read_json(subtask / "done.json", {})
+                      .get("business_identity"),
+                      "issues": []}
         else:
-            blocked = subtask / "blocked.json"
-            if blocked.exists():
-                result = _read_json(blocked, {})
+            done = subtask / "done.json"
+            if done.exists():
+                result = _read_json(done, {})
             else:
-                output = subtask / "output"
-                subtask_meta = _read_json(subtask / "subtask.json", {})
-                workbook = group_dir / "attachments" / subtask_meta["workbook"]
-                sources = ([workbook] + ([body_html] if has_body else [])
-                           + supplement_sources(group_dir, subtask.name))
-                try:
-                    result = run_ticket(
-                        sources, output, complete, references=references,
-                        ask=ticket_ask(client, output / "feishu-answers.json",
-                                       workbook.name),
-                        confirm_difference=lambda pending: confirm_difference(
-                            client, pending, output / "feishu-question.json", timeout=0),
-                        destination=subtask_meta.get("destination"))
-                except AwaitingAnswer as waiting:
-                    result = {"status": "waiting_input", "artifacts": [],
-                              "issues": [{"code": "AWAITING_ANSWER",
-                                          "message": str(waiting)}]}
-                except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
-                    result = {"status": "error", "artifacts": [],
-                              "issues": [{"code": "PROCESS_ERROR",
-                                          "message": f"{type(exc).__name__}: {exc}"}]}
-                if result.get("status") == "ready":
-                    result.setdefault("business_identity", None)
-                    _write_json(done, result)
+                blocked = subtask / "blocked.json"
+                if blocked.exists():
+                    result = _read_json(blocked, {})
                 else:
-                    codes = {str(issue.get("code")) for issue in result.get("issues", [])}
-                    if result.get("status") != "error" and not codes <= BUSINESS_ISSUES:
-                        _write_json(blocked, result)  # 组不确定或数据问题只停本票
+                    output = subtask / "output"
+                    subtask_meta = _read_json(subtask / "subtask.json", {})
+                    workbook = group_dir / "attachments" / subtask_meta["workbook"]
+                    sources = ([workbook] + ([body_html] if has_body else [])
+                               + supplement_sources(group_dir, subtask.name))
+                    events.record(group_dir, "subtask_processing_started",
+                                  subtask=subtask.name)
+                    marker = subtask / "processing.json"
+                    _write_json(marker, {"at": _utc_now()})
+                    try:
+                        result = run_ticket(
+                            sources, output, complete, references=references,
+                            ask=ticket_ask(client, output / "feishu-answers.json",
+                                           workbook.name),
+                            confirm_difference=lambda pending: confirm_difference(
+                                client, pending, output / "feishu-question.json", timeout=0),
+                            destination=subtask_meta.get("destination"))
+                    except AwaitingAnswer as waiting:
+                        result = {"status": "waiting_input", "artifacts": [],
+                                  "issues": [{"code": "AWAITING_ANSWER",
+                                              "message": str(waiting)}]}
+                    except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
+                        result = {"status": "error", "artifacts": [],
+                                  "issues": [{"code": "PROCESS_ERROR",
+                                              "message": f"{type(exc).__name__}: {exc}"}]}
+                    finally:
+                        marker.unlink(missing_ok=True)
+                    if result.get("status") == "ready":
+                        result.setdefault("business_identity", None)
+                        _write_json(done, result)
+                        events.record(group_dir, "subtask_ready",
+                                      subtask=subtask.name,
+                                      ticket=result.get("business_identity"))
+                    else:
+                        codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+                        events.record(group_dir, "subtask_waiting",
+                                      subtask=subtask.name, codes=sorted(codes))
+                        if result.get("status") != "error" and not codes <= BUSINESS_ISSUES:
+                            _write_json(blocked, result)  # 组不确定或数据问题只停本票
 
         if result.get("business_identity"):
             tickets.append(result["business_identity"])
@@ -533,6 +579,10 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
             all_ready = False
             issues.extend(result.get("issues", []))
 
+    if partially_cancelled:
+        issues.append({"code": "PARTIALLY_CANCELLED",
+                       "message": "有子票已取消，原线程合并回执暂停，"
+                                  "恢复并齐备后才重新发送"})
     delivery_issue = None
     if all_ready:
         delivery_issue = send_merged_reply(group_dir, group, config, gateway,
@@ -544,6 +594,7 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
     return {"status": "ready" if ready else "waiting_input",
             "task": key, "business_identity": key, "tickets": tickets,
             "issues": issues, "artifacts": artifacts if ready else [],
+            "partially_cancelled": partially_cancelled or None,
             "delivery": receipts or None}
 
 

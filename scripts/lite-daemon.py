@@ -49,6 +49,8 @@ NETWORK_MARKERS = (
 BUSINESS_ISSUES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
 # 发送侧待处理：SMTP 不确定或授权未开启，等待人工核验/授权，不计入扫描错误
 SEND_PENDING_ISSUES = {"SEND_UNKNOWN", "SEND_DISABLED"}
+# 取消/归档是网页操作的稳定业务状态，不算扫描错误
+OPERATOR_STATES = {"PARTIALLY_CANCELLED"}
 SCAN_TIMEOUT = 1800
 
 
@@ -128,6 +130,8 @@ def classify(returncode, stdout, stderr):
                 waiting.append(identity)
             elif set(codes) <= BUSINESS_ISSUES | SEND_PENDING_ISSUES:
                 send_pending.append(identity)
+            elif set(codes) <= OPERATOR_STATES:
+                send_pending.append(identity)  # 部分取消等运维状态单列
             else:
                 blocked.append(f"{identity}: issues={','.join(codes)}")
         elif document.get("status") != "ready":
@@ -167,6 +171,12 @@ def dir_state(entry):
     record = {"ticket": None, "state": "intake", "question_id": None, "detail": ""}
     done = entry / "done.json"
     output = entry / "output"
+    if (entry / "cancelled.json").exists():
+        record.update(state="cancelled", detail="已取消（网页操作）")
+        return record
+    if (entry / "archived.json").exists():
+        record.update(state="archived", detail="已归档（网页操作）")
+        return record
     question = output / "feishu-question.json"
     if done.exists():
         data = json.loads(done.read_text(encoding="utf-8"))
@@ -228,6 +238,11 @@ def scan_mail_group(entry):
         except (OSError, json.JSONDecodeError):
             reason = ""
         state, detail = "failed", f"补件冲突待人工处理：{reason}"
+    elif any(record["state"] == "cancelled" for record in sub_states):
+        cancelled = [name for name, record in zip(
+            sorted(p.name for p in (entry / "subtasks").glob("t*")), sub_states)
+            if record["state"] == "cancelled"]
+        state, detail = "partially_cancelled", "部分取消，合并回执暂停： " + ",".join(cancelled)
     elif "mail_unknown" in receipts or "sending" in receipts:
         marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
         state = "send_unknown"
@@ -297,6 +312,9 @@ def merge_results(tasks, documents, stamp):
                               detail="发送未授权（sending 开关未启用），出表已就绪待授权发送")
             elif set(codes) <= BUSINESS_ISSUES | {"SEND_UNKNOWN"}:
                 record.update(state="send_unknown", detail="SMTP 投递状态不确定")
+            elif set(codes) <= OPERATOR_STATES:
+                record.update(state="partially_cancelled",
+                              detail="部分取消，合并回执暂停，恢复并齐备后重新发送")
             else:
                 record.update(state="failed", detail="issues=" + ",".join(codes))
         if identity and not record.get("ticket"):
