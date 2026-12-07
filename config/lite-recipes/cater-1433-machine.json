@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "kind": "machine",
+  "invoice_sheet": "Invoice",
+  "packing_sheet": "Packing list",
+  "invoice_number": "E6",
+  "invoice_qty": "E10",
+  "machine_header_row": 18,
+  "machine_headers": ["ITEM#", "MODEL", "LOADER #", "PIN#", "ENGINE #", "MSO #", "Dealer Order"],
+  "invoice_fields": {"model": "B19", "loader": "C19", "pin": "D19", "engine": "E19", "mso": "F19"},
+  "packing_header_row": 8,
+  "packing_headers": ["MARKS", "PART NAME", "QTY.", "NET WEIGHT (KG)", "GROSS WEIGHT (KG)", "DIMENSION (MM)"],
+  "weight_fields": {"qty": "C9", "net": "D9", "gross": "E9"},
+  "packing_total_row": 10,
+  "mail_headers": ["Region", "Order", "Dealer", "Ship-to Party", "Dealer Name", "Material", "SO Serial Number", "Total Sales Price", "INVOICE NO.", "PIN NO.", "ENGINE NO.", "Cust. Purch. Order", "Dealer Order", "WEIGHT"],
+  "mail_fields": {"order": 2, "dealer_code": 3, "material": 6, "serial_number": 7, "total_sales_price": 8, "invoice_no": 9, "mso": 12, "dealer_order": 13}
+}

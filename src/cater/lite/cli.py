@@ -34,7 +34,8 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 """
 
 
-def run_local(sources, output, complete, *, references=None, ask=input, confirm_difference=None):
+def run_local(sources, output, complete, *, references=None, ask=input, confirm_difference=None,
+              recipe=None):
     from .standard import run_standard
 
     sources = list(map(Path, sources))
@@ -128,6 +129,17 @@ def run_local(sources, output, complete, *, references=None, ask=input, confirm_
                                           references=references, answers=answers, confirmations=[confirmation])
             return {k: result[k] for k in ("status", "issues", "artifacts", "business_identity")}
 
+        if recipe:
+            from .recipes import read_machine_recipe
+
+            document = read_machine_recipe(recipe, books, tables, answer_id="1")
+            if document is not None:
+                ask_business("请确认本票目的国。")
+                result = submit_standard(document)
+                return {**result, "reading_recipe": str(recipe)}
+        if complete is None:
+            raise ValueError("配方未匹配，请配置 DEEPSEEK_API_KEY 以识别该票")
+
         string = {"type": "string"}
         integer = {"type": "integer"}
         schemas = {
@@ -162,6 +174,7 @@ def main():
     parser.add_argument("sources", nargs="*")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--recipe", type=Path, help="try an approved local reading recipe first")
     parser.add_argument("--config", type=Path, help="TOML configuration for original-mail reply")
     parser.add_argument("--model", default=settings["DEEPSEEK_MODEL"] or "deepseek-flash")
     parser.add_argument("--feishu", action="store_true", help="send to the configured test group")
@@ -179,7 +192,7 @@ def main():
     if not args.feishu and (args.reply_eml or args.feishu_intake):
         parser.error("交付参数须与 --feishu 一起使用")
     key = settings["DEEPSEEK_API_KEY"]
-    if not key:
+    if not key and not args.recipe:
         parser.error("请在本地环境设置 DEEPSEEK_API_KEY")
     refs = {"machines": import_machine_reference(str(args.reference))} if args.reference else {}
     client = gateway = sender = None
@@ -199,7 +212,7 @@ def main():
         client = Feishu(*(environment.get(f"CATER_FEISHU_{k}", "")
                           for k in ("APP_ID", "APP_SECRET", "RECEIVE_ID")))
 
-    complete = deepseek(key, args.model)
+    complete = deepseek(key, args.model) if key else None
 
     def process(sources, output, task=None):
         from .deliver import deliver
@@ -208,7 +221,8 @@ def main():
         if client:
             def callback(pending):
                 return confirm_difference(client, pending, output / "feishu-question.json")
-        result = run_local(sources, output, complete, references=refs, confirm_difference=callback)
+        result = run_local(sources, output, complete, references=refs, confirm_difference=callback,
+                           recipe=args.recipe)
         if client and result["status"] == "ready":
             result["delivery"] = deliver(
                 result, output / "delivery.json", task_id=task or result["business_identity"],
