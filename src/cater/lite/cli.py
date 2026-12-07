@@ -6,6 +6,7 @@ from email.parser import BytesParser
 from io import BytesIO
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -57,7 +58,14 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 reply = _ask(f"目的国初步识别为{_derived}（依据主题或正文航线提及，"
                              "原件内容中未见明确目的国标注）。确认请回复“确认”，"
                              "否则请回复正确的目的国。")
-                return _derived if "确认" in reply else reply
+                if "确认" in reply:
+                    destination["confirmed_answer"] = _derived
+                    return _derived
+                # 允许“目的国：法国”这类带标注的纠正，剥掉标注只留国名
+                corrected = re.sub(r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination"
+                                   r"(?:\s+country)?)\s*[:：]?\s*", "", reply.strip(), flags=re.I)
+                destination["confirmed_answer"] = corrected or reply
+                return corrected or reply
         else:
             # 原件内容目的国明确且一致：直接采用并保留来源，不再询问
             ask = lambda question: derived  # noqa: E731

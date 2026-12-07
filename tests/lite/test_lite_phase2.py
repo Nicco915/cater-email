@@ -333,6 +333,29 @@ def test_2a_subject_only_destination_needs_feishu_confirmation(tmp_path):
     assert subtask["destination"]["confirmation_needed"] is True  # 弱证据来源留档
 
 
+def test_2a_wrong_candidate_corrected_by_labelled_reply(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("哈萨克斯坦 CQLMIT261026M-2 from China to KZ",
+                                     html=BODY_1433.read_text(encoding="utf-8"),
+                                     attachments=[(M2_WORKBOOK.name, M2_WORKBOOK.read_bytes())],
+                                     message_id="<2a-fix@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+
+    group.reply(f"{group.questions[0][0]} 目的国：法国")  # 带标注的纠正写法
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1
+    group_dir = root / results[0]["task"]
+    done = json.loads((group_dir / "subtasks" / "t1" / "done.json")
+                      .read_text(encoding="utf-8"))
+    assert done["destination"]["alpha3"] == "KAZ"  # 原件候选留档
+    assert done["destination"]["confirmed_answer"] == "法国"  # 实际采用业务纠正
+
+
 # --- 2B：目的国缺失走票内飞书问答，旧 answers.txt 无效 ---------------------------
 
 

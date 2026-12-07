@@ -1573,7 +1573,8 @@ def _finish_machine(task_id, destination, wb_result, mail_rows, mail_result,
     _apply_overrides(record_map, overrides, issues)
 
     material_rows, comm_rows, json_records, provenance = build_machine_rows(
-        rec_result.records, machine_index, destination, issues)
+        rec_result.records, machine_index, destination, issues,
+        country_index=country_index)
 
     # 行数一致性：两个输出必须同时完整，否则暂停整票
     if len(material_rows) != len(comm_rows):

@@ -224,14 +224,14 @@ def build_parts_rows(records, country_index, destination: Optional[dict],
 
 
 def build_machine_rows(records, machine_index, destination: Optional[dict],
-                       issues: list) -> tuple:
+                       issues: list, country_index=None) -> tuple:
     """返回 (material_rows, comm_rows, json_records, provenance)。"""
     material_rows, comm_rows, json_records, provenance = [], [], [], []
     dest_name = destination.get("name") if destination else None
     dest_alpha3 = None
     if destination:
         dest_alpha3 = destination.get("alpha3")
-        if not dest_alpha3 and dest_name:
+        if not dest_alpha3 and dest_name and country_index is not None:
             dest_alpha3 = country_index.resolve(dest_name)
     if not destination or not dest_name:
         issues.append(Issue(
