@@ -9,6 +9,24 @@ from uuid import NAMESPACE_URL, uuid5
 from cater.app.mail.message import OutboundAttachment, OutboundMessage
 
 
+def thread_reply(original, task_id, artifacts, *, body):
+    """Build the deterministic in-thread reply for an original test email."""
+    source = BytesParser(policy=policy.default).parsebytes(Path(original).read_bytes())
+    recipient = parseaddr(str(source.get("Reply-To") or source.get("From") or ""))[1]
+    parent = source.get("Message-ID")
+    if not recipient or not parent:
+        raise ValueError("原邮件缺少回复地址或 Message-ID")
+    subject = str(source.get("Subject") or "")
+    references = str(source.get("References") or "").split()
+    identity = uuid5(NAMESPACE_URL, f"cater-lite:{task_id}:{parent}")
+    return OutboundMessage(
+        recipient=recipient, subject=subject if subject.lower().startswith("re:") else f"Re: {subject}",
+        body=body,
+        message_id=f"<{identity}@cater.local>", task_id=task_id, purpose="lite_delivery",
+        in_reply_to=str(parent), references=tuple(dict.fromkeys([*references, str(parent)])),
+        attachments=tuple(OutboundAttachment(a["path"], a["filename"]) for a in artifacts))
+
+
 def deliver(result, receipt_path, *, task_id, feishu, original=None, mail=None, from_address=None):
     if result["status"] != "ready" or not result["artifacts"]:
         raise ValueError("只有已通过核验的工作簿可以交付")
@@ -25,20 +43,8 @@ def deliver(result, receipt_path, *, task_id, feishu, original=None, mail=None, 
 
     reply = None
     if original:
-        source = BytesParser(policy=policy.default).parsebytes(Path(original).read_bytes())
-        recipient = parseaddr(str(source.get("Reply-To") or source.get("From") or ""))[1]
-        parent = source.get("Message-ID")
-        if not recipient or not parent:
-            raise ValueError("原邮件缺少回复地址或 Message-ID")
-        subject = str(source.get("Subject") or "")
-        references = str(source.get("References") or "").split()
-        identity = uuid5(NAMESPACE_URL, f"cater-lite:{task_id}:{parent}")
-        reply = OutboundMessage(
-            recipient=recipient, subject=subject if subject.lower().startswith("re:") else f"Re: {subject}",
-            body="本票已核验，出表文件见附件。",
-            message_id=f"<{identity}@cater.local>", task_id=task_id, purpose="lite_delivery",
-            in_reply_to=str(parent), references=tuple(dict.fromkeys([*references, str(parent)])),
-            attachments=tuple(OutboundAttachment(a["path"], a["filename"]) for a in result["artifacts"]))
+        reply = thread_reply(original, task_id, result["artifacts"],
+                             body="本票已核验，出表文件见附件。")
 
     for artifact in result["artifacts"]:
         key = f"feishu:{feishu.chat_id}:{artifact['filename']}:{artifact['sha256']}"

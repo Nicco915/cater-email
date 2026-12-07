@@ -49,9 +49,11 @@ def render(docs):
         for doc in docs)
 
 
-def make_args(root, *, once=True, interval=1, log_days=30):
+def make_args(root, *, once=True, interval=1, log_days=30, config=None):
     return Namespace(root=root, reference=None, interval=interval, once=once,
-                     log_days=log_days)
+                     log_days=log_days,
+                     config=config or Path(root) / "no-mail-config.toml",
+                     local_input=Path(root) / "local-input")
 
 
 def read_heartbeat(root):
@@ -169,9 +171,11 @@ def test_merge_results_locates_failed_ticket():
 
 
 def test_normal_cycle_records_ready_ticket(tmp_path):
-    def scan():
-        make_task_dir(tmp_path, "om_task1", done=READY_DOC)
-        return 0, render([READY_DOC]), ""
+    def scan(name):
+        if name == "feishu":
+            make_task_dir(tmp_path, "om_task1", done=READY_DOC)
+            return 0, render([READY_DOC]), ""
+        return 0, "", ""
 
     assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
 
@@ -180,7 +184,10 @@ def test_normal_cycle_records_ready_ticket(tmp_path):
     assert heartbeat["last_cycle"]["result"] == "ok"
     assert heartbeat["consecutive_errors"] == 0
     assert heartbeat["sources"]["feishu"]["last_result"] == "ok"
-    assert heartbeat["sources"]["mail"]["connected"] is False  # 邮箱未接入须如实显示
+    assert heartbeat["sources"]["local"]["last_result"] == "ok"
+    # 无邮箱配置时邮箱来源如实显示未接入
+    assert heartbeat["sources"]["mail"]["connected"] is False
+    assert "test" in heartbeat["sources"]["mail"]["note"] or "配置" in heartbeat["sources"]["mail"]["note"]
 
     tasks = read_tasks(tmp_path)
     assert tasks[TICKET]["state"] == "ready"
@@ -188,6 +195,7 @@ def test_normal_cycle_records_ready_ticket(tmp_path):
 
     log = read_log(tmp_path)
     assert "daemon start" in log and "scan done" in log and "daemon exit reason=once" in log
+    assert "source=feishu" in log and "source=local" in log
     assert f"ticket {TICKET} task=om_task1 state=ready" in log
     assert "feishu=om_receipt" in log  # 回执随票号记录
 
@@ -196,8 +204,10 @@ def test_waiting_reply_is_not_counted_as_error(tmp_path):
     make_task_dir(tmp_path, "om_wait", question={
         "pending": {"ticket": TICKET}, "question_id": QUESTION_ID})
 
-    def scan():
-        return 1, render([WAITING_DOC]), ""
+    def scan(name):
+        if name == "feishu":
+            return 1, render([WAITING_DOC]), ""
+        return 0, "", ""
 
     assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
 
@@ -220,7 +230,9 @@ def test_disconnect_then_recovery_within_one_run(tmp_path):
         (0, render([READY_DOC]), ""),
     ])
 
-    def scan():
+    def scan(name):
+        if name != "feishu":
+            return 0, "", ""
         outcome = next(outcomes)
         if outcome[0] == 0:
             make_task_dir(tmp_path, "om_task1", done=READY_DOC)
@@ -250,8 +262,10 @@ def test_disconnect_then_recovery_within_one_run(tmp_path):
 
 
 def test_disconnect_streak_counts_consecutive_errors(tmp_path):
-    def scan():
-        return 1, "", NETWORK_STDERR
+    def scan(name):
+        if name == "feishu":
+            return 1, "", NETWORK_STDERR
+        return 0, "", ""
 
     def sleep(_seconds):
         raise KeyboardInterrupt
@@ -264,35 +278,52 @@ def test_disconnect_streak_counts_consecutive_errors(tmp_path):
 
 
 def test_scan_exception_does_not_kill_daemon(tmp_path):
-    calls = iter([OSError("socket closed"), (0, "", "")])
-
-    def scan():
-        outcome = next(calls)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
+    def scan(name):
+        if name == "feishu":
+            raise OSError("socket closed")
+        return 0, "", ""
 
     assert lite_daemon.run(make_args(tmp_path), run_scan=scan) == 0
     heartbeat = read_heartbeat(tmp_path)
     assert heartbeat["cycles"] == 1  # --once 在首个周期后退出
-    # 异常被记录为错误而不是让守护进程崩溃
+    assert heartbeat["sources"]["feishu"]["last_result"] == "error"
+    assert heartbeat["sources"]["local"]["last_result"] == "ok"  # 单源故障不拖垮其他源
     log = read_log(tmp_path)
-    assert "OSError" in log or "scan done" in log
+    assert "OSError" in log
 
 
-def test_window_start_and_answers_are_preserved(tmp_path):
+def test_window_start_preserved_and_answers_txt_ignored(tmp_path):
     (tmp_path / "daemon-state.json").write_text(json.dumps({"since": 1796608029}),
                                                 encoding="utf-8")
     (tmp_path / "answers.txt").write_bytes("ARE 阿联酋\n".encode("utf-8"))
     seen = {}
 
-    def scan():
+    def scan(name):
         seen["state"] = json.loads((tmp_path / "daemon-state.json")
                                    .read_text(encoding="utf-8"))
         return 0, "", ""
 
     lite_daemon.run(make_args(tmp_path), run_scan=scan)
     assert seen["state"] == {"since": 1796608029}  # 重启沿用原扫描起点
+    # 共享 answers.txt 不再进入任何扫描命令，票内答复只存任务目录
+    scanners, _ = lite_daemon.build_scanners(make_args(tmp_path), tmp_path, 1796608029)
+    for command in scanners.values():
+        assert not any("answers" in part for part in command)
+
+
+def test_build_scanners_enables_mail_only_with_config(tmp_path):
+    config = tmp_path / "test.local.toml"
+    config.write_text("[mail]\n", encoding="utf-8")
+    scanners, note = lite_daemon.build_scanners(
+        make_args(tmp_path, config=config), tmp_path, 123)
+    assert note is None
+    assert set(scanners) == {"feishu", "mail", "local"}
+    assert "--scan-mail" in scanners["mail"] and str(config) in scanners["mail"]
+    assert "--scan-local" in scanners["local"]
+
+    scanners, note = lite_daemon.build_scanners(make_args(tmp_path), tmp_path, 123)
+    assert set(scanners) == {"feishu", "local"}
+    assert note and "邮箱" in note
 
 
 # --- 日志轮转与保留 -------------------------------------------------------------
@@ -323,11 +354,45 @@ def test_log_rotates_daily_and_keeps_configured_days(tmp_path):
 def test_heartbeat_file_is_valid_json_during_run(tmp_path):
     observed = {}
 
-    def scan():
-        observed["during"] = read_heartbeat(tmp_path)
+    def scan(name):
+        if name == "feishu":
+            observed["during"] = read_heartbeat(tmp_path)
         return 0, "", ""
 
     lite_daemon.run(make_args(tmp_path), run_scan=scan)
     during = observed["during"]
     assert during["state"] == "running" and during["phase"] == "scanning"
     assert during["pid"] > 0 and during["beat_at"]
+
+
+def test_scan_tasks_reads_mail_groups_and_send_unknown(tmp_path):
+    group = tmp_path / "mail-abc123"
+    (group / "subtasks" / "t1" / "output").mkdir(parents=True)
+    (group / "subtasks" / "t2" / "output").mkdir(parents=True)
+    (group / "group.json").write_text(json.dumps(
+        {"key": "mail-abc123", "subject": "两票配件"}), encoding="utf-8")
+    (group / "subtasks" / "t1" / "done.json").write_text(json.dumps(
+        {"business_identity": "CQLALB261103KHCB", "artifacts": []}), encoding="utf-8")
+    (group / "subtasks" / "t2" / "output" / "feishu-answers.json").write_text(json.dumps(
+        {"entries": [{"question": "请确认本票目的国。", "context": "b.xlsx",
+                      "question_id": "QBBB", "message_id": "om_q2",
+                      "start_time": 1}]}), encoding="utf-8")
+
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["mail-abc123"]["state"] == "waiting_reply"  # 子票待答复
+    assert tasks["mail-abc123/t1"]["state"] == "ready"
+    assert tasks["mail-abc123/t1"]["ticket"] == "CQLALB261103KHCB"
+    assert tasks["mail-abc123/t2"]["state"] == "waiting_reply"
+    assert tasks["mail-abc123/t2"]["question_id"] == "QBBB"
+
+    (group / "delivery.json").write_text(json.dumps(
+        {"mail_unknown": {"message_id": "<x@cater.local>", "error": "连接中断"}}),
+        encoding="utf-8")
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["mail-abc123"]["state"] == "send_unknown"  # SMTP 不确定单独可见
+    assert "连接中断" in tasks["mail-abc123"]["detail"]
+
+    (group / "delivery.json").write_text(json.dumps(
+        {"mail": {"message_id": "<x@cater.local>", "accepted_at": "t"}}), encoding="utf-8")
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["mail-abc123"]["state"] == "ready"

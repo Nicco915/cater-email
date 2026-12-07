@@ -1,18 +1,25 @@
-"""Loop the Lite Feishu intake scan for unattended Windows operation.
+"""Loop the Lite intake scans for unattended Windows operation.
 
-The scan window start is captured once and persisted in daemon-state.json so a
-restart resumes the same window. Business answers saved in answers.txt feed the
-CLI's operator prompt via stdin, so no interactive console is required.
+The Feishu scan window start is captured once and persisted in
+daemon-state.json so a restart resumes the same window. Phase two adds the
+monitored mailbox (UID watermark in mail-state.json, enabled when the test
+mail config exists) and a local drop folder (fingerprints in
+local-state.json); each source records its own progress and the daemon stays
+a single worker process. Business answers now live inside each ticket's own
+directory (feishu-answers.json / feishu-question.json); the shared
+answers.txt is no longer read, and a ticket parked on an answer never blocks
+the next one.
 
-Operations entries (phase one of plan/lite/windows-ops-acceptance.md):
+Operations entries (plan/lite/windows-ops-acceptance.md):
 
 - daemon.log records start, exit, every scan and errors, rotates daily and
   keeps --log-days days (default 30). Ticket lines thread intake, reply,
   verification, output and delivery receipts by business identity.
-- daemon-heartbeat.json holds PID, liveness, phase and the last scan outcome.
-  Mailbox scanning is reported as not connected until phase two wires it in.
+- daemon-heartbeat.json holds PID, liveness, phase and the last result per
+  intake source; a source that is not configured is shown as disconnected.
 - daemon-tasks.json holds the per-ticket state derived from the task
-  directories, distinguishing business waits (waiting_reply) from failures.
+  directories, distinguishing business waits (waiting_reply) from failures
+  and uncertain SMTP deliveries (send_unknown).
 
 scripts/lite-status.ps1 and scripts/lite-logs.ps1 render these files.
 """
@@ -36,9 +43,10 @@ NETWORK_MARKERS = (
     "URLError", "WinError", "ConnectionResetError", "ConnectionAbortedError",
     "ConnectionRefusedError", "TimeoutError", "timed out", "SSLError",
     "getaddrinfo", "gaierror", "RemoteDisconnected", "BrokenPipeError",
+    "MailTransportError", "IMAP",
 )
-# 仅由发票差额引起的待答复属于业务等待，其余 issue 视为该票失败
-BUSINESS_ISSUES = {"INVOICE_DIFFERENCE"}
+# 仅业务等待（发票差额确认、票内目的国答复）不算失败，其余 issue 视为该票失败
+BUSINESS_ISSUES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
 SCAN_TIMEOUT = 1800
 
 
@@ -133,34 +141,113 @@ def delivery_detail(delivery):
     return "; ".join(f"{key.split(':', 1)[0]}={value}" for key, value in delivery.items())
 
 
+def unanswered_question(output):
+    """First unanswered per-ticket question id in output/feishu-answers.json."""
+    journal = output / "feishu-answers.json"
+    if not journal.exists():
+        return None
+    try:
+        state = json.loads(journal.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for entry in state.get("entries", []):
+        if not entry.get("answer"):
+            return entry.get("question_id")
+    return None
+
+
+def dir_state(entry):
+    """State of one ticket directory (Feishu, local or mail subtask)."""
+    record = {"ticket": None, "state": "intake", "question_id": None, "detail": ""}
+    done = entry / "done.json"
+    output = entry / "output"
+    question = output / "feishu-question.json"
+    if done.exists():
+        data = json.loads(done.read_text(encoding="utf-8"))
+        record.update(ticket=data.get("business_identity"), state="ready",
+                      detail=delivery_detail(data.get("delivery")))
+        return record
+    pending_question = unanswered_question(output)
+    if question.exists():
+        data = json.loads(question.read_text(encoding="utf-8"))
+        record.update(ticket=(data.get("pending") or {}).get("ticket"),
+                      question_id=data.get("question_id"))
+        if data.get("confirmation"):
+            record.update(state="answered", detail="业务已答复，待恢复处理")
+        else:
+            record.update(state="waiting_reply", detail="等待业务答复")
+        return record
+    if pending_question:
+        record.update(state="waiting_reply", question_id=pending_question,
+                      detail="等待票内飞书答复")
+        return record
+    blocked = entry / "blocked.json"
+    if blocked.exists():
+        data = json.loads(blocked.read_text(encoding="utf-8"))
+        codes = sorted({str(issue.get("code", "?")) for issue in data.get("issues", [])})
+        record.update(state="failed", detail="issues=" + ",".join(codes))
+        return record
+    if (output / "standard.json").exists():
+        record.update(state="failed", detail="已提交标准件但未通过核验，详见日志")
+    return record
+
+
+def scan_mail_group(entry):
+    """Records for one mail task group: the group itself plus its subtasks."""
+    records = {}
+    group = json.loads((entry / "group.json").read_text(encoding="utf-8"))
+    sub_states = []
+    for subtask in sorted((entry / "subtasks").glob("t*")):
+        try:
+            record = dir_state(subtask)
+        except (OSError, json.JSONDecodeError) as exc:
+            record = {"ticket": None, "state": "failed", "question_id": None,
+                      "detail": f"任务文件不可读: {type(exc).__name__}: {exc}"}
+        records[f"{entry.name}/{subtask.name}"] = {
+            "task": f"{entry.name}/{subtask.name}", "updated_at": None, **record}
+        sub_states.append(record)
+    receipts = {}
+    delivery = entry / "delivery.json"
+    if delivery.exists():
+        try:
+            receipts = json.loads(delivery.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            receipts = {}
+    if "mail" in receipts:
+        state, detail = "ready", delivery_detail(receipts)
+    elif "mail_unknown" in receipts:
+        state = "send_unknown"
+        detail = f"SMTP 投递状态不确定：{receipts['mail_unknown'].get('error', '')}"
+    elif any(record["state"] == "failed" for record in sub_states):
+        state, detail = "failed", "有子票未通过核验"
+    elif any(record["state"] in ("waiting_reply", "answered") for record in sub_states):
+        state, detail = "waiting_reply", "等待子票业务答复"
+    else:
+        state, detail = "intake", "子票处理中"
+    tickets = [record["ticket"] for record in sub_states if record["ticket"]]
+    records[entry.name] = {
+        "task": entry.name, "ticket": tickets[0] if tickets else None,
+        "state": state, "question_id": None,
+        "detail": f"{group.get('subject', '')} | {detail}".strip(" |"),
+        "updated_at": None}
+    return records
+
+
 def scan_tasks(root):
     """Derive per-ticket state from the task directories under the intake root."""
     tasks = {}
     for entry in sorted(root.iterdir()):
         if not entry.is_dir():
             continue
-        record = {"task": entry.name, "ticket": None, "state": "intake",
-                  "question_id": None, "detail": "", "updated_at": None}
-        done = entry / "done.json"
-        question = entry / "output" / "feishu-question.json"
         try:
-            if done.exists():
-                data = json.loads(done.read_text(encoding="utf-8"))
-                record.update(ticket=data.get("business_identity"), state="ready",
-                              detail=delivery_detail(data.get("delivery")))
-            elif question.exists():
-                data = json.loads(question.read_text(encoding="utf-8"))
-                record.update(ticket=(data.get("pending") or {}).get("ticket"),
-                              question_id=data.get("question_id"))
-                if data.get("confirmation"):
-                    record.update(state="answered", detail="业务已答复，待恢复处理")
-                else:
-                    record.update(state="waiting_reply", detail="等待业务答复")
-            elif (entry / "output" / "standard.json").exists():
-                record.update(state="failed", detail="已提交标准件但未通过核验，详见日志")
+            if (entry / "group.json").exists():
+                tasks.update(scan_mail_group(entry))
+                continue
+            record = dir_state(entry)
         except (OSError, json.JSONDecodeError) as exc:
-            record.update(state="failed", detail=f"任务文件不可读: {type(exc).__name__}: {exc}")
-        tasks[entry.name] = record
+            record = {"ticket": None, "state": "failed", "question_id": None,
+                      "detail": f"任务文件不可读: {type(exc).__name__}: {exc}"}
+        tasks[entry.name] = {"task": entry.name, "updated_at": None, **record}
     return tasks
 
 
@@ -169,24 +256,53 @@ def merge_results(tasks, documents, stamp):
     by_ticket = {record["ticket"]: record for record in tasks.values() if record["ticket"]}
     for document in documents:
         identity = document.get("business_identity")
-        if not identity:
-            continue
-        record = by_ticket.get(identity)
+        task_name = document.get("task")
+        record = tasks.get(task_name) if task_name else None
+        if record is None and identity:
+            record = by_ticket.get(identity)
         if record is None:
+            if not identity:
+                continue
             record = {"task": None, "ticket": identity, "state": "unknown",
                       "question_id": None, "detail": "", "updated_at": None}
             tasks[f"ticket:{identity}"] = record
             by_ticket[identity] = record
         if document.get("status") == "ready":
-            record.update(state="ready", detail=delivery_detail(document.get("delivery")))
+            record.update(state="ready",
+                          detail=delivery_detail(document.get("delivery")) or record["detail"])
         else:
             codes = issue_codes(document)
             if set(codes) <= BUSINESS_ISSUES:
-                record.update(state="waiting_reply", detail="等待业务答复: " + ",".join(codes))
+                record.update(state="waiting_reply",
+                              detail="等待业务答复: " + ",".join(codes))
             else:
                 record.update(state="failed", detail="issues=" + ",".join(codes))
+        if identity and not record.get("ticket"):
+            record["ticket"] = identity
         record["updated_at"] = stamp
     return tasks
+
+
+def build_scanners(args, root, since):
+    """One CLI scan command per intake source; each keeps its own progress."""
+    base = [sys.executable, "-X", "utf8", "-m", "cater.lite.cli", "--feishu"]
+    if args.reference:
+        base += ["--reference", str(args.reference.resolve())]
+    scanners = {
+        "feishu": base + ["--feishu-intake", "--scan-feishu-since", str(since),
+                          "--output", str(root)],
+    }
+    config = args.config or (ROOT / "config" / "test.local.toml")
+    mail_note = None
+    if config.is_file():
+        scanners["mail"] = base + ["--scan-mail", "--config", str(config.resolve()),
+                                   "--output", str(root)]
+    else:
+        mail_note = f"未找到邮箱配置 {config}，监控邮箱扫描停用"
+    local_input = (args.local_input or root / "local-input").resolve()
+    local_input.mkdir(parents=True, exist_ok=True)
+    scanners["local"] = base + ["--scan-local", str(local_input), "--output", str(root)]
+    return scanners, mail_note
 
 
 def run(args, *, run_scan=None, sleep=time.sleep):
@@ -203,33 +319,28 @@ def run(args, *, run_scan=None, sleep=time.sleep):
     logger = build_logger(log_path, args.log_days)
     heartbeat_path = root / "daemon-heartbeat.json"
     tasks_path = root / "daemon-tasks.json"
-    answers_path = root / "answers.txt"
+    scanners, mail_note = build_scanners(args, root, state["since"])
 
-    command = [sys.executable, "-X", "utf8", "-m", "cater.lite.cli",
-               "--feishu", "--feishu-intake",
-               "--scan-feishu-since", str(state["since"]),
-               "--output", str(root)]
-    if args.reference:
-        command += ["--reference", str(args.reference.resolve())]
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
 
-    def scan():
-        answers = answers_path.read_bytes() if answers_path.exists() else b""
-        completed = subprocess.run(command, input=answers, capture_output=True,
+    def scan(name):
+        completed = subprocess.run(scanners[name], capture_output=True,
                                    env=env, cwd=ROOT, timeout=SCAN_TIMEOUT)
         return (completed.returncode, completed.stdout.decode("utf-8", errors="replace"),
                 completed.stderr.decode("utf-8", errors="replace"))
 
-    invoke = run_scan or scan
+    invoke = (lambda name: run_scan(name)) if run_scan else scan
+    sources = {}
+    for name in scanners:
+        sources[name] = {"connected": True, "last_scan_at": None, "last_result": None}
+    if mail_note:
+        sources["mail"] = {"connected": False, "note": mail_note}
     heartbeat = {
         "pid": os.getpid(), "started_at": utc_now(), "beat_at": utc_now(),
         "state": "running", "phase": "starting", "exit_reason": None,
         "interval": args.interval, "since": state["since"],
         "cycles": 0, "consecutive_errors": 0, "last_cycle": None,
-        "sources": {
-            "feishu": {"connected": True, "last_scan_at": None, "last_result": None},
-            "mail": {"connected": False, "note": "监控邮箱扫描未接入常驻进程（阶段二接入）"},
-        },
+        "sources": sources,
         "log": {"file": str(log_path), "rotation": "daily", "keep_days": args.log_days},
     }
 
@@ -237,8 +348,9 @@ def run(args, *, run_scan=None, sleep=time.sleep):
         heartbeat["beat_at"] = utc_now()
         atomic_write_json(heartbeat_path, heartbeat)
 
-    logger.info("daemon start pid=%s since=%s interval=%ss log_days=%s root=%s",
-                os.getpid(), state["since"], args.interval, args.log_days, root)
+    logger.info("daemon start pid=%s since=%s interval=%ss log_days=%s sources=%s root=%s",
+                os.getpid(), state["since"], args.interval, args.log_days,
+                ",".join(scanners), root)
     beat()
     reason = "once" if args.once else "stopped"
     previous = {}
@@ -247,41 +359,51 @@ def run(args, *, run_scan=None, sleep=time.sleep):
             cycle_started = utc_now()
             heartbeat["phase"] = "scanning"
             beat()
-            logger.info("scan start cycle=%s", heartbeat["cycles"] + 1)
-            began = time.monotonic()
-            try:
-                returncode, out, err = invoke()
-            except Exception as exc:  # noqa: BLE001 — 周期错误不退出守护进程
-                returncode, out, err = 1, "", f"{type(exc).__name__}: {exc}"
-            duration = round(time.monotonic() - began, 1)
-            result, detail, documents, _ = classify(returncode, out, err)
             heartbeat["cycles"] += 1
-            heartbeat["consecutive_errors"] = (
-                heartbeat["consecutive_errors"] + 1 if result == "error" else 0)
-            heartbeat["last_cycle"] = {"at": cycle_started, "duration_s": duration,
-                                       "rc": returncode, "result": result, "detail": detail}
-            heartbeat["sources"]["feishu"].update(last_scan_at=cycle_started,
+            cycle = heartbeat["cycles"]
+            results = {}
+            for name in scanners:
+                logger.info("scan start cycle=%s source=%s", cycle, name)
+                began = time.monotonic()
+                try:
+                    returncode, out, err = invoke(name)
+                except Exception as exc:  # noqa: BLE001 — 周期错误不退出守护进程
+                    returncode, out, err = 1, "", f"{type(exc).__name__}: {exc}"
+                duration = round(time.monotonic() - began, 1)
+                result, detail, documents, _ = classify(returncode, out, err)
+                results[name] = result
+                heartbeat["sources"][name].update(last_scan_at=utc_now(),
                                                   last_result=result)
+                logger.log(logging.ERROR if result == "error" else logging.INFO,
+                           "scan done cycle=%s source=%s rc=%s result=%s duration=%ss %s",
+                           cycle, name, returncode, result, duration, detail)
+                tasks = merge_results(scan_tasks(root), documents, cycle_started)
+                for record in sorted(tasks.values(),
+                                     key=lambda item: (item["task"] or "", item["ticket"] or "")):
+                    key = record["task"] or f"ticket:{record['ticket']}"
+                    marker = (record["state"], record["detail"])
+                    if previous.get(key) != marker:
+                        previous[key] = marker
+                        logger.info("ticket %s task=%s state=%s question=%s %s",
+                                    record["ticket"] or "?", record["task"] or "?",
+                                    record["state"], record["question_id"] or "-",
+                                    record["detail"] or "")
+                atomic_write_json(tasks_path, {
+                    "updated_at": cycle_started,
+                    "tasks": sorted(tasks.values(),
+                                    key=lambda item: (item["task"] or "", item["ticket"] or "")),
+                })
+                beat()
+            order = {"error": 2, "waiting": 1, "ok": 0}
+            worst = max(results.values(), key=lambda item: order.get(item, 0))
+            heartbeat["consecutive_errors"] = (
+                heartbeat["consecutive_errors"] + 1 if worst == "error" else 0)
+            heartbeat["last_cycle"] = {
+                "at": cycle_started,
+                "result": worst,
+                "detail": " ".join(f"{name}={result}" for name, result in results.items()),
+            }
             heartbeat["phase"] = "idle"
-            logger.log(logging.ERROR if result == "error" else logging.INFO,
-                       "scan done cycle=%s rc=%s result=%s duration=%ss %s",
-                       heartbeat["cycles"], returncode, result, duration, detail)
-            tasks = merge_results(scan_tasks(root), documents, cycle_started)
-            for record in sorted(tasks.values(),
-                                 key=lambda item: (item["task"] or "", item["ticket"] or "")):
-                key = record["task"] or f"ticket:{record['ticket']}"
-                marker = (record["state"], record["detail"])
-                if previous.get(key) != marker:
-                    previous[key] = marker
-                    logger.info("ticket %s task=%s state=%s question=%s %s",
-                                record["ticket"] or "?", record["task"] or "?",
-                                record["state"], record["question_id"] or "-",
-                                record["detail"] or "")
-            atomic_write_json(tasks_path, {
-                "updated_at": cycle_started,
-                "tasks": sorted(tasks.values(),
-                                key=lambda item: (item["task"] or "", item["ticket"] or "")),
-            })
             beat()
             if args.once:
                 break
@@ -301,12 +423,17 @@ def run(args, *, run_scan=None, sleep=time.sleep):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True, type=Path,
-                        help="intake task root; holds daemon-state.json, answers.txt, daemon.log")
+                        help="intake task root; holds daemon-state.json, daemon.log and task dirs")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--interval", type=int, default=60)
     parser.add_argument("--once", action="store_true", help="single scan cycle then exit")
     parser.add_argument("--log-days", type=int, default=30,
                         help="days of rotated daemon.log files to keep (default 30)")
+    parser.add_argument("--config", type=Path,
+                        help="test mail TOML for monitored-mailbox intake "
+                             "(default config/test.local.toml when present)")
+    parser.add_argument("--local-input", type=Path,
+                        help="drop folder for local intake (default <root>/local-input)")
     args = parser.parse_args()
     return run(args)
 

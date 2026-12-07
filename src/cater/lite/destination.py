@@ -1,0 +1,99 @@
+"""Derive a ticket's destination country from its own original documents.
+
+Only explicit, labelled mentions are considered — never a free scan for any
+country name, so an origin like "from China to TZ" contributes TZ alone.
+The result is auto-usable only when every found mention resolves to one
+alpha3 code; missing or conflicting evidence falls back to asking.
+"""
+import re
+
+from cater.core.references import CountryIndex
+
+# 目的国：坦桑尼亚 / 目的国: 肯尼亚 / 运抵国 等中文标签
+_LABEL_ZH = re.compile(r"(?:目的国|运抵国|到达国)\s*[:：]?\s*([^\s，。；;,、（()【】\[\]]{2,20})")
+# Destination: Tanzania / Destination country: KENYA
+_LABEL_EN = re.compile(r"(?i)\bdestination(?:\s+country)?\s*[:：]\s*([A-Za-z][A-Za-z .]{1,30})")
+# from China to TZ / FROM QINGDAO TO DAR ES SALAAM：只取 to 之后的一段
+_ROUTE = re.compile(r"(?i)\bfrom\s+[A-Za-z一-鿿 ]{1,40}?\s+to\s+"
+                    r"([A-Za-z]{2,3}|[A-Za-z]+(?:\s[A-Za-z]+){0,2})(?=$|[\s,;，。；0-9])")
+_PREFIX = re.compile(r"^(?:转发|回复|答复|Re|Fwd?|FW|AW)[:：]?\s*", re.I)
+_LEADING_RUN = re.compile(r"^[一-鿿]{2,10}")
+
+
+def _resolve_shrinking(token, index):
+    """Resolve a mention, tolerating a trailing port/word: try the full text,
+    then drop trailing words, then trailing characters."""
+    alpha3 = index.resolve(token)
+    if alpha3:
+        return alpha3, token
+    words = token.split()
+    while len(words) > 1:
+        words.pop()
+        alpha3 = index.resolve(" ".join(words))
+        if alpha3:
+            return alpha3, " ".join(words)
+    compact = token.replace(" ", "")
+    for size in range(len(compact) - 1, 1, -1):
+        alpha3 = index.resolve(compact[:size])
+        if alpha3:
+            return alpha3, compact[:size]
+    return None, token
+
+
+def _candidates(text, source, index):
+    found = []
+
+    def add(rule, token):
+        token = token.strip(" .,;，。；")
+        if not token:
+            return
+        alpha3, used = _resolve_shrinking(token, index)
+        if alpha3:
+            found.append({"rule": rule, "text": used, "alpha3": alpha3, "source": source})
+
+    for match in _LABEL_ZH.finditer(text):
+        add("label_zh", match.group(1))
+    for match in _LABEL_EN.finditer(text):
+        add("label_en", match.group(1))
+    for match in _ROUTE.finditer(text):
+        add("route", match.group(1))
+    return found
+
+
+def _subject_leading(subject, index):
+    text = (subject or "").strip()
+    while True:
+        stripped = _PREFIX.sub("", text)
+        if stripped == text:
+            break
+        text = stripped
+    run = _LEADING_RUN.match(text)
+    if not run:
+        return None
+    alpha3, used = _resolve_shrinking(run.group(0), index)
+    if alpha3:
+        return {"rule": "subject_leading", "text": used, "alpha3": alpha3, "source": "subject"}
+    return None
+
+
+def derive_destination(subject, body_text, *, index=None):
+    """Return {"alpha3", "name", "evidence"} or {"conflict": [...]} or None.
+
+    ``subject`` and ``body_text`` come from the ticket's own original mail;
+    a leading country name in the subject counts as one more explicit
+    mention. None means no explicit destination was found (ask the business).
+    """
+    index = index or CountryIndex()
+    evidence = _candidates(subject or "", "subject", index)
+    evidence += _candidates(body_text or "", "body", index)
+    leading = _subject_leading(subject, index)
+    if leading:
+        evidence.append(leading)
+    if not evidence:
+        return None
+    codes = {item["alpha3"] for item in evidence}
+    if len(codes) > 1:
+        return {"conflict": evidence}
+    alpha3 = codes.pop()
+    return {"alpha3": alpha3, "name": index.name_of(alpha3) or alpha3,
+            "evidence": evidence}

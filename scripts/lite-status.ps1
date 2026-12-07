@@ -94,9 +94,9 @@ if ($taskSnapshot -and $taskSnapshot.PSObject.Properties['tasks']) {
         if (-not $taskStates.ContainsKey($state)) { $taskStates[$state] = 0 }
         $taskStates[$state] += 1
     }
-    foreach ($record in ($records | Where-Object { $_.state -eq "failed" })) {
+    foreach ($record in ($records | Where-Object { $_.state -in @("failed", "send_unknown") })) {
         $label = if ($record.ticket) { $record.ticket } else { $record.task }
-        $problems.Add("失败任务 $label（$($record.task)）：$($record.detail)")
+        $problems.Add("需处理任务 $label（$($record.task)，$($record.state)）：$($record.detail)")
     }
 } else {
     # 守护进程还没写过快照时按目录粗分，保持状态入口可用
@@ -139,6 +139,7 @@ $status = [pscustomobject]@{
         snapshot_at = if ($taskSnapshot) { $taskSnapshot.updated_at } else { $null }
         ready = Get-Count "ready"; waiting_reply = Get-Count "waiting_reply"
         answered = Get-Count "answered"; failed = Get-Count "failed"
+        send_unknown = Get-Count "send_unknown"
         intake = Get-Count "intake"; unknown = Get-Count "unknown"
         records = $records
     }
@@ -156,8 +157,9 @@ if ($Json) {
 # --- 文本视图 -------------------------------------------------------------------
 $stateNames = @{
     ready = "完成"; waiting_reply = "待答复"; answered = "已答复待恢复"
-    failed = "失败"; intake = "新到件"; unknown = "待定位"
+    failed = "失败"; intake = "新到件"; unknown = "待定位"; send_unknown = "发送不确定"
 }
+$sourceNames = @{ feishu = "飞书"; mail = "邮箱"; local = "本地" }
 Write-Host "== 计划任务 =="
 if ($task) {
     Write-Host ("  {0}  状态 {1}  上次运行 {2}  结果 {3}" -f $TaskName, $task.State,
@@ -177,34 +179,38 @@ if ($heartbeat) {
         Write-Host ("  退出原因 {0}  退出时间 {1}" -f $heartbeat.exit_reason, $heartbeat.exited_at)
     }
     if ($heartbeat.last_cycle) {
-        Write-Host ("  最近周期 {0}  结果 {1}  rc={2}  用时 {3}s  {4}" -f
-            $heartbeat.last_cycle.at, $heartbeat.last_cycle.result,
-            $heartbeat.last_cycle.rc, $heartbeat.last_cycle.duration_s, $heartbeat.last_cycle.detail)
+        Write-Host ("  最近周期 {0}  结果 {1}  {2}" -f
+            $heartbeat.last_cycle.at, $heartbeat.last_cycle.result, $heartbeat.last_cycle.detail)
     }
 } else {
     Write-Host "  无心跳文件（守护进程尚未以新版入口运行）"
 }
 Write-Host "== 扫描 =="
-if ($heartbeat) {
-    $feishu = $heartbeat.sources.feishu
-    Write-Host ("  飞书  最近 {0}  结果 {1}" -f $(if ($feishu.last_scan_at) { $feishu.last_scan_at } else { "-" }),
-        $(if ($feishu.last_result) { $feishu.last_result } else { "-" }))
-    $mail = $heartbeat.sources.mail
-    if ($mail.connected) { Write-Host ("  邮箱  最近 {0}" -f $mail.last_scan_at) }
-    else { Write-Host "  邮箱  未接入（阶段二接入常驻扫描）" }
+if ($heartbeat -and $heartbeat.PSObject.Properties['sources']) {
+    foreach ($property in $heartbeat.sources.PSObject.Properties) {
+        $label = if ($sourceNames.ContainsKey($property.Name)) { $sourceNames[$property.Name] } else { $property.Name }
+        $source = $property.Value
+        if ($source.connected) {
+            Write-Host ("  {0}  最近 {1}  结果 {2}" -f $label,
+                $(if ($source.last_scan_at) { $source.last_scan_at } else { "-" }),
+                $(if ($source.last_result) { $source.last_result } else { "-" }))
+        } else {
+            Write-Host ("  {0}  未接入（{1}）" -f $label, $source.note)
+        }
+    }
 } else {
-    Write-Host "  飞书  未知  邮箱  未接入（阶段二接入常驻扫描）"
+    Write-Host "  飞书  未知  邮箱  未接入  本地  未知"
 }
 Write-Host "== 任务 =="
-Write-Host ("  完成 {0}  待答复 {1}  已答复待恢复 {2}  失败 {3}  新到件 {4}" -f
+Write-Host ("  完成 {0}  待答复 {1}  已答复待恢复 {2}  失败 {3}  发送不确定 {4}  新到件 {5}" -f
     (Get-Count "ready"), (Get-Count "waiting_reply"), (Get-Count "answered"),
-    (Get-Count "failed"), (Get-Count "intake"))
+    (Get-Count "failed"), (Get-Count "send_unknown"), (Get-Count "intake"))
 foreach ($record in ($records | Where-Object { $_.state -eq "waiting_reply" })) {
     Write-Host ("  待答复  {0}  问题 {1}  任务 {2}" -f $record.ticket, $record.question_id, $record.task)
 }
-foreach ($record in ($records | Where-Object { $_.state -eq "failed" })) {
-    Write-Host ("  失败    {0}  任务 {1}  {2}" -f $(if ($record.ticket) { $record.ticket } else { "?" }),
-        $record.task, $record.detail)
+foreach ($record in ($records | Where-Object { $_.state -in @("failed", "send_unknown") })) {
+    Write-Host ("  {0}  {1}  任务 {2}  {3}" -f $stateNames[$record.state],
+        $(if ($record.ticket) { $record.ticket } else { "?" }), $record.task, $record.detail)
 }
 Write-Host "== 日志 =="
 Write-Host ("  {0}（按天轮转，保留 {1} 天；用 scripts\lite-logs.ps1 查看）" -f

@@ -1,0 +1,451 @@
+"""Offline doubles for the phase-two scenarios 2A/2B/2C.
+
+Covers monitored-mailbox intake with original MIME retention, watermark and
+rescan dedup, per-ticket Feishu answers without cross-ticket pollution,
+direct output when the original states one clear destination, merged
+single-thread replies for multi-ticket mail, and uncertain SMTP recovery.
+No network, Feishu or SMTP access is used.
+"""
+import json
+import sys
+from email.message import EmailMessage
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cater.app.config import AllowlistConfig, MailConfig
+from cater.app.errors import SendUnknownError
+from cater.app.mail.gateway import RawMessage, ScanResult
+from cater.core.api import import_machine_reference
+from cater.lite.cli import run_local
+from cater.lite.destination import derive_destination
+from cater.lite.feishu import (AwaitingAnswer, ask_business_question,
+                               confirm_difference, ticket_ask)
+from cater.lite.localintake import pending_tasks, stage_local
+from cater.lite.mailintake import run_cycle, stage_message
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "golden"))
+from lite_baseline import cells  # noqa: E402
+
+MONITOR = "monitor@test.example"
+SENDER = "junjie@test.example"
+DATABASE = next(Path("database").glob("*.xlsx"))
+REFS = {"machines": import_machine_reference(str(DATABASE))}
+M2_WORKBOOK = next(Path("input/邮件研究").glob("*/1433/*CQLMIT261026M-2--*.xlsx"))
+BODY_1433 = next(Path("input/邮件研究").glob("*/1433/body_4.html"))
+QM30 = next(p for p in Path("input/邮件研究").glob("*/1435/*_QM30_*.xlsx")
+            if not p.name.startswith((".~", "~$")))
+QM35 = next(p for p in Path("input/邮件研究").glob("*/1435/*_QM35_*.xlsx")
+            if not p.name.startswith((".~", "~$")))
+
+
+def config():
+    return SimpleNamespace(
+        mail=MailConfig(account=MONITOR, imap_host="imap.test", smtp_host="smtp.test",
+                        sent_folder="Sent"),
+        allowlist=AllowlistConfig(mode="test", test=(SENDER,)))
+
+
+class FakeMailbox:
+    """IMAP+SMTP double following the gateway protocol."""
+
+    def __init__(self):
+        self.messages = []          # raw bytes, UID = index + 1
+        self.uid_validity = 1
+        self.sent = []
+        self.send_attempts = 0
+        self.sent_folder_ids = set()
+        self.fail_next_send = None
+
+    def scan(self, account, folder, *, last_uid, uid_validity, include_history=False):
+        if last_uid is None and not include_history:
+            return ScanResult(messages=[], uid_validity=self.uid_validity,
+                              last_uid=len(self.messages), first_scan=True)
+        start = 1 if (last_uid is None or uid_validity != self.uid_validity) else last_uid + 1
+        found = [RawMessage(account=account, folder=folder, uid_validity=self.uid_validity,
+                            uid=uid, raw=raw, size=len(raw))
+                 for uid, raw in enumerate(self.messages, 1) if uid >= start]
+        return ScanResult(messages=found, uid_validity=self.uid_validity,
+                          last_uid=len(self.messages))
+
+    def send(self, message, *, from_address):
+        self.send_attempts += 1
+        if self.fail_next_send:
+            error, self.fail_next_send = self.fail_next_send, None
+            raise error
+        self.sent.append(message)
+        return SimpleNamespace(accepted_at="2026-12-07T00:00:00+00:00")
+
+    def find_sent(self, account, sent_folder, message_id):
+        header = message_id if message_id.startswith("<") else f"<{message_id}>"
+        return (header in self.sent_folder_ids
+                or any(item.message_id == message_id for item in self.sent))
+
+
+class FakeGroup:
+    """Feishu test-group double recording questions and scripted replies."""
+
+    chat_id = "oc_test"
+
+    def __init__(self):
+        self.questions = []   # (question_id, message_id, text)
+        self.replies = []
+
+    def send(self, kind, content, *, request_id=None):
+        message_id = f"om_q{len(self.questions) + 1}"
+        self.questions.append((request_id, message_id, content.get("text", "")))
+        return message_id
+
+    def history(self, start_time):
+        return iter(list(self.replies))
+
+    def reply(self, text, *, parent_id=None):
+        self.replies.append(dict(
+            chat_id=self.chat_id, msg_type="text", deleted=False,
+            message_id=f"om_r{len(self.replies) + 1}", parent_id=parent_id,
+            sender={"sender_type": "user"}, mentions=[],
+            body={"content": json.dumps({"text": text}, ensure_ascii=False)}))
+
+
+def make_eml(subject, *, html="<p>见附件。</p>", attachments=(), message_id="<m@test>",
+             sender=SENDER):
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = MONITOR
+    message["Subject"] = subject
+    message["Message-ID"] = message_id
+    message.set_content("见附件。")
+    message.add_alternative(html, subtype="html")
+    for name, data in attachments:
+        message.add_attachment(data, maintype="application",
+                               subtype="octet-stream", filename=name)
+    return message.as_bytes()
+
+
+def cycle(mailbox, group, root, **kwargs):
+    options = dict(complete=None, references=REFS, from_address=MONITOR)
+    options.update(kwargs)
+    return run_cycle(config(), mailbox, group, root, **options)
+
+
+# --- 目的国推导 -----------------------------------------------------------------
+
+
+def test_destination_from_real_tanzania_sample():
+    from email import policy
+    from email.parser import BytesParser
+    from bs4 import BeautifulSoup
+
+    path = next(Path("input/new_test").glob("*ATL2611039H*.eml"))
+    message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+    body = message.get_body(preferencelist=("html",))
+    text = BeautifulSoup(body.get_content(), "lxml").get_text(" ", strip=True) if body else ""
+    result = derive_destination(str(message.get("Subject") or ""), text)
+    assert result["alpha3"] == "TZA" and result["name"] == "坦桑尼亚"
+    assert {item["rule"] for item in result["evidence"]} >= {"subject_leading", "route"}
+
+
+def test_destination_conflict_and_missing_ask_instead():
+    conflict = derive_destination("目的国：肯尼亚 整机 from China to TZ", "")
+    assert "conflict" in conflict
+    assert {item["alpha3"] for item in conflict["conflict"]} == {"KEN", "TZA"}
+    assert derive_destination("QM35 配件发票", "见附件。") is None
+    labelled = derive_destination("发货通知", "Destination: Tanzania")
+    assert labelled["alpha3"] == "TZA"
+
+
+def test_machine_recipe_direct_output_with_derived_destination(tmp_path):
+    destination = {"alpha3": "KAZ", "name": "哈萨克斯坦",
+                   "evidence": [{"rule": "subject_leading", "text": "哈萨克斯坦",
+                                 "alpha3": "KAZ", "source": "subject"}]}
+
+    def forbidden_ask(question):
+        raise AssertionError("目的国明确时不应再询问")
+
+    result = run_local([M2_WORKBOOK, BODY_1433], tmp_path, None, references=REFS,
+                       ask=forbidden_ask, destination=destination)
+    assert result["status"] == "ready", result["issues"]
+    assert result["destination"]["alpha3"] == "KAZ"  # 来源随结果保留
+    golden = next(Path("output/整机").glob("Agent最小测试*/CQLMIT261026M-2"))
+    for artifact in result["artifacts"]:
+        assert cells(artifact["path"]) == cells(golden / artifact["filename"],
+                                                read_only=False)
+
+
+# --- 票内飞书问答 ---------------------------------------------------------------
+
+
+def test_per_ticket_answers_never_leak_across_tickets(tmp_path):
+    group = FakeGroup()
+    ask1 = ticket_ask(group, tmp_path / "t1" / "answers.json", "a.xlsx")
+    ask2 = ticket_ask(group, tmp_path / "t2" / "answers.json", "b.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask1("请确认本票目的国。")
+    with pytest.raises(AwaitingAnswer):
+        ask2("请确认本票目的国。")
+    assert len(group.questions) == 2  # 每票各发一次问题
+    qid1 = group.questions[0][0]
+    group.reply(f"{qid1} TZA 坦桑尼亚")
+    assert ask1("请确认本票目的国。") == "TZA 坦桑尼亚"
+    with pytest.raises(AwaitingAnswer):
+        ask2("请确认本票目的国。")  # 他票答复不串票
+    assert len(group.questions) == 2  # 重问不重复发
+
+
+def test_quoted_reply_and_restart_recovery(tmp_path):
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    with pytest.raises(AwaitingAnswer):
+        ticket_ask(group, journal, "a.xlsx")("请确认本票目的国。")
+    _, message_id, _ = group.questions[0]
+    group.reply("KAZ 哈萨克斯坦", parent_id=message_id)
+    # 模拟重启：新进程只凭票内 journal 恢复同一问题
+    assert ticket_ask(group, journal, "a.xlsx")("请确认本票目的国。") == "KAZ 哈萨克斯坦"
+    assert len(group.questions) == 1
+
+
+def test_confirm_difference_timeout_zero_is_nonblocking(tmp_path):
+    group = FakeGroup()
+    pending = dict(ticket="QM35", currency="USD", final_total="6914.00",
+                   invoice_total="6913.95", difference="0.05")
+    journal = tmp_path / "question.json"
+    assert confirm_difference(group, pending, journal, timeout=0) is None
+    assert len(group.questions) == 1
+    group.reply(f"{group.questions[0][0]} 确认")
+    confirmation = confirm_difference(group, pending, journal, timeout=0)
+    assert confirmation["type"] == "invoice_difference_confirmed"
+    assert len(group.questions) == 1
+
+
+# --- 邮箱收件：水位、去重、允许名单 --------------------------------------------
+
+
+def test_first_poll_only_sets_watermark_and_allowlist_filters(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    mailbox.messages.append(make_eml("历史邮件", message_id="<old@test>"))
+    assert cycle(mailbox, group, root) == []  # 首次只建立水位，不处理历史
+    assert not [d for d in root.glob("mail-*") if d.is_dir()]
+    mailbox.messages.append(make_eml("陌生来信", message_id="<x@evil>",
+                                     sender="stranger@evil.example"))
+    assert cycle(mailbox, group, root) == []  # 允许名单外来信不建任务
+    assert not [d for d in root.glob("mail-*") if d.is_dir()]
+
+
+def test_rescan_and_uidvalidity_change_do_not_duplicate(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋 QM35", message_id="<dup@test>",
+                                     attachments=[(QM35.name, QM35.read_bytes())]))
+    mailbox.uid_validity = 2  # UIDVALIDITY 变化触发整箱重扫
+    first = cycle(mailbox, group, root)
+    second = cycle(mailbox, group, root)
+    assert len([d for d in root.glob("mail-*") if d.is_dir()]) == 1
+    assert first[0]["task"] == second[0]["task"]
+
+
+def test_stage_keeps_original_mime_and_splits_subtasks(tmp_path):
+    mailbox = FakeMailbox()
+    root = tmp_path / "intake"
+    raw = make_eml("两票", message_id="<multi@test>",
+                   attachments=[(QM30.name, QM30.read_bytes()),
+                                (QM35.name, QM35.read_bytes()),
+                                ("说明.pdf", b"pdf")])
+    cycle(mailbox, FakeGroup(), root)
+    mailbox.messages.append(raw)
+    cycle(mailbox, FakeGroup(), root)
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    assert (group_dir / "original.eml").read_bytes() == raw  # 原始 MIME 留档
+    group = json.loads((group_dir / "group.json").read_text(encoding="utf-8"))
+    assert group["workbooks"] == [QM30.name, QM35.name]
+    assert group["skipped_attachments"] == ["说明.pdf"]
+    assert sorted(p.name for p in (group_dir / "subtasks").iterdir()) == ["t1", "t2"]
+
+
+# --- 2A：目的国明确的整机邮件直接出表 -------------------------------------------
+
+
+def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    raw = make_eml("哈萨克斯坦 CQLMIT261026M-2 from China to KZ",
+                   html=BODY_1433.read_text(encoding="utf-8"),
+                   attachments=[(M2_WORKBOOK.name, M2_WORKBOOK.read_bytes())],
+                   message_id="<2a@test>")
+    mailbox.messages.append(raw)
+    results = cycle(mailbox, group, root)
+    assert len(results) == 1 and results[0]["status"] == "ready", results
+    assert group.questions == []  # 无需飞书确认或终端输入
+    assert len(mailbox.sent) == 1
+    reply = mailbox.sent[0]
+    assert reply.in_reply_to == "<2a@test>" and reply.recipient == SENDER
+    assert len(reply.attachments) == 2  # 两张整机表随原线程回复
+    group_dir = root / results[0]["task"]
+    assert (group_dir / "original.eml").read_bytes() == raw
+    staged = json.loads((group_dir / "group.json").read_text(encoding="utf-8"))
+    assert staged["destination"]["alpha3"] == "KAZ"
+    assert staged["destination"]["evidence"]  # 目的国来源可审计
+    again = cycle(mailbox, group, root)
+    assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重发
+
+
+# --- 2B：目的国缺失走票内飞书问答，旧 answers.txt 无效 ---------------------------
+
+
+def test_2b_missing_destination_asks_per_ticket_and_ignores_answers_txt(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    (root / "answers.txt").write_text("ARE 阿联酋\n", encoding="utf-8")  # 旧答复文件
+    mailbox.messages.append(make_eml("QM35 配件资料", message_id="<2b@test>",
+                                     attachments=[(QM35.name, QM35.read_bytes())]))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["AWAITING_ANSWER"]
+    assert len(group.questions) == 1  # 放置旧 answers.txt 也不能填值
+
+    cycle(mailbox, group, root)
+    assert len(group.questions) == 1  # 未答复前不重复发问，也不占住扫描
+
+    qid_destination = group.questions[0][0]
+    group.reply(f"{qid_destination} ARE 阿联酋")
+    results = cycle(mailbox, group, root)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["INVOICE_DIFFERENCE"]
+    assert len(group.questions) == 2  # 差额确认是第二个独立问题
+
+    group.reply(f"{group.questions[1][0]} 确认")
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1
+    assert mailbox.sent[0].attachments[0].filename == "出口台账表体.xlsx"
+    journal = json.loads(next(root.glob("mail-*/subtasks/t1/output/feishu-answers.json"))
+                         .read_text(encoding="utf-8"))
+    assert journal["entries"][0]["answer"]["answer"] == "ARE 阿联酋"  # 票内答复留档
+
+
+# --- 2C：一封邮件多票，子票独立，齐备后合并一封回复 ------------------------------
+
+
+def test_2c_multi_ticket_mail_waits_for_all_then_sends_one_reply(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("QM30 与 QM35 配件资料", message_id="<2c@test>",
+                                     attachments=[(QM30.name, QM30.read_bytes()),
+                                                  (QM35.name, QM35.read_bytes())]))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+    assert len(group.questions) == 2  # 两票各自的目的国问题
+
+    qid_t1 = group.questions[0][0]
+    group.reply(f"{qid_t1} ARE 阿联酋")  # 只答复 t1
+    results = cycle(mailbox, group, root)
+    codes = {issue["code"] for issue in results[0]["issues"]}
+    assert codes == {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}  # t1 差额、t2 目的国各自等待
+    group_dir = root / results[0]["task"]
+    journal_t2 = group_dir / "subtasks" / "t2" / "output" / "feishu-answers.json"
+    entries = json.loads(journal_t2.read_text(encoding="utf-8"))["entries"]
+    assert not entries[0].get("answer")  # t1 的答复没有污染 t2
+    assert not mailbox.sent  # 未齐备不回复
+
+    # 问题顺序：0=t1 目的国，1=t2 目的国，2=t1 差额
+    group.reply(f"{group.questions[2][0]} 确认")       # t1 差额确认
+    group.reply(f"{group.questions[1][0]} ARE 阿联酋")  # t2 目的国
+    results = cycle(mailbox, group, root)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["INVOICE_DIFFERENCE"]
+    assert len(mailbox.sent) == 0
+
+    group.reply(f"{group.questions[3][0]} 确认")       # t2 差额确认
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1  # 全部齐备后仅合并回复一封
+    names = [attachment.filename for attachment in mailbox.sent[0].attachments]
+    assert len(names) == 2 and len(set(names)) == 2
+    assert all(name.endswith("出口台账表体.xlsx") for name in names)
+    assert results[0]["tickets"] == sorted(set(results[0]["tickets"]))
+
+    cycle(mailbox, group, root)
+    assert len(mailbox.sent) == 1  # 重扫不产生重复投递
+
+
+# --- SMTP 不确定状态恢复 --------------------------------------------------------
+
+
+def ready_ticket(sources, output, complete, **kwargs):
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / "出口台账表体.xlsx"
+    artifact.write_bytes(b"workbook")
+    return {"status": "ready", "issues": [], "business_identity": "TICKET-1",
+            "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                           "sha256": "x"}]}
+
+
+def deliver_setup(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋", message_id="<smtp@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    return mailbox, group, root
+
+
+def test_send_unknown_recovers_from_sent_folder_without_resend(tmp_path):
+    mailbox, group, root = deliver_setup(tmp_path)
+    mailbox.fail_next_send = SendUnknownError("提交后连接中断")
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    message_id = receipts["mail_unknown"]["message_id"]
+
+    mailbox.sent_folder_ids.add(message_id)  # 已在已发送文件夹中找到
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 1  # 未盲目补发
+    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    assert receipts["mail"]["recovered"] == "sent-folder"
+
+
+def test_send_unknown_resends_same_message_id_when_sent_folder_lacks_it(tmp_path):
+    mailbox, group, root = deliver_setup(tmp_path)
+    mailbox.fail_next_send = SendUnknownError("提交后连接中断")
+    cycle(mailbox, group, root, run_ticket=ready_ticket)
+    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    unknown_id = receipts["mail_unknown"]["message_id"]
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 2
+    assert mailbox.sent[0].message_id == unknown_id  # 同一 Message-ID 补发，可被查重
+    assert "mail_unknown" not in json.loads(
+        next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+
+
+# --- 本地 input 收件 ------------------------------------------------------------
+
+
+def test_local_intake_stages_by_fingerprint_and_dedups(tmp_path):
+    watch = tmp_path / "drop"
+    watch.mkdir()
+    (watch / QM35.name).write_bytes(QM35.read_bytes())
+    root = tmp_path / "intake"
+    stage_local(watch, root)
+    tasks = list(pending_tasks(root))
+    assert len(tasks) == 1
+    directory, sources = tasks[0]
+    assert directory.name.startswith("local-")
+    assert [path.name for path in sources] == [QM35.name]
+    stage_local(watch, root)  # 重扫去重
+    assert len([d for d in root.glob("local-*") if d.is_dir()]) == 1
+    (directory / "done.json").write_text("{}", encoding="utf-8")
+    assert list(pending_tasks(root)) == []  # 已完成任务不再处理

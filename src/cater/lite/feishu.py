@@ -7,6 +7,10 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
+class AwaitingAnswer(Exception):
+    """A per-ticket business question was published but is not answered yet."""
+
+
 class Feishu:
     def __init__(self, app_id, secret, chat_id):
         if not app_id or not secret or not chat_id.startswith("oc_"):
@@ -90,19 +94,26 @@ def difference_question(pending, question_id):
             f"请引用本消息回复“确认”，或发送“{question_id} 确认”。")
 
 
+def _user_reply(message, chat_id):
+    """Return the mention-stripped text of a user text message, or None."""
+    if (message.get("chat_id") != chat_id or message.get("deleted")
+            or message.get("msg_type") != "text"
+            or message.get("sender", {}).get("sender_type") != "user"
+            or not message.get("message_id")):
+        return None
+    text = json.loads(message["body"]["content"]).get("text", "").strip()
+    mention_keys = {item.get("key") for item in message.get("mentions", [])}
+    words = text.split()
+    while words and words[0] in mention_keys:
+        words.pop(0)
+    return " ".join(words)
+
+
 def difference_confirmation(messages, *, chat_id, question_id, message_id, pending):
     for message in messages:
-        if (message.get("chat_id") != chat_id or message.get("deleted")
-                or message.get("msg_type") != "text"
-                or message.get("sender", {}).get("sender_type") != "user"
-                or not message.get("message_id")):
+        text = _user_reply(message, chat_id)
+        if text is None:
             continue
-        text = json.loads(message["body"]["content"]).get("text", "").strip()
-        mention_keys = {item.get("key") for item in message.get("mentions", [])}
-        words = text.split()
-        while words and words[0] in mention_keys:
-            words.pop(0)
-        text = " ".join(words)
         if ((text == "确认" and message.get("parent_id") == message_id)
                 or text == f"{question_id} 确认"):
             return dict(pending, type="invoice_difference_confirmed", channel="feishu",
@@ -110,8 +121,85 @@ def difference_confirmation(messages, *, chat_id, question_id, message_id, pendi
     return None
 
 
+def question_answer(messages, *, chat_id, question_id, message_id):
+    """Match a free-text per-ticket answer to its own question only."""
+    for message in messages:
+        text = _user_reply(message, chat_id)
+        if not text:
+            continue
+        if message.get("parent_id") == message_id:
+            return dict(answer=text, reply_id=message["message_id"])
+        if text.startswith(question_id) and text[len(question_id):].strip():
+            return dict(answer=text[len(question_id):].strip(),
+                        reply_id=message["message_id"])
+    return None
+
+
+def business_question(question, context, question_id):
+    return (f"【{question_id} | {context}】{question}\n"
+            f"目的国请填中文名，可在前面加 ISO 三位代码。"
+            f"请引用本消息回复本票答复，或发送“{question_id} <答复>”。")
+
+
+def ask_business_question(client, journal, question, *, context):
+    """Publish one per-ticket question once and check its answer without waiting.
+
+    The journal lives inside the ticket's own output directory, so restarts and
+    rescans resume the same question and one ticket's answer can never fill
+    another ticket.
+    """
+    import time
+
+    journal = Path(journal)
+    if journal.exists():
+        state = json.loads(journal.read_text(encoding="utf-8"))
+    else:
+        state = {"entries": []}
+    entry = next((item for item in state["entries"]
+                  if item["question"] == question and item["context"] == context), None)
+    if entry is None:
+        question_id = "Q" + uuid4().hex[:10].upper()
+        entry = dict(question=question, context=context, question_id=question_id,
+                     start_time=int(time.time()))
+        entry["message_id"] = client.send(
+            "text", {"text": business_question(question, context, question_id)},
+            request_id=question_id)
+        state["entries"].append(entry)
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    if entry.get("answer"):
+        return entry["answer"]
+    found = question_answer(client.history(entry["start_time"]), chat_id=client.chat_id,
+                            question_id=entry["question_id"],
+                            message_id=entry["message_id"])
+    if found:
+        entry["answer"] = found
+        journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        return found
+    return None
+
+
+def ticket_ask(client, journal, context):
+    """An ``ask(question)`` callable for run_local backed by the ticket journal.
+
+    Raises AwaitingAnswer while the group reply is outstanding so the caller
+    can park this ticket and keep processing the next one.
+    """
+    def ask(question):
+        found = ask_business_question(client, journal, question, context=context)
+        if not found:
+            raise AwaitingAnswer(f"等待飞书答复【{context}】：{question}")
+        return found["answer"]
+
+    return ask
+
+
 def confirm_difference(client, pending, journal, *, timeout=180):
-    """Publish one question and resume waiting from its saved message ID."""
+    """Publish one question and resume waiting from its saved message ID.
+
+    ``timeout=0`` checks the group exactly once, letting a daemon park the
+    ticket and move on instead of holding the scan loop.
+    """
     import time
 
     journal = Path(journal)
@@ -129,7 +217,7 @@ def confirm_difference(client, pending, journal, *, timeout=180):
     if state.get("confirmation"):
         return state["confirmation"]
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while True:
         event = difference_confirmation(client.history(state["start_time"]), chat_id=client.chat_id,
                                         question_id=state["question_id"],
                                         message_id=state["message_id"], pending=pending)
@@ -137,8 +225,9 @@ def confirm_difference(client, pending, journal, *, timeout=180):
             state["confirmation"] = event
             journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
             return event
+        if time.monotonic() >= deadline:
+            return None
         time.sleep(3)
-    return None
 
 
 def intake_tasks(client, start_time, root, *, command="CATER 建单"):

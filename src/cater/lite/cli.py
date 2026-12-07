@@ -37,10 +37,20 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 """
 
 
-def run_local(sources, output, complete, *, references=None, ask=input, confirm_difference=None,
-              recipe=None):
+def terminal_ask(question):
+    return input(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ")
+
+
+def run_local(sources, output, complete, *, references=None, ask=None, confirm_difference=None,
+              recipe=None, destination=None):
     from .standard import run_standard
 
+    if ask is None:
+        ask = terminal_ask
+    if destination and destination.get("alpha3"):
+        # 原件目的国明确且一致：直接采用并保留来源，不再询问
+        derived = f"{destination['alpha3']} {destination.get('name') or ''}".strip()
+        ask = lambda question: derived  # noqa: E731
     sources = list(map(Path, sources))
     if len({path.name for path in sources}) != len(sources):
         raise ValueError("输入文件名须唯一")
@@ -110,7 +120,7 @@ def run_local(sources, output, complete, *, references=None, ask=input, confirm_
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
         def ask_business(question):
-            answer = ask(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ").strip()
+            answer = ask(question).strip()
             key = str(len(answers) + 1)
             code, _, name = answer.partition(" ")
             if len(code) == 3 and code.isascii() and code.isalpha():
@@ -144,7 +154,10 @@ def run_local(sources, output, complete, *, references=None, ask=input, confirm_
             candidate, document = matches[0]
             ask_business("请确认本票目的国。")
             result = submit_standard(document)
-            return {**result, "reading_recipe": str(candidate)}
+            extra = {"reading_recipe": str(candidate)}
+            if destination and destination.get("alpha3"):
+                extra["destination"] = destination  # 目的国取自本票原件的来源记录
+            return {**result, **extra}
         if complete is None:
             raise ValueError("配方未匹配，请配置 DEEPSEEK_API_KEY 以识别该票")
 
@@ -190,12 +203,24 @@ def main():
     parser.add_argument("--feishu-intake", action="store_true", help="the ticket arrived directly in Feishu")
     parser.add_argument("--scan-feishu-since", type=int, metavar="UNIX_SECONDS",
                         help="scan the test group and process user-submitted attachments")
+    parser.add_argument("--scan-mail", action="store_true",
+                        help="poll the monitored test mailbox once (watermark in output dir)")
+    parser.add_argument("--scan-local", type=Path, metavar="DIR",
+                        help="stage and process files dropped in a local directory")
     args = parser.parse_args()
+    scans = sum([args.scan_feishu_since is not None, args.scan_mail, args.scan_local is not None])
+    if scans > 1:
+        parser.error("一次只运行一种收件扫描")
     if args.scan_feishu_since is not None and (args.sources or not args.feishu_intake):
         parser.error("扫描模式须用 --feishu --feishu-intake，输入来自群附件")
-    if args.scan_feishu_since is None and not args.sources:
+    if args.scan_mail and (args.sources or not args.feishu or not args.config):
+        parser.error("邮箱扫描须用 --feishu --scan-mail --config，输入来自监控邮箱")
+    if args.scan_local is not None and (args.sources or not args.feishu):
+        parser.error("本地扫描须用 --feishu --scan-local，输入来自本地目录")
+    scanning = scans > 0
+    if not scanning and not args.sources:
         parser.error("请提供输入文件")
-    if args.feishu and bool(args.reply_eml) == args.feishu_intake:
+    if not scanning and args.feishu and bool(args.reply_eml) == args.feishu_intake:
         parser.error("飞书交付须指定 --reply-eml 或 --feishu-intake")
     if not args.feishu and (args.reply_eml or args.feishu_intake):
         parser.error("交付参数须与 --feishu 一起使用")
@@ -205,10 +230,10 @@ def main():
     if args.feishu:
         from cater.app.config import CredentialProvider, _mail_environment, load_config
         from cater.app.mail.gateway import SmtpGateway
-        from .feishu import Feishu, confirm_difference
+        from .feishu import Feishu
 
         environment = _mail_environment()
-        if args.reply_eml:
+        if args.reply_eml or args.scan_mail:
             config = load_config(args.config).mail
             sender = config.account
             credentials = CredentialProvider(environment)
@@ -221,21 +246,35 @@ def main():
     complete = deepseek(key, args.model) if key else None
 
     def process(sources, output, task=None):
-        from .deliver import deliver
+        """Run one ticket; scan mode parks unanswered tickets instead of blocking."""
+        from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
 
         callback = None
+        ask = None
         if client:
+            timeout = 0 if scanning else 180
             def callback(pending):
-                return confirm_difference(client, pending, output / "feishu-question.json")
-        result = run_local(sources, output, complete, references=refs, confirm_difference=callback,
-                           recipe=args.recipe)
-        if client and result["status"] == "ready":
+                return confirm_difference(client, pending, output / "feishu-question.json",
+                                          timeout=timeout)
+            if scanning:
+                context = ", ".join(Path(source).name for source in sources)
+                ask = ticket_ask(client, output / "feishu-answers.json", context)
+        try:
+            result = run_local(sources, output, complete, references=refs, ask=ask,
+                               confirm_difference=callback, recipe=args.recipe)
+        except AwaitingAnswer as waiting:
+            result = {"status": "waiting_input", "artifacts": [],
+                      "issues": [{"code": "AWAITING_ANSWER", "message": str(waiting)}]}
+        if client and result["status"] == "ready" and not scanning:
+            from .deliver import deliver
+
             result["delivery"] = deliver(
                 result, output / "delivery.json", task_id=task or result["business_identity"],
                 feishu=client, original=args.reply_eml, mail=gateway, from_address=sender)
         return result
 
     if args.scan_feishu_since is not None:
+        from .deliver import deliver
         from .feishu import intake_tasks
 
         exit_code = 0
@@ -244,12 +283,50 @@ def main():
             if done.exists():
                 continue
             result = process([source], directory / "output", task=directory.name)
+            result["task"] = directory.name
             if result["status"] == "ready":
+                result["delivery"] = deliver(result, directory / "output" / "delivery.json",
+                                             task_id=directory.name, feishu=client)
                 done.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
             else:
                 exit_code = 1
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return exit_code
+
+    if args.scan_mail:
+        from cater.app.mail.gateway import CompositeGateway
+
+        from .mailintake import run_cycle
+
+        app_config = load_config(args.config)
+        if not app_config.mail.imap_host or not app_config.mail.account:
+            parser.error("请配置监控邮箱 CATER_MAIL_ACCOUNT 与 CATER_IMAP_HOST")
+        mail_gateway = CompositeGateway(app_config.mail, CredentialProvider(environment))
+        exit_code = 0
+        for result in run_cycle(app_config, mail_gateway, client, args.output,
+                                complete=complete, references=refs, from_address=sender):
+            if result["status"] != "ready":
+                exit_code = 1
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return exit_code
+
+    if args.scan_local is not None:
+        from .localintake import pending_tasks, stage_local
+
+        stage_local(args.scan_local, args.output)
+        exit_code = 0
+        for directory, sources in pending_tasks(args.output):
+            result = process(sources, directory / "output", task=directory.name)
+            result["task"] = directory.name
+            if result["status"] == "ready":
+                result["delivery"] = {"local": "本地来件，出表留存任务目录，无外发回执"}
+                (directory / "done.json").write_text(
+                    json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            else:
+                exit_code = 1
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return exit_code
+
     result = process(args.sources, args.output)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") == "ready" else 1
