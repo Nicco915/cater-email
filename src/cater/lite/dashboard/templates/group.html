@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}任务 {{ name }} · CATER Lite 看板{% endblock %}
+{% block content %}
+<p><a href="/">← 返回任务列表</a></p>
+
+{% if record %}
+<section class="panel">
+  <h2>{{ record.name }} <span class="badge {{ record.state }}">{{ state_names.get(record.state, record.state) }}</span></h2>
+  {% if record.subject %}<p>主题：{{ record.subject }}（来自 {{ record.from }}）</p>{% endif %}
+  <p>{{ record.detail }}</p>
+  {% if record.children %}
+  <h3>子票</h3>
+  <table>
+    <tr><th>子票</th><th>工作簿</th><th>票号</th><th>状态</th><th>操作</th></tr>
+    {% for child in record.children %}
+    <tr>
+      <td>{{ child.name }}</td>
+      <td>{{ child.workbook or "-" }}</td>
+      <td>{{ child.ticket or "-" }}</td>
+      <td><span class="badge {{ child.state }}">{{ state_names.get(child.state, child.state) }}</span></td>
+      <td class="ops">
+        {% if child.state != "cancelled" %}
+        <form method="post" action="/task/{{ record.name }}/cancel">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="subtask" value="{{ child.name }}">
+          <button type="submit" onclick="return confirm('取消子票 {{ child.name }}？保留全部文件，重扫与迟到答复不会复活。')">取消</button>
+        </form>
+        {% endif %}
+        {% if child.state not in ("cancelled", "archived") %}
+        <form method="post" action="/task/{{ record.name }}/archive">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="subtask" value="{{ child.name }}">
+          <button type="submit">归档</button>
+        </form>
+        {% endif %}
+        {% if child.state in ("cancelled", "archived") %}
+        <form method="post" action="/task/{{ record.name }}/restore">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="subtask" value="{{ child.name }}">
+          <button type="submit">恢复{% if child.state == "cancelled" %}（未决问题换新编号）{% endif %}</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  <div class="ops">
+    {% if record.state not in ("cancelled", "archived") %}
+    <form method="post" action="/task/{{ record.name }}/cancel">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" onclick="return confirm('取消整个任务 {{ record.name }}？')">取消整票</button>
+    </form>
+    {% endif %}
+    {% if record.state != "archived" %}
+    <form method="post" action="/task/{{ record.name }}/archive">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">归档整票</button>
+    </form>
+    {% endif %}
+    {% if record.state in ("cancelled", "archived") %}
+    <form method="post" action="/task/{{ record.name }}/restore">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">恢复整票</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if not record.children or record.children | length <= 1 %}
+  <details class="danger">
+    <summary>永久删除…</summary>
+    <p class="muted">二次确认后清除该任务的本地记录、原件副本、产物与票级日志，不留去重标记；
+      原邮件及群源文件不受影响，后续重新扫描到同一来件会重新建单。多票邮件只能整封父任务删除。</p>
+    <form method="post" action="/task/{{ record.name }}/delete" class="ops">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>输入任务键 <code>{{ record.key }}</code> 确认：
+        <input name="confirm" required></label>
+      <button type="submit" class="danger"
+        onclick="return confirm('永久删除不可恢复，确认继续？')">永久删除</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>时间线</h2>
+  <table class="timeline">
+    <tr><th>时间</th><th>事件</th><th>明细</th></tr>
+    {% for item in timeline %}
+    <tr>
+      <td>{{ item.at }}</td>
+      <td>{{ item.type }}</td>
+      <td>{{ item | tojson }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="3" class="muted">暂无事件记录。</td></tr>
+    {% endfor %}
+  </table>
+  {% if record and record._dir %}
+  <p class="muted">任务目录：{{ record._dir }}</p>
+  {% endif %}
+</section>
+{% endblock %}

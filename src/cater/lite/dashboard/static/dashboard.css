@@ -1,0 +1,123 @@
+/* CATER Lite 看板样式：沿用旧本地管理界面的设计基调（色板/圆角/字体），
+   裁剪为看板所需的组件。 */
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #1f2933;
+  --muted: #64748b;
+  --line: #d8dee6;
+  --accent: #1f5f8b;
+  --ok: #1b7f4b;
+  --warn: #a15c00;
+  --bad: #a4262c;
+  --radius: 8px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+  background: #14324a;
+  color: #fff;
+}
+.topbar a { color: #fff; }
+.brand { font-weight: 700; font-size: 16px; }
+
+main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--muted); font-size: 12px; }
+
+h2 { font-size: 17px; margin: 0 0 12px; }
+h3 { font-size: 14px; margin: 18px 0 8px; }
+.muted { color: var(--muted); font-size: 12px; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin-bottom: 18px;
+}
+
+.flash { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
+.flash.error { background: #fdecea; color: var(--bad); border: 1px solid #f5c6c0; }
+.flash.success { background: #e8f5ec; color: var(--ok); border: 1px solid #bfe3cc; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
+.chip {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+a.chip:hover { border-color: var(--accent); text-decoration: none; }
+
+.filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.filters input[type="text"], .filters input:not([type]), .filters select {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-width: 140px;
+}
+
+button {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+button:hover { opacity: 0.9; }
+button.danger { background: var(--bad); border-color: var(--bad); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); }
+tr.cancelled td, tr.archived td { color: var(--muted); }
+
+.badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  background: #e8eef5;
+  color: var(--ink);
+}
+.badge.ready { background: #e8f5ec; color: var(--ok); }
+.badge.failed, .badge.send_unknown { background: #fdf3e7; color: var(--warn); }
+.badge.cancelled, .badge.partially_cancelled { background: #fdecea; color: var(--bad); }
+.badge.archived { background: #eef0f4; color: var(--muted); }
+.badge.overdue { background: var(--bad); color: #fff; }
+.badge.waiting_reply, .badge.answered { background: #fff6e0; color: var(--warn); }
+
+.ops { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ops form { display: inline; }
+
+.timeline td:first-child { white-space: nowrap; color: var(--muted); font-size: 12px; }
+.timeline td:last-child { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+
+details.danger {
+  margin-top: 16px;
+  border: 1px solid #f5c6c0;
+  border-radius: var(--radius);
+  padding: 12px;
+}
+details.danger summary { cursor: pointer; color: var(--bad); }

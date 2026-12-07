@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <h2>守护状态</h2>
+  {% set hb = status.heartbeat %}
+  {% if hb.state %}
+  <div class="grid">
+    <div>进程：<strong>{{ hb.state }}</strong>（PID {{ hb.pid }}，心跳 {{ hb.beat_at }}）</div>
+    <div>阶段：{{ hb.phase }}，周期 {{ hb.cycles }}，连续错误 {{ hb.consecutive_errors }}</div>
+    <div>日志：{{ hb.log.file }}（按天轮转，保留 {{ hb.log.keep_days }} 天）</div>
+  </div>
+  <table>
+    <tr><th>来源</th><th>接入</th><th>最近扫描</th><th>结果</th></tr>
+    {% for name, source in hb.sources.items() %}
+    <tr>
+      <td>{{ name }}</td>
+      <td>{{ "是" if source.connected else "否" }}</td>
+      <td>{{ source.last_scan_at or "-" }}</td>
+      <td>{{ source.note or source.last_result or "-" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">未找到守护心跳（daemon-heartbeat.json），守护可能未启动。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>资料版本（只读）</h2>
+  {% set ctx = status.context %}
+  {% if ctx.reference %}
+  <div class="grid">
+    <div>HS 参考表：{{ ctx.reference }}</div>
+    <div>版本标识：{{ ctx.reference_version or "未知" }}</div>
+    <div>加载状态：{{ "已加载" if ctx.references_loaded else "未加载/加载失败" }}</div>
+    <div>国家映射：内置国家别名索引（cater.core.references）</div>
+    <div>机型映射：随 HS 参考表（database 机器参考页）</div>
+  </div>
+  {% else %}
+  <p class="muted">尚未记录参考表使用情况（守护带 --reference 扫描后显示）。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>任务计数</h2>
+  <p class="chips">
+    {% for key, label in state_names.items() %}
+      {% if states.get(key) %}
+      <a class="chip {{ key }}" href="/?state={{ key }}">{{ label }} {{ states[key] }}</a>
+      {% endif %}
+    {% endfor %}
+    <span class="chip">队列（子票未开始） {{ states.get("pending", 0) }}</span>
+    <span class="chip">处理中（子票） {{ states.get("processing", 0) }}</span>
+    <span class="chip">待答复（子票） {{ states.get("waiting_reply", 0) }}</span>
+    <a class="chip" href="/?overdue=1">仅看逾期（≥{{ overdue_days }} 天）</a>
+  </p>
+</section>
+
+<section class="panel">
+  <h2>任务列表</h2>
+  <form method="get" class="filters">
+    <input name="q" value="{{ filter_q }}" placeholder="票号 / 主题 / 任务键">
+    <select name="state">
+      <option value="">全部状态</option>
+      {% for key, label in state_names.items() %}
+      <option value="{{ key }}" {{ "selected" if key == filter_state }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="source">
+      <option value="">全部来源</option>
+      {% for key in ["mail", "feishu", "local"] %}
+      <option value="{{ key }}" {{ "selected" if key == filter_source }}>{{ key }}</option>
+      {% endfor %}
+    </select>
+    <label><input type="checkbox" name="overdue" value="1" {{ "checked" if show_overdue }}> 仅逾期</label>
+    <button type="submit">筛选</button>
+    <a href="/">清除</a>
+  </form>
+  <table class="tasks">
+    <tr><th>任务</th><th>来源</th><th>主题/票号</th><th>状态</th><th>说明</th><th>等待</th></tr>
+    {% for record in records %}
+    <tr class="{{ record.state }}">
+      <td><a href="/task/{{ record.name }}">{{ record.name }}</a></td>
+      <td>{{ record.source }}</td>
+      <td>{{ record.subject or record.detail or record.name }}
+        {% if record.children %}
+        <div class="muted">{{ record.children | length }} 子票：
+          {% for child in record.children %}
+          {{ child.ticket or child.workbook or child.name }}{{ "（取消）" if child.state == "cancelled" }}{{ "（归档）" if child.state == "archived" }}{{ "；" if not loop.last }}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </td>
+      <td><span class="badge {{ record.state }}">{{ state_names.get(record.state, record.state) }}</span>
+        {% if record.overdue %}<span class="badge overdue">逾期</span>{% endif %}</td>
+      <td>{{ record.detail }}</td>
+      <td>{% if record.waiting_seconds %}{{ (record.waiting_seconds // 86400) }}天{{ ((record.waiting_seconds % 86400) // 3600) }}小时{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">没有匹配的任务。</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

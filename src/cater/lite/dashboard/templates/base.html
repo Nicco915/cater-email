@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="60">
+  <title>{% block title %}CATER Lite 看板{% endblock %}</title>
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><a href="/">CATER Lite 看板</a></div>
+    <nav><a href="/">任务</a></nav>
+  </header>
+  <main>
+    {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+    {% if message %}<div class="flash success" role="status">{{ message }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>仅绑定本机回环地址 · Lite 守护为唯一执行进程 · {{ now }}</footer>
+</body>
+</html>
