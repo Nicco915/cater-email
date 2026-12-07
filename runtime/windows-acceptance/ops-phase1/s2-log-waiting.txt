@@ -1,0 +1,3 @@
+[2026-12-07T03:23:53+00:00] INFO scan start cycle=7
+[2026-12-07T03:26:59+00:00] INFO scan done cycle=7 rc=1 result=waiting duration=185.9s awaiting business reply: CQLALB261103UHCB
+[2026-12-07T03:26:59+00:00] INFO ticket CQLALB261103UHCB task=om_x100b7e5625c508acb05ad471fb68951 state=waiting_reply question=QDEC5B61999 等待业务答复: INVOICE_DIFFERENCE

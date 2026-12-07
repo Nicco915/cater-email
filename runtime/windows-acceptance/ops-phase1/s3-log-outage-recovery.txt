@@ -1,0 +1,16 @@
+[2026-12-07T03:31:29+00:00] INFO scan start cycle=15
+[2026-12-07T03:31:51+00:00] ERROR scan done cycle=15 rc=1 result=error duration=22.6s network: urllib.error.URLError: <urlopen error [WinError 10065] 套接字操作尝试一个无法连接的主机。>
+[2026-12-07T03:32:21+00:00] INFO scan start cycle=16
+[2026-12-07T03:32:22+00:00] ERROR scan done cycle=16 rc=1 result=error duration=1.1s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:32:52+00:00] INFO scan start cycle=17
+[2026-12-07T03:32:53+00:00] ERROR scan done cycle=17 rc=1 result=error duration=1.1s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:33:23+00:00] INFO scan start cycle=18
+[2026-12-07T03:33:24+00:00] ERROR scan done cycle=18 rc=1 result=error duration=1.0s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:33:54+00:00] INFO scan start cycle=19
+[2026-12-07T03:33:55+00:00] ERROR scan done cycle=19 rc=1 result=error duration=1.0s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:34:25+00:00] INFO scan start cycle=20
+[2026-12-07T03:34:27+00:00] ERROR scan done cycle=20 rc=1 result=error duration=1.1s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:34:57+00:00] INFO scan start cycle=21
+[2026-12-07T03:34:58+00:00] ERROR scan done cycle=21 rc=1 result=error duration=1.0s network: urllib.error.URLError: <urlopen error [Errno 11001] getaddrinfo failed>
+[2026-12-07T03:35:28+00:00] INFO scan start cycle=22
+[2026-12-07T03:35:29+00:00] INFO scan done cycle=22 rc=0 result=ok duration=1.7s processed=0

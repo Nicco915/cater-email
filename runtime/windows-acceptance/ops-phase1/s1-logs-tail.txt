@@ -1,0 +1,16 @@
+﻿日志目录 D:\project\cater\runtime\windows-acceptance\feishu-intake
+可用日志: daemon.log（尚无轮转历史）
+查看 D:\project\cater\runtime\windows-acceptance\feishu-intake\daemon.log
+
+[2026-12-07T03:18:22+00:00] rc=1 stdout='' stderr='\r\n  File "D:\\python\\Lib\\urllib\\request.py", line 1367, in https_open\r\n    return self.do_open(http.client.HTTPSConnection, req,\r\n           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n                        context=self._context)\r\n                        ^^^^^^^^^^^^^^^^^^^^^^\r\n  File "D:\\python\\Lib\\urllib\\request.py", line 1322, in do_open\r\n    raise URLError(err)\r\nurllib.error.URLError: <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1020)>'
+[2026-12-07T03:19:27+00:00] rc=1 stdout='' stderr='so-8859-1")\r\n               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^\r\n  File "D:\\python\\Lib\\socket.py", line 719, in readinto\r\n    return self._sock.recv_into(b)\r\n           ~~~~~~~~~~~~~~~~~~~~^^^\r\n  File "D:\\python\\Lib\\ssl.py", line 1304, in recv_into\r\n    return self.read(nbytes, buffer)\r\n           ~~~~~~~~~^^^^^^^^^^^^^^^^\r\n  File "D:\\python\\Lib\\ssl.py", line 1138, in read\r\n    return self._sslobj.read(len, buffer)\r\n           ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^\r\nTimeoutError: The read operation timed out'
+[2026-12-07T03:20:41+00:00] INFO daemon start pid=8920 since=1796608029 interval=30s log_days=30 root=D:\project\cater\runtime\windows-acceptance\feishu-intake
+[2026-12-07T03:20:41+00:00] INFO scan start cycle=1
+[2026-12-07T03:20:43+00:00] INFO scan done cycle=1 rc=0 result=ok duration=2.1s processed=0
+[2026-12-07T03:20:44+00:00] INFO ticket CQLALB261103KHCB task=om_x100b7e55019724b0b36e2bf073bd6ed state=ready question=- feishu=om_x100b7e552e2820a8c32b54874a61268; mail=飞书来件，无原邮件
+[2026-12-07T03:20:44+00:00] INFO ticket CQLALB261103UHCB-2 task=om_x100b7e55285b38a4cfcb554b7620f92 state=ready question=- feishu=om_x100b7e55c04d44a0de3057423339a2c; mail=飞书来件，无原邮件
+[2026-12-07T03:20:44+00:00] INFO ticket BITOE|CQLDEL261109TZ task=om_x100b7e555eb02090b4f40d7155bfc09 state=ready question=- feishu=om_x100b7e555aa960a8df06bc788f44da0; feishu=om_x100b7e555ab5d0a8de525114b459d5c; mail=飞书来件，无原邮件
+[2026-12-07T03:21:14+00:00] INFO scan start cycle=2
+[2026-12-07T03:21:15+00:00] INFO scan done cycle=2 rc=0 result=ok duration=1.8s processed=0
+[2026-12-07T03:21:45+00:00] INFO scan start cycle=3
+[2026-12-07T03:21:47+00:00] INFO scan done cycle=3 rc=0 result=ok duration=1.8s processed=0
