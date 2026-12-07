@@ -426,3 +426,15 @@ def test_scan_tasks_shows_sending_marker_and_skips_part_dirs(tmp_path):
     assert tasks["mail-def456"]["state"] == "send_unknown"  # 发送中断待核验
     assert "mail-ghi789.part" not in tasks
     assert not any(record["task"] == "mail-ghi789.part" for record in tasks.values())
+
+
+def test_scan_mail_group_shows_supplement_conflict(tmp_path):
+    group = tmp_path / "mail-confl"
+    (group / "subtasks" / "t1").mkdir(parents=True)
+    (group / "group.json").write_text(json.dumps(
+        {"key": "mail-confl", "subject": "两票"}), encoding="utf-8")
+    (group / "supplement-conflict.json").write_text(json.dumps(
+        {"reason": "补件带工作簿附件，但任务组有 2 个子票，无法唯一归属"}), encoding="utf-8")
+    tasks = lite_daemon.scan_tasks(tmp_path)
+    assert tasks["mail-confl"]["state"] == "failed"  # 补件冲突停住并可见
+    assert "补件冲突" in tasks["mail-confl"]["detail"]

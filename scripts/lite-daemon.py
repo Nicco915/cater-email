@@ -221,6 +221,13 @@ def scan_mail_group(entry):
             receipts = {}
     if "mail" in receipts:
         state, detail = "ready", delivery_detail(receipts)
+    elif (entry / "supplement-conflict.json").exists():
+        try:
+            reason = json.loads((entry / "supplement-conflict.json")
+                                .read_text(encoding="utf-8")).get("reason", "")
+        except (OSError, json.JSONDecodeError):
+            reason = ""
+        state, detail = "failed", f"补件冲突待人工处理：{reason}"
     elif "mail_unknown" in receipts or "sending" in receipts:
         marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
         state = "send_unknown"

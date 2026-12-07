@@ -110,12 +110,14 @@ class FakeGroup:
 
 
 def make_eml(subject, *, html="<p>见附件。</p>", text="见附件。", attachments=(),
-             message_id="<m@test>", sender=SENDER):
+             message_id="<m@test>", sender=SENDER, in_reply_to=None):
     message = EmailMessage()
     message["From"] = sender
     message["To"] = MONITOR
     message["Subject"] = subject
     message["Message-ID"] = message_id
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
     message.set_content(text)
     message.add_alternative(html, subtype="html")
     for name, data in attachments:
@@ -787,3 +789,248 @@ def test_mail_without_workbooks_is_not_staged(tmp_path):
     assert not [d for d in root.glob("mail-*") if d.is_dir()]
     state = json.loads((root / "mail-state.json").read_text(encoding="utf-8"))
     assert next(iter(state.values()))["last_uid"] == 1  # 水位照常推进
+
+
+# --- 2B 补件：允许名单用户回复原线程补正文业务表 ------------------------------------
+
+MACHINE_BODY_NO_TABLE = "<html><body><p>整机资料，业务表稍后补。目的国：哈萨克斯坦</p></body></html>"
+
+
+def supplement_html_with_table():
+    """回复正文：新写的业务表在前，引用的原信历史在 blockquote 里。"""
+    original = BODY_1433.read_text(encoding="utf-8")
+    quoted = "<blockquote><p>整机资料，业务表稍后补。</p></blockquote>"
+    if "</body>" in original:
+        return original.replace("</body>", quoted + "</body>")
+    return original + quoted
+
+
+def stage_machine_without_table(mailbox, group, root):
+    cycle(mailbox, group, root)
+    raw = make_eml("哈萨克斯坦 CQLMIT261026M-2 整机", html=MACHINE_BODY_NO_TABLE,
+                   text="整机资料，业务表稍后补。目的国：哈萨克斯坦",
+                   attachments=[(M2_WORKBOOK.name, M2_WORKBOOK.read_bytes())],
+                   message_id="<2b-missing@test>")
+    mailbox.messages.append(raw)
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"  # 正文缺业务表，无法出表
+    return root / results[0]["task"]
+
+
+def test_body_supplement_resumes_same_task_and_replies_once_on_thread(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    group_dir = stage_machine_without_table(mailbox, group, root)
+    original_bytes = (group_dir / "original.eml").read_bytes()
+
+    mailbox.messages.append(make_eml("Re: 哈萨克斯坦 CQLMIT261026M-2 整机",
+                                     html=supplement_html_with_table(),
+                                     message_id="<2b-supplement@test>",
+                                     in_reply_to="<2b-missing@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert root / results[0]["task"] == group_dir  # 关联原任务，不另建
+    assert len([d for d in root.glob("mail-*") if d.is_dir()]) == 1
+    assert (group_dir / "original.eml").read_bytes() == original_bytes  # 原信未替换
+    assert len(mailbox.sent) == 1  # 补齐后仍在原线程回一封
+    assert mailbox.sent[0].in_reply_to == "<2b-missing@test>"
+    assert mailbox.sent[0].recipient == SENDER
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert [entry["status"] for entry in index] == ["applied"]
+    assert index[0]["kind"] == "body"
+    assert len(list((group_dir / "supplements").glob("*.eml"))) == 1  # 补件 MIME 留档
+
+    again = cycle(mailbox, group, root)
+    assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重复
+
+
+def test_same_subject_new_thread_is_not_a_supplement(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋 QM35 配件", message_id="<thread-a@test>",
+                                     attachments=[(QM35.name, QM35.read_bytes())]))
+    results = cycle(mailbox, group, root)
+    first_task = results[0]["task"]
+    mailbox.messages.append(make_eml("目的国：阿联酋 QM35 配件",  # 同主题、无线程头
+                                     message_id="<thread-b@test>",
+                                     attachments=[(QM35.name, QM35.read_bytes())]))
+    cycle(mailbox, group, root)
+    assert len([d for d in root.glob("mail-*") if d.is_dir()]) == 2  # 独立新任务
+    assert not (root / first_task / "supplements.json").exists()  # 原任务未收到补件
+
+
+def test_duplicate_supplement_is_applied_once(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    group_dir = stage_machine_without_table(mailbox, group, root)
+    supplement = make_eml("Re: 哈萨克斯坦 CQLMIT261026M-2 整机",
+                          html=supplement_html_with_table(),
+                          message_id="<dup-supplement@test>",
+                          in_reply_to="<2b-missing@test>")
+    mailbox.messages.append(supplement)
+    mailbox.messages.append(supplement)  # 重扫/重复取件
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready"
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert len(index) == 1  # 按消息身份去重，只应用一次
+    assert len(list((group_dir / "supplements").glob("*.html"))) == 1
+
+
+def test_supplement_from_non_allowlisted_sender_is_ignored(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    group_dir = stage_machine_without_table(mailbox, group, root)
+    mailbox.messages.append(make_eml("Re: 哈萨克斯坦 CQLMIT261026M-2 整机",
+                                     html=supplement_html_with_table(),
+                                     message_id="<evil-supplement@test>",
+                                     sender="stranger@evil.example",
+                                     in_reply_to="<2b-missing@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"  # 任务原地不动
+    assert not (group_dir / "supplements.json").exists()
+    assert len([d for d in root.glob("mail-*") if d.is_dir()]) == 1
+    assert not mailbox.sent
+
+
+def test_multi_subtask_body_supplement_is_shared_and_merges_one_reply(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("两票整机", html="<p>两票整机，业务表稍后补。</p>",
+                                     attachments=[("M2-a.xlsx", M2_WORKBOOK.read_bytes()),
+                                                  ("M2-b.xlsx", M2_WORKBOOK.read_bytes())],
+                                     message_id="<2c-missing@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+    assert group.questions == []  # 缺业务表时配方未匹配，尚未走到目的国询问
+
+    mailbox.messages.append(make_eml("Re: 两票整机", html=supplement_html_with_table(),
+                                     message_id="<2c-supplement@test>",
+                                     in_reply_to="<2c-missing@test>"))
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"
+    assert len(group.questions) == 2  # 正文补件全组共享，两票各自问目的国
+
+    group.reply(f"{group.questions[0][0]} KAZ 哈萨克斯坦")
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "waiting_input"  # 一票未答复，不合并发送
+    assert not mailbox.sent
+
+    group.reply(f"{group.questions[1][0]} KAZ 哈萨克斯坦")
+    results = cycle(mailbox, group, root)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1  # 全部齐备后原线程仍只回一封
+    assert len(mailbox.sent[0].attachments) == 4
+    group_dir = root / results[0]["task"]
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert index[0]["kind"] == "body" and index[0]["subtask"] is None
+
+
+def ticket_needs_extra(sources, output, complete, **kwargs):
+    names = {Path(source).name for source in sources}
+    if "extra.xlsx" in names:
+        return ready_ticket(sources, output, complete, **kwargs)
+    return {"status": "waiting_input", "artifacts": [],
+            "issues": [{"code": "MISSING_MATERIAL", "message": "缺补充工作簿"}]}
+
+
+def test_attachment_supplement_attributed_to_single_subtask(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("缺件票", message_id="<att-orig@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["MISSING_MATERIAL"]
+    group_dir = root / results[0]["task"]
+    assert (group_dir / "subtasks" / "t1" / "blocked.json").exists()  # 已停住
+
+    mailbox.messages.append(make_eml("Re: 缺件票", message_id="<att-supplement@test>",
+                                     in_reply_to="<att-orig@test>",
+                                     attachments=[("extra.xlsx", b"extra-data")]))
+    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    assert results[0]["status"] == "ready", results
+    assert len(mailbox.sent) == 1
+    assert not (group_dir / "subtasks" / "t1" / "blocked.json").exists()  # 同目录恢复
+    assert (group_dir / "attachments" / "t.xlsx").read_bytes() == b"data"  # 原件未动
+    assert not (group_dir / "attachments" / "extra.xlsx").exists()  # 补件不混入原件
+    assert (group_dir / "supplements" / "extra.xlsx").read_bytes() == b"extra-data"
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert index[0]["kind"] == "attachments" and index[0]["subtask"] == "t1"
+
+
+def test_attachment_supplement_ambiguous_subtasks_halts_group(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("两票缺件", message_id="<multi-att@test>",
+                                     attachments=[("a.xlsx", b"a"), ("b.xlsx", b"b")]))
+    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    assert results[0]["status"] == "waiting_input"
+
+    mailbox.messages.append(make_eml("Re: 两票缺件", message_id="<multi-att-supplement@test>",
+                                     in_reply_to="<multi-att@test>",
+                                     attachments=[("extra.xlsx", b"x")]))
+    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SUPPLEMENT_CONFLICT"]
+    group_dir = root / results[0]["task"]
+    conflict = json.loads((group_dir / "supplement-conflict.json").read_text(encoding="utf-8"))
+    assert "无法唯一归属" in conflict["reason"]
+    assert not mailbox.sent  # 停住，不发送
+    assert not (group_dir / "supplements").exists()  # 冲突补件不落任务内容
+
+
+def test_attachment_supplement_overwriting_original_halts_group(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("缺件票", message_id="<clash-orig@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+
+    mailbox.messages.append(make_eml("Re: 缺件票", message_id="<clash-supplement@test>",
+                                     in_reply_to="<clash-orig@test>",
+                                     attachments=[("t.xlsx", b"other")]))
+    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SUPPLEMENT_CONFLICT"]
+    conflict = json.loads((group_dir / "supplement-conflict.json").read_text(encoding="utf-8"))
+    assert "拒绝覆盖" in conflict["reason"]
+    assert (group_dir / "attachments" / "t.xlsx").read_bytes() == b"data"  # 原件未被覆盖
+
+
+def test_late_supplement_never_reopens_completed_or_send_pending(tmp_path):
+    mailbox, group, root = deliver_setup(tmp_path)
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    mailbox.messages.append(make_eml("Re: 目的国：阿联酋", message_id="<late@test>",
+                                     in_reply_to="<smtp@test>"))
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 1  # 已完成任务不重开不重发
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert index[0]["status"] == "ignored_completed"
+    assert not (group_dir / "supplements").exists()
+
+    mailbox2, group2, root2 = deliver_setup(tmp_path / "second")
+    mailbox2.fail_next_send = SendUnknownError("提交后连接中断")
+    results = cycle(mailbox2, group2, root2, run_ticket=ready_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    mailbox2.messages.append(make_eml("Re: 目的国：阿联酋", message_id="<late2@test>",
+                                      in_reply_to="<smtp@test>"))
+    results = cycle(mailbox2, group2, root2, run_ticket=ready_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    assert mailbox2.send_attempts == 1  # 发送未知任务不被补件隐式重发
+    index = json.loads(next(root2.glob("mail-*/supplements.json"))
+                       .read_text(encoding="utf-8"))
+    assert index[0]["status"] == "ignored_send_pending"

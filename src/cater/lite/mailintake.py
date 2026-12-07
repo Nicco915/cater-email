@@ -14,18 +14,30 @@ recoverable sending marker: an uncertain or interrupted SMTP result is
 checked against the Sent folder, and never resent automatically — Sent may
 not record this configuration's mail, so resending needs an explicit
 resend.ok placed in the group directory.
+
+A reply on a staged thread (In-Reply-To/References naming the group's
+original Message-ID, from an allowlisted sender) is a supplement, never a
+new task: its new body content or clearly attributable attachments are
+stored under supplements/ next to the original MIME, unfinished subtasks
+resume in place, and delivery still happens once on the original thread.
+Completed or send-pending groups are never reopened by late supplements;
+supplements that cannot be attributed to exactly one group or that would
+overwrite originals are recorded and halt the affected groups. This inbound
+path is unrelated to the outbound resend.ok authorization file.
 """
 import hashlib
 import json
 import re
 import shutil
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 from bs4 import BeautifulSoup
 
 from cater.app.errors import MailTransportError, SendRejectedError, SendUnknownError
 from cater.app.mail.message import parse_mail
+from cater.app.supplement import _QUOTE_BOUNDARIES, strip_quoted
 
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
@@ -65,6 +77,184 @@ def _body_text(parsed):
     return ""
 
 
+# --- 原线程补件 -----------------------------------------------------------------
+
+_QUOTE_CLASS = re.compile(r"quote", re.I)
+
+
+def _cut_from(element):
+    """Remove element and everything after it in document order."""
+    node = element
+    while node.parent is not None and node.parent.name != "[document]":
+        for sibling in list(node.next_siblings):
+            sibling.extract()
+        node = node.parent
+    element.extract()
+
+
+def _clean_supplement_html(html):
+    """Reply HTML minus quoted history: only newly written content counts, so
+    an old quoted table or destination can never be applied again."""
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup.find_all("blockquote"):
+        tag.decompose()
+    for tag in soup.find_all(attrs={"class": _QUOTE_CLASS}):
+        tag.decompose()
+    for element in soup.find_all(string=True):
+        if element.find_parent("table"):
+            continue  # 业务表单元格里的字样不算引用边界
+        text = element.strip()
+        if text and any(pattern.match(text) for pattern in _QUOTE_BOUNDARIES):
+            _cut_from(element.parent)
+            break
+    return str(soup)
+
+
+def _supplement_html(parsed):
+    if parsed.html_body.strip():
+        return _clean_supplement_html(parsed.html_body)
+    text = strip_quoted(parsed.text_body)
+    lines = "".join(f"<p>{escape(line)}</p>" for line in text.splitlines() if line.strip())
+    return f"<html><body>{lines}</body></html>"
+
+
+def _supplement_index(group_dir):
+    return _read_json(Path(group_dir) / "supplements.json", [])
+
+
+def _record_supplement(group_dir, entry):
+    index = _supplement_index(group_dir)
+    index.append(entry)
+    _write_json(Path(group_dir) / "supplements.json", index)
+
+
+def _halt_supplement(group_dir, base, reason):
+    """Record an unresolvable supplement and stop the group's processing."""
+    _record_supplement(group_dir, {**base, "status": "conflict", "note": reason})
+    _write_json(Path(group_dir) / "supplement-conflict.json",
+                {"reason": reason, "supplement_message_id": base["message_id"],
+                 "at": _utc_now()})
+
+
+def _unfreeze(group_dir, subtask_names):
+    for name in subtask_names:
+        (Path(group_dir) / "subtasks" / name / "blocked.json").unlink(missing_ok=True)
+
+
+def _apply_supplement(group_dir, parsed, raw, base):
+    """Attach a reply's new content to the unfinished group. The original
+    MIME and attachments are never replaced; unfinished subtasks resume in
+    place and still merge into the single original-thread reply."""
+    subtasks = sorted(path.name for path in (group_dir / "subtasks").glob("t*"))
+    unfinished = [name for name in subtasks
+                  if not (group_dir / "subtasks" / name / "done.json").exists()]
+    if not unfinished:
+        _record_supplement(group_dir, {**base, "status": "ignored_no_pending",
+                                       "note": "全部子票已出表，补件无需应用"})
+        return
+    workbook_parts = [a for a in parsed.attachments
+                      if a.filename.lower().endswith(WORKBOOK_SUFFIXES)]
+    skey = "s" + hashlib.sha256(base["message_id"].encode("utf-8")).hexdigest()[:12]
+    directory = group_dir / "supplements"
+    if workbook_parts:
+        existing = {path.name for path in (group_dir / "attachments").iterdir()}
+        existing |= {name for entry in _supplement_index(group_dir)
+                     for name in entry.get("files", [])}
+        if len(subtasks) != 1:
+            _halt_supplement(group_dir, base,
+                             f"补件带工作簿附件，但任务组有 {len(subtasks)} 个子票，"
+                             "无法唯一归属，待人工处理")
+            return
+        clash = sorted({a.filename for a in workbook_parts} & existing)
+        if clash:
+            _halt_supplement(group_dir, base,
+                             f"补件附件与原件同名，拒绝覆盖：{', '.join(clash)}")
+            return
+        directory.mkdir(exist_ok=True)
+        (directory / f"{skey}.eml").write_bytes(raw)  # 补件原始 MIME 留档
+        files = []
+        for attachment in workbook_parts:
+            (directory / attachment.filename).write_bytes(attachment.data)
+            files.append(attachment.filename)
+        _record_supplement(group_dir, {**base, "status": "applied", "kind": "attachments",
+                                       "subtask": subtasks[0], "files": files,
+                                       "eml": f"{skey}.eml"})
+        _unfreeze(group_dir, [subtasks[0]])
+        return
+    # 无附件的正文补件：与原始正文一致全组共享，只取新写内容（引用历史已剔除）
+    directory.mkdir(exist_ok=True)
+    (directory / f"{skey}.eml").write_bytes(raw)
+    (directory / f"{skey}.html").write_text(_supplement_html(parsed), encoding="utf-8")
+    _record_supplement(group_dir, {**base, "status": "applied", "kind": "body",
+                                   "subtask": None, "files": [f"{skey}.html"],
+                                   "eml": f"{skey}.eml"})
+    _unfreeze(group_dir, unfinished)
+
+
+def route_supplement(root, parsed, raw):
+    """Route a thread reply to its existing task group; True when referenced.
+
+    Association follows the app router's rule: In-Reply-To/References must
+    name a staged group's original Message-ID — a matching subject alone
+    never associates. Completed or send-pending groups only record the late
+    supplement; ambiguity or overwrite attempts halt the affected groups.
+    """
+    ids = {item.strip().strip("<>") for item in
+           [*(parsed.in_reply_to or []), *(parsed.references or [])] if item.strip()}
+    if not ids:
+        return False
+    referenced = []
+    for group_dir in sorted(Path(root).glob("mail-*")):
+        if not group_dir.is_dir() or group_dir.suffix == ".part":
+            continue
+        group = _read_json(group_dir / "group.json", {})
+        if (group.get("message_id") or "") in ids:
+            referenced.append(group_dir)
+    if not referenced:
+        return False
+    identity = parsed.message_id or hashlib.sha256(raw).hexdigest()
+    base = {"message_id": identity, "from": parsed.sender, "subject": parsed.subject,
+            "received_at": _utc_now()}
+    open_dirs = []
+    for group_dir in referenced:
+        if any(entry.get("message_id") == identity
+               for entry in _supplement_index(group_dir)):
+            continue  # 重复补件按消息身份去重
+        receipts = _read_json(group_dir / "delivery.json", {})
+        if "mail" in receipts:
+            _record_supplement(group_dir, {**base, "status": "ignored_completed",
+                                           "note": "任务已完成回执，晚到补件不重开"})
+        elif "sending" in receipts or "mail_unknown" in receipts:
+            _record_supplement(group_dir, {**base, "status": "ignored_send_pending",
+                                           "note": "投递状态待核验，补件不重开"})
+        else:
+            open_dirs.append(group_dir)
+    if len(open_dirs) > 1:
+        for group_dir in open_dirs:
+            _halt_supplement(group_dir, base,
+                             "补件同时引用多个未完成任务组，无法唯一关联，待人工处理")
+    elif open_dirs:
+        _apply_supplement(open_dirs[0], parsed, raw, base)
+    return True
+
+
+def supplement_sources(group_dir, subtask_name):
+    """Applied supplement files feeding one subtask. Body supplements are
+    group-shared like the original body; attachment supplements stay with
+    their attributed subtask only."""
+    group_dir = Path(group_dir)
+    directory = group_dir / "supplements"
+    if not directory.is_dir():
+        return []
+    sources = []
+    for entry in _supplement_index(group_dir):
+        if entry.get("status") != "applied" or entry.get("subtask") not in (None, subtask_name):
+            continue
+        sources += [directory / name for name in entry.get("files", [])
+                    if (directory / name).exists()]
+    return sorted(sources)
+
+
 def stage_message(raw, root, config):
     """Persist one accepted message as a task group; return its directory.
 
@@ -85,6 +275,8 @@ def stage_message(raw, root, config):
         return None
     if not config.allowlist.contains(sender):
         return None
+    if route_supplement(root, parsed, raw.raw):
+        return None  # 原线程补件并入既有任务组，不替换原信也不另建任务
     identity = parsed.message_id or hashlib.sha256(raw.raw).hexdigest()
     key = "mail-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
     group_dir = Path(root) / key
@@ -254,6 +446,14 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
     group_dir = Path(group_dir)
     group = _read_json(group_dir / "group.json", {})
     key = group.get("key", group_dir.name)
+    conflict = _read_json(group_dir / "supplement-conflict.json", None)
+    if conflict:
+        return {"status": "waiting_input", "task": key, "business_identity": key,
+                "tickets": [],
+                "issues": [{"code": "SUPPLEMENT_CONFLICT",
+                            "message": f"补件待人工处理：{conflict.get('reason', '')}"}],
+                "artifacts": [],
+                "delivery": _read_json(group_dir / "delivery.json", {}) or None}
     body_html = group_dir / "body.html"
     has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
 
@@ -270,7 +470,8 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
                 output = subtask / "output"
                 subtask_meta = _read_json(subtask / "subtask.json", {})
                 workbook = group_dir / "attachments" / subtask_meta["workbook"]
-                sources = [workbook] + ([body_html] if has_body else [])
+                sources = ([workbook] + ([body_html] if has_body else [])
+                           + supplement_sources(group_dir, subtask.name))
                 try:
                     result = run_ticket(
                         sources, output, complete, references=references,
