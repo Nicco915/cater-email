@@ -91,11 +91,17 @@ class FakeGroup:
 
     def __init__(self):
         self.questions = []   # (question_id, message_id, text)
+        self.notices = []     # 投递完成等状态通知：(request_id, message_id, text)
         self.replies = []
 
     def send(self, kind, content, *, request_id=None):
+        text = content.get("text", "")
+        if "邮件已发送" in text:
+            message_id = f"om_n{len(self.notices) + 1}"
+            self.notices.append((request_id, message_id, text))
+            return message_id
         message_id = f"om_q{len(self.questions) + 1}"
-        self.questions.append((request_id, message_id, content.get("text", "")))
+        self.questions.append((request_id, message_id, text))
         return message_id
 
     def history(self, start_time):
@@ -331,8 +337,11 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     assert subtask["destination"]["alpha3"] == "KAZ"
     assert subtask["destination"]["evidence"]  # 目的国来源可审计
     assert subtask["destination_conflict"] is None
+    assert len(group.notices) == 1  # 邮件送达后在群里提示一次
+    assert "邮件已发送" in group.notices[0][2] and "2 个出表文件" in group.notices[0][2]
     again = cycle(mailbox, group, root)
     assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重发
+    assert len(group.notices) == 1  # 重扫不重复提示
 
 
 def test_2a_subject_only_destination_needs_feishu_confirmation(tmp_path):

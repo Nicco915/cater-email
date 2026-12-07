@@ -342,13 +342,40 @@ def stage_message(raw, root, config):
     return group_dir
 
 
-def send_merged_reply(group_dir, group, config, gateway, *, from_address):
+def _sent_notice(group, group_dir):
+    tickets, attachments = [], 0
+    for subtask in sorted((Path(group_dir) / "subtasks").glob("t*")):
+        result = _read_json(subtask / "done.json", {})
+        if result.get("business_identity"):
+            tickets.append(str(result["business_identity"]))
+        attachments += len(result.get("artifacts", []))
+    label = "、".join(tickets) or str(group.get("key", Path(group_dir).name))
+    return f"【{label}】邮件已发送：已在原邮件线程回复，附 {attachments} 个出表文件。"
+
+
+def _notify_sent(group_dir, group, receipts, receipts_path, client):
+    """One text notice in the group after the mail reply is confirmed sent.
+    Files still go only on the original thread; rescans reuse the receipt."""
+    if client is None or "mail" not in receipts or "notice" in receipts:
+        return
+    try:
+        message_id = client.send(
+            "text", {"text": _sent_notice(group, group_dir)},
+            request_id=f"sent-{group.get('key', Path(group_dir).name)}")
+    except Exception:  # noqa: BLE001 — 通知失败不推翻已完成的投递，下轮重试
+        return
+    receipts["notice"] = {"message_id": message_id, "at": _utc_now()}
+    _write_json(receipts_path, receipts)
+
+
+def send_merged_reply(group_dir, group, config, gateway, *, from_address, client=None):
     """Send the single merged original-thread reply once every subtask is
     ready. Returns an issue dict when delivery cannot complete this cycle."""
     group_dir = Path(group_dir)
     receipts_path = group_dir / "delivery.json"
     receipts = _read_json(receipts_path, {})
     if "mail" in receipts:
+        _notify_sent(group_dir, group, receipts, receipts_path, client)
         return None
 
     subtasks = sorted((group_dir / "subtasks").glob("t*"))
@@ -391,6 +418,7 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address):
             receipts["mail"] = {"message_id": reply.message_id, "accepted_at": None,
                                 "recovered": "sent-folder"}
             _write_json(receipts_path, receipts)
+            _notify_sent(group_dir, group, receipts, receipts_path, client)
             return None
         marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
         if not (group_dir / "resend.ok").exists():
@@ -434,6 +462,7 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address):
     (group_dir / "resend.ok").unlink(missing_ok=True)  # 授权通常已在发送前消耗，此处兜底
     receipts["mail"] = {"message_id": reply.message_id, "accepted_at": receipt.accepted_at}
     _write_json(receipts_path, receipts)
+    _notify_sent(group_dir, group, receipts, receipts_path, client)
     return None
 
 
@@ -507,7 +536,7 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
     delivery_issue = None
     if all_ready:
         delivery_issue = send_merged_reply(group_dir, group, config, gateway,
-                                           from_address=from_address)
+                                           from_address=from_address, client=client)
         if delivery_issue:
             issues.append(delivery_issue)
     receipts = _read_json(group_dir / "delivery.json", {})
