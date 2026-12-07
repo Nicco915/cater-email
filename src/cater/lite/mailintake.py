@@ -184,6 +184,8 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address):
     # 已发出但结果不确定（含崩溃在发送中）：先查已发送文件夹。
     # 查不到不代表未送达——本配置的 SMTP 未必存 Sent——保持未知，
     # 只有人工核验后放置 resend.ok 才用同一 Message-ID 补发，禁止自动重复。
+    # 未知标记一直保留到补发成功，中途任何中断都仍按未知安全停住。
+    resend_authorized = False
     if "sending" in receipts or "mail_unknown" in receipts:
         try:
             found = gateway.find_sent(config.mail.account, config.mail.sent_folder,
@@ -199,25 +201,26 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address):
             _write_json(receipts_path, receipts)
             return None
         marker = receipts.get("mail_unknown") or receipts.get("sending") or {}
-        if marker.get("message_id") != reply.message_id:
-            receipts.pop("sending", None)
-            receipts.pop("mail_unknown", None)  # 邮件已重建，旧标记失效，按新信重发
-            _write_json(receipts_path, receipts)
-        elif not (group_dir / "resend.ok").exists():
+        if not (group_dir / "resend.ok").exists():
+            if marker.get("message_id") != reply.message_id:
+                return {"code": "SEND_UNKNOWN",
+                        "message": "未知状态标记与当前回复的 Message-ID 不一致，保持待人工核验，"
+                                   "不当作新信自动发送；人工确认后可放置 resend.ok 授权发送当前回复"}
             return {"code": "SEND_UNKNOWN",
                     "message": "SMTP 结果不确定且已发送文件夹查不到该信；已发送不代表未送达，"
                                "请人工核验收件箱，确认未送达后在任务组目录放置 resend.ok 再补发"}
-        else:
-            receipts.pop("sending", None)
-            receipts.pop("mail_unknown", None)
-            receipts["resend"] = {"message_id": reply.message_id, "authorized_at": _utc_now()}
-            _write_json(receipts_path, receipts)
+        resend_authorized = True
 
     # 自动发送必须过授权开关：仅发现 test.local.toml 不代表可以真发
     if not config.sending.live_allowed(config.allowlist):
         return {"code": "SEND_DISABLED",
                 "message": "配置未授权真实发送（需 sending.enabled=true、dry_run=false "
                            "且允许名单为 test/production 模式），出表已就绪、暂不发送"}
+
+    if resend_authorized:
+        # 一次性消耗人工授权：在 SMTP 调用前消耗，本次补发再中断也不会自动重发
+        (group_dir / "resend.ok").unlink()
+        receipts["resend"] = {"message_id": reply.message_id, "authorized_at": _utc_now()}
 
     # SMTP 调用前落可恢复标记：崩溃在发送中下一轮按 unknown 恢复
     receipts["sending"] = {"message_id": reply.message_id, "at": _utc_now()}
@@ -232,11 +235,11 @@ def send_merged_reply(group_dir, group, config, gateway, *, from_address):
         return {"code": "SEND_UNKNOWN", "message": f"SMTP 投递状态不确定：{exc}"}
     except (SendRejectedError, MailTransportError) as exc:
         receipts.pop("sending", None)
-        _write_json(receipts_path, receipts)  # 确定未送达，清标记下轮可重试
+        _write_json(receipts_path, receipts)  # 确定未送达；旧未知标记仍在，保守待人工核验
         return {"code": "SEND_FAILED", "message": f"{type(exc).__name__}: {exc}"}
     receipts.pop("sending", None)
     receipts.pop("mail_unknown", None)
-    (group_dir / "resend.ok").unlink(missing_ok=True)  # 补发授权一次性使用
+    (group_dir / "resend.ok").unlink(missing_ok=True)  # 授权通常已在发送前消耗，此处兜底
     receipts["mail"] = {"message_id": reply.message_id, "accepted_at": receipt.accepted_at}
     _write_json(receipts_path, receipts)
     return None

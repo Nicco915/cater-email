@@ -447,6 +447,69 @@ def test_send_unknown_never_auto_resends_and_needs_explicit_resend_ok(tmp_path):
     assert not (group_dir / "resend.ok").exists()  # 授权一次性使用
 
 
+def test_resend_ok_consumed_before_smtp_even_when_resend_is_unknown(tmp_path):
+    """人工授权补发再次 unknown：授权已在 SMTP 调用前消耗，重扫不再自动发。"""
+    mailbox, group, root = deliver_setup(tmp_path)
+    mailbox.fail_next_send = SendUnknownError("提交后连接中断")
+    cycle(mailbox, group, root, run_ticket=ready_ticket)
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    (group_dir / "resend.ok").write_text("人工确认未送达，授权补发", encoding="utf-8")
+    mailbox.fail_next_send = SendUnknownError("补发提交后连接又中断")
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    assert mailbox.send_attempts == 2
+    assert not (group_dir / "resend.ok").exists()  # SMTP 调用前已消耗
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    assert mailbox.send_attempts == 2  # 重扫不再调用 send
+
+
+def test_resend_ok_survives_disabled_sending_until_authorized(tmp_path):
+    """发送开关未开时不消耗 resend.ok：授权保留到真正允许发送的那一轮。"""
+    mailbox, group, root = deliver_setup(tmp_path)
+    mailbox.fail_next_send = SendUnknownError("提交后连接中断")
+    cycle(mailbox, group, root, run_ticket=ready_ticket)
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    (group_dir / "resend.ok").write_text("人工确认未送达，授权补发", encoding="utf-8")
+
+    offline = config(sending=SendingConfig())  # dry_run=True, enabled=False
+    results = cycle(mailbox, group, root, cfg=offline, run_ticket=ready_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_DISABLED"]
+    assert (group_dir / "resend.ok").exists()  # 未消耗
+    assert mailbox.send_attempts == 1
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)  # 授权开启后补发
+    assert results[0]["status"] == "ready"
+    assert mailbox.send_attempts == 2
+    assert not (group_dir / "resend.ok").exists()
+
+
+def test_unknown_marker_mismatch_stays_pending_instead_of_sending_as_new(tmp_path):
+    """已保存未知标记与当前 Message-ID 不同：保守待人工核验，不当新信自动发。"""
+    mailbox, group, root = deliver_setup(tmp_path)
+    mailbox.fail_next_send = SendUnknownError("提交后连接中断")
+    cycle(mailbox, group, root, run_ticket=ready_ticket)
+    receipts_path = next(root.glob("mail-*/delivery.json"))
+    receipts = json.loads(receipts_path.read_text(encoding="utf-8"))
+    receipts["mail_unknown"]["message_id"] = "<other@cater.local>"
+    receipts_path.write_text(json.dumps(receipts, ensure_ascii=False), encoding="utf-8")
+
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "waiting_input"
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_UNKNOWN"]
+    assert "不一致" in results[0]["issues"][0]["message"]
+    assert mailbox.send_attempts == 1  # 未自动发送
+
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    (group_dir / "resend.ok").write_text("人工确认，授权发送当前回复", encoding="utf-8")
+    results = cycle(mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"  # 显式授权后仍可推进
+    assert mailbox.send_attempts == 2
+
+
 def test_crash_after_smtp_accept_recovers_from_sent_folder(tmp_path):
     """SMTP 已接受、回执落盘前崩溃：凭 sending 标记查 Sent 恢复，不重发。"""
     mailbox, group, root = deliver_setup(tmp_path)
