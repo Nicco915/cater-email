@@ -251,8 +251,18 @@ def test_reply_quoting_any_outstanding_question_resumes_the_ticket(tmp_path):
     found = ask_business_question(group, journal, "第三问法", context="a.xlsx")
     assert found["answer"] == "坦桑尼亚"
     assert len(group.questions) == 0  # 等答复期间没有新发问题
-    assert ask_business_question(group, journal, "第四问法",
+    # 同一未决疑问的遗留问法共享答复；原文重问直接复用旧答复
+    assert ask_business_question(group, journal, "新问法",
                                  context="a.xlsx")["answer"] == "坦桑尼亚"
+    assert len(group.questions) == 0
+    # 答复后换措辞再问是新一轮澄清：新编号、关联上一轮，不复用旧答复
+    assert ask_business_question(group, journal, "请补充目的国三字码",
+                                 context="a.xlsx") is None
+    assert len(group.questions) == 1
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    clarification = state["entries"][-1]
+    assert clarification["previous"] == "QNEW000000"
+    assert clarification["question"] == "请补充目的国三字码"
 
 
 def test_confirm_difference_timeout_zero_is_nonblocking(tmp_path):

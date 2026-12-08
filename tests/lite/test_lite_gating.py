@@ -1,0 +1,452 @@
+"""D2/D3: question identity, clarification rounds, corrections, gating and
+the incremental group collector.
+
+Fully synthetic doubles (scripted Feishu group and mailbox, tiny openpyxl
+workbooks). No network, Feishu, SMTP or business originals.
+"""
+import json
+import sys
+from email.message import EmailMessage
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cater.app.config import AllowlistConfig, MailConfig, SendingConfig
+from cater.app.mail.gateway import RawMessage, ScanResult
+from cater.lite.cli import run_local
+from cater.lite.feishu import (AwaitingAnswer, apply_replies, ask_business_question,
+                               consume_corrections, distribute_replies, poll_group,
+                               ticket_ask)
+from cater.lite.mailintake import run_cycle
+from cater.lite.wakeup import parked_result, ticket_wakeup
+
+MONITOR = "monitor@test.example"
+SENDER = "junjie@test.example"
+
+
+class FakeGroup:
+    """Feishu test-group double with create_time-ordered history."""
+
+    chat_id = "oc_test"
+
+    def __init__(self):
+        self.questions = []   # (request_id, message_id, text)
+        self.replies = []     # user text replies, oldest first
+        self.clock = 1_700_000_000
+
+    def send(self, kind, content, *, request_id=None):
+        self.clock += 10
+        message_id = f"om_q{len(self.questions) + 1}"
+        self.questions.append((request_id, message_id, content.get("text", "")))
+        return message_id
+
+    def history(self, start_time):
+        bot = [dict(chat_id=self.chat_id, msg_type="text", deleted=False,
+                    message_id=mid, create_time=str(self.clock * 1000),
+                    sender={"sender_type": "app"}, mentions=[],
+                    body={"content": json.dumps({"text": text})})
+               for _, mid, text in self.questions]
+        return iter(sorted(bot + list(self.replies),
+                           key=lambda m: int(m.get("create_time", "0"))))
+
+    def reply(self, text, *, parent_id=None, create_time=None):
+        self.clock += 10
+        when = create_time if create_time is not None else self.clock
+        self.replies.append(dict(
+            chat_id=self.chat_id, msg_type="text", deleted=False,
+            message_id=f"om_r{len(self.replies) + 1}", parent_id=parent_id,
+            create_time=str(when * 1000),
+            sender={"sender_type": "user", "id": "ou_business"}, mentions=[],
+            body={"content": json.dumps({"text": text}, ensure_ascii=False)}))
+
+
+class FakeMailbox:
+    def __init__(self):
+        self.messages = []
+        self.uid_validity = 1
+        self.sent = []
+
+    def scan(self, account, folder, *, last_uid, uid_validity, include_history=False):
+        if last_uid is None and not include_history:
+            return ScanResult(messages=[], uid_validity=self.uid_validity,
+                              last_uid=len(self.messages), first_scan=True)
+        start = 1 if (last_uid is None or uid_validity != self.uid_validity) else last_uid + 1
+        found = [RawMessage(account=account, folder=folder, uid_validity=self.uid_validity,
+                            uid=uid, raw=raw, size=len(raw))
+                 for uid, raw in enumerate(self.messages, 1) if uid >= start]
+        return ScanResult(messages=found, uid_validity=self.uid_validity,
+                          last_uid=len(self.messages))
+
+    def send(self, message, *, from_address):
+        self.sent.append(message)
+        return SimpleNamespace(accepted_at="2026-12-08T00:00:00+00:00")
+
+    def find_sent(self, account, sent_folder, message_id):
+        return any(item.message_id == message_id for item in self.sent)
+
+
+def config():
+    return SimpleNamespace(
+        mail=MailConfig(account=MONITOR, imap_host="imap.test", smtp_host="smtp.test",
+                        sent_folder="Sent"),
+        allowlist=AllowlistConfig(mode="test", test=(SENDER,)),
+        sending=SendingConfig(enabled=True, dry_run=False))
+
+
+def make_eml(subject, *, attachments=(), message_id="<m@test>", sender=SENDER,
+             in_reply_to=None):
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = MONITOR
+    message["Subject"] = subject
+    message["Message-ID"] = message_id
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
+    message.set_content("见附件。")
+    for name, data in attachments:
+        message.add_attachment(data, maintype="application",
+                               subtype="octet-stream", filename=name)
+    return message.as_bytes()
+
+
+def make_workbook(path, label="合成票"):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active["A1"] = label
+    book.save(path)
+    return path
+
+
+def read_journal(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+# --- 澄清轮次（刚果用例） ---------------------------------------------------------
+
+
+def test_clarification_after_answer_gets_new_linked_question(tmp_path):
+    """「刚果」之后模型追问三字码：只新增一条带新编号、关联上一轮的澄清。"""
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    ask = ticket_ask(group, journal, "a.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask("请确认本票目的国。")
+    group.reply(f"{group.questions[0][0]} 刚果")
+    assert ask("请确认本票目的国。") == "刚果"  # 原文重问复用原编号答复
+
+    with pytest.raises(AwaitingAnswer):
+        ask("刚果（布）COG 还是刚果（金）COD？请回复三字代码。")
+    assert len(group.questions) == 2  # 只新增一条澄清
+    state = read_journal(journal)
+    first, second = state["entries"]
+    assert second["previous"] == first["question_id"]
+    assert second["round"] == first.get("round", 1) + 1
+    assert first["answer"]["answer"] == "刚果" and not first["answer"].get("shared")
+    assert first["answer"]["answerer"] == "ou_business"  # 答复人留档
+    assert second["question_id"] in group.questions[1][2]
+
+    group.reply("COG", parent_id=group.questions[1][1])  # 引用澄清答复
+    assert ask("刚果（布）COG 还是刚果（金）COD？请回复三字代码。") == "COG"
+    assert len(group.questions) == 2  # 没有更多新发问题
+
+
+def test_repeated_same_answer_mutes_and_correction_wakes(tmp_path):
+    """反复收到同样不完整的答复：停止群内提醒，看板保留问题；明确更正后唤醒。"""
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    ask = ticket_ask(group, journal, "a.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask("目的国三字码？")
+    group.reply("刚果", parent_id=group.questions[0][1])
+    assert ask("目的国三字码？") == "刚果"
+
+    with pytest.raises(AwaitingAnswer):  # 模型不满意，澄清一轮
+        ask("请直接回复 COG 或 COD。")
+    assert len(group.questions) == 2
+    group.reply("刚果", parent_id=group.questions[1][1])  # 又答同样内容
+    assert ask("请直接回复 COG 或 COD。") == "刚果"  # 原文重问仍给答复，但已定格
+    state = read_journal(journal)
+    assert state["entries"][1].get("muted") is True  # 重复答复已定格
+    with pytest.raises(AwaitingAnswer):
+        ask("请明确答复 COG 或 COD，谢谢。")
+    assert len(group.questions) == 2  # 停止群内重复提醒
+
+    # 更正：引用已答复的问题，保留旧答复，唤醒重验
+    group.reply("更正 COD 刚果（金）", parent_id=group.questions[1][1])
+    assert ask("请直接回复 COG 或 COD。") == "COD 刚果（金）"
+    state = read_journal(journal)
+    entry = state["entries"][1]
+    assert entry["answer"]["answer"] == "刚果"  # 旧答复保留
+    assert entry["corrections"][0]["answer"] == "COD 刚果（金）"
+    assert entry["correction_pending"] is True
+    assert consume_corrections(journal) is True  # 消费后重新核验
+    assert consume_corrections(journal) is False
+
+
+def test_muted_question_relief_answer_wakes_without_correction_prefix(tmp_path):
+    """定格问题收到不同内容的新答复：按有效答复解围，自动从原对话继续。"""
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    ask = ticket_ask(group, journal, "a.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask("目的国三字码？")
+    group.reply("刚果", parent_id=group.questions[0][1])
+    assert ask("目的国三字码？") == "刚果"
+    with pytest.raises(AwaitingAnswer):
+        ask("请直接回复 COG 或 COD。")
+    group.reply("刚果", parent_id=group.questions[1][1])  # 同样内容：定格
+    assert ask("请直接回复 COG 或 COD。") == "刚果"
+    with pytest.raises(AwaitingAnswer):
+        ask("请明确回复三字代码，谢谢。")
+    assert len(group.questions) == 2
+
+    group.reply("刚果", parent_id=group.questions[1][1])  # 重复旧答复：仍不解围
+    with pytest.raises(AwaitingAnswer):
+        ask("请明确回复三字代码，谢谢。")
+    group.reply("COD 刚果（金）", parent_id=group.questions[1][1])  # 有效新答复
+    assert ask("请直接回复 COG 或 COD。") == "COD 刚果（金）"
+    entry = read_journal(journal)["entries"][1]
+    assert entry["corrections"][0]["answer"] == "COD 刚果（金）"
+    assert entry["correction_pending"] is True
+    assert "muted" not in entry
+
+
+def test_plain_chat_and_wrong_group_never_advance(tmp_path):
+    state = {"entries": [{"question": "目的国？", "context": "a.xlsx",
+                          "question_id": "QAAAA00001", "start_time": 1,
+                          "message_id": "om_q1"}]}
+    chat = dict(chat_id="oc_test", msg_type="text", deleted=False,
+                sender={"sender_type": "user"}, mentions=[],
+                message_id="om_r1", parent_id=None,
+                body={"content": json.dumps({"text": "今天天气不错"})})
+    other_group = dict(chat, chat_id="oc_other", message_id="om_r2",
+                       parent_id="om_q1",
+                       body={"content": json.dumps({"text": "KAZ"})})
+    assert apply_replies(state, [chat, other_group], chat_id="oc_test") is False
+    assert state["entries"][0].get("answer") is None  # 无引用无编号不推进
+
+
+# --- 门控 ------------------------------------------------------------------------
+
+
+def park(directory, *, question_id="QPARK00001", message_id="om_q1", answered=False):
+    output = Path(directory) / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    entry = {"question": "目的国？", "context": "t.xlsx", "question_id": question_id,
+             "start_time": 1, "message_id": message_id}
+    if answered:
+        entry["answer"] = {"answer": "KAZ 哈萨克斯坦", "reply_id": "om_r1"}
+    (output / "feishu-answers.json").write_text(json.dumps({"entries": [entry]}),
+                                                encoding="utf-8")
+    return output
+
+
+def test_wakeup_gates_business_waits(tmp_path):
+    directory = tmp_path / "t1"
+    output = park(directory)
+    assert ticket_wakeup(directory) is False  # 未答复：不进入模型
+    parked = parked_result(directory)
+    assert parked["status"] == "waiting_input"
+    assert parked["issues"][0]["code"] == "AWAITING_ANSWER"
+
+    journal = read_journal(output / "feishu-answers.json")
+    journal["entries"][0]["answer"] = {"answer": "KAZ", "reply_id": "om_r1"}
+    (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+    assert ticket_wakeup(directory) is True  # 答复落盘：唤醒
+
+    (directory / "done.json").write_text("{}", encoding="utf-8")
+    assert ticket_wakeup(directory) is False  # 已完成不再运行
+
+
+def test_wakeup_agent_state_marker_and_muted(tmp_path):
+    directory = tmp_path / "t1"
+    output = park(directory)
+    (output / "agent-state.json").write_text(json.dumps(
+        {"version": 1, "messages": [{"role": "user", "content": "x"}],
+         "waiting": {"kind": "business_question", "question_id": "QPARK00001"}}),
+        encoding="utf-8")
+    assert ticket_wakeup(directory) is False
+
+    journal = read_journal(output / "feishu-answers.json")
+    journal["entries"][0]["muted"] = True
+    journal["entries"][0]["answer"] = {"answer": "刚果", "reply_id": "om_r1"}
+    (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+    assert ticket_wakeup(directory) is False  # 反复无进展：停在原问题
+
+    journal["entries"][0]["correction_pending"] = True
+    (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+    assert ticket_wakeup(directory) is True  # 更正到达：唤醒重验
+
+    journal["entries"] = []  # 取消后恢复换编号：旧问题已移出，重跑发问
+    (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+    assert ticket_wakeup(directory) is True
+
+
+def test_wakeup_difference_confirmation(tmp_path):
+    directory = tmp_path / "t1"
+    output = Path(directory) / "output"
+    output.mkdir(parents=True)
+    (output / "agent-state.json").write_text(json.dumps(
+        {"version": 1, "messages": [{"role": "user", "content": "x"}],
+         "waiting": {"kind": "invoice_difference"}}), encoding="utf-8")
+    question = {"pending": {"ticket": "T-1"}, "chat_id": "oc_test",
+                "question_id": "QDIFF00001", "message_id": "om_q9", "start_time": 1}
+    (output / "feishu-question.json").write_text(json.dumps(question), encoding="utf-8")
+    assert ticket_wakeup(directory) is False
+    parked = parked_result(directory)
+    assert parked["issues"][0]["code"] == "INVOICE_DIFFERENCE"
+    assert parked["business_identity"] == "T-1"
+
+    question["confirmation"] = {"type": "invoice_difference_confirmed"}
+    (output / "feishu-question.json").write_text(json.dumps(question), encoding="utf-8")
+    assert ticket_wakeup(directory) is True
+
+
+# --- 增量收集与分发 -----------------------------------------------------------------
+
+
+def test_poll_group_is_incremental_and_commits_after_journaling(tmp_path):
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    (root / "t1" / "output").mkdir(parents=True)
+    journal = root / "t1" / "output" / "feishu-answers.json"
+    journal.write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QPOLL00001",
+         "start_time": group.clock - 100, "message_id": "om_old"}]}), encoding="utf-8")
+
+    group.reply("KAZ 哈萨克斯坦", parent_id="om_old")
+    messages, commit = poll_group(group, root)
+    assert [m["message_id"] for m in messages] == ["om_r1"]  # 只读增量
+    distribute_replies(group, root, messages)
+    entry = read_journal(journal)["entries"][0]
+    assert entry["answer"]["answer"] == "KAZ 哈萨克斯坦"
+    commit()
+
+    group.reply("无关闲聊")
+    messages, commit = poll_group(group, root)
+    assert [m["message_id"] for m in messages] == ["om_r2"]  # 重读不重复入账
+    distribute_replies(group, root, messages)
+    commit()
+    again, _ = poll_group(group, root)
+    assert again == []  # 游标推进后无新增
+
+
+def test_poll_group_recovers_uncommitted_batch(tmp_path):
+    """入账前崩溃：游标未推进，下一轮回放同批消息且按消息 ID 去重。"""
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    (root / "t1" / "output").mkdir(parents=True)
+    journal = root / "t1" / "output" / "feishu-answers.json"
+    journal.write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QPOLL00002",
+         "start_time": group.clock - 100, "message_id": "om_old"}]}), encoding="utf-8")
+    group.reply("KAZ", parent_id="om_old")
+
+    messages, _ = poll_group(group, root)  # 崩溃在 commit 之前
+    distribute_replies(group, root, messages)
+    messages, commit = poll_group(group, root)  # 重启补读同一批
+    assert [m["message_id"] for m in messages] == ["om_r1"]
+    distribute_replies(group, root, messages)
+    commit()
+    entry = read_journal(journal)["entries"][0]
+    assert entry["answer"]["reply_id"] == "om_r1"  # 只入账一次
+    assert len(read_journal(journal)["entries"]) == 1
+
+
+def test_distribute_writes_difference_confirmation(tmp_path):
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    output = root / "t1" / "output"
+    output.mkdir(parents=True)
+    pending = {"ticket": "T-1", "currency": "USD", "final_total": "10.00",
+               "invoice_total": "9.95", "difference": "0.05"}
+    (output / "feishu-question.json").write_text(json.dumps(
+        {"pending": pending, "chat_id": group.chat_id, "question_id": "QDIFF00009",
+         "message_id": "om_qd", "start_time": 1}), encoding="utf-8")
+    group.reply("确认", parent_id="om_qd")
+    messages, commit = poll_group(group, root)
+    distribute_replies(group, root, messages)
+    commit()
+    state = json.loads((output / "feishu-question.json").read_text(encoding="utf-8"))
+    assert state["confirmation"]["type"] == "invoice_difference_confirmed"
+    assert state["confirmation"]["reply_id"] == "om_r1"
+
+
+# --- 发问断点 ---------------------------------------------------------------------
+
+
+def test_question_send_uncertain_reconciles_instead_of_duplicating(tmp_path):
+    """发送成功但 message_id 未落盘：先在群侧核对到原消息，不重复发问。"""
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+
+    class FlakyGroup(FakeGroup):
+        def send(self, kind, content, *, request_id=None):
+            message_id = super().send(kind, content, request_id=request_id)
+            raise ConnectionResetError("发送后回执未到达")
+
+    flaky = FlakyGroup()
+    with pytest.raises(ConnectionResetError):
+        ticket_ask(flaky, journal, "a.xlsx")("目的国？")
+    assert len(flaky.questions) == 1  # 群侧其实已发出
+    entry = read_journal(journal)["entries"][0]
+    assert entry.get("message_id") is None  # 本地未落盘
+
+    with pytest.raises(AwaitingAnswer):
+        ticket_ask(flaky, journal, "a.xlsx")("目的国？")
+    assert len(flaky.questions) == 1  # 核对到群侧原消息，未重复发
+    entry = read_journal(journal)["entries"][0]
+    assert entry["message_id"] == flaky.questions[0][1]
+
+
+# --- 邮件子票端到端：答复入账唤醒、他票不串、慢票不堵 ------------------------------
+
+
+def test_mail_subtask_wakes_from_journaled_reply(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    run_cycle(config(), mailbox, group, root)
+    workbook = make_workbook(tmp_path / "t.xlsx")
+    mailbox.messages.append(make_eml("合成配件票", message_id="<gate@test>",
+                                     attachments=[("t.xlsx", workbook.read_bytes())]))
+
+    calls = {"n": 0}
+
+    def waiting_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        ask = ticket_ask(group, output / "feishu-answers.json", "t.xlsx")
+        try:
+            answer = ask("请确认本票目的国。")
+        except AwaitingAnswer as waiting:
+            return {"status": "waiting_input", "artifacts": [],
+                    "issues": [{"code": "AWAITING_ANSWER", "message": str(waiting)}]}
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        return {"status": "ready", "issues": [], "business_identity": "SYN-GATE",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}],
+                "answer_seen": answer}
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=waiting_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["AWAITING_ANSWER"]
+    assert len(group.questions) == 1
+    assert calls["n"] == 1
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=waiting_ticket)
+    assert calls["n"] == 1  # 无答复：门控拦截，不再进入票逻辑
+    assert len(group.questions) == 1  # 也不重复发问
+
+    group.reply(f"{group.questions[0][0]} KAZ 哈萨克斯坦")
+    results = run_cycle(config(), mailbox, group, root, run_ticket=waiting_ticket)
+    assert calls["n"] == 2  # 答复入账后唤醒一次
+    assert results[0]["status"] == "ready"
+    assert len(mailbox.sent) == 1
+
+    again = run_cycle(config(), mailbox, group, root, run_ticket=waiting_ticket)
+    assert calls["n"] == 2  # 交付后重扫不再运行
+    assert len(mailbox.sent) == 1
