@@ -21,6 +21,16 @@ Operations entries (plan/lite/windows-ops-acceptance.md):
   directories, distinguishing business waits (waiting_reply) from failures
   and uncertain SMTP deliveries (send_unknown).
 
+The console window (the scheduled-task terminal) mirrors the loop with
+flushed status lines, each prefixed with a UTC timestamp so a stale screen is
+easy to spot: startup context, each source's scan command and result with
+return code and duration, the pause before the next cycle, and the exit
+reason. The lines never carry subprocess stdout/stderr, environment values or
+ticket detail; a closed console just skips the line and a line that cannot be
+encoded falls back to ASCII, so terminal output can never stop the daemon or
+change scan/heartbeat behavior.
+daemon.log and daemon-heartbeat.json stay the records of note, unchanged.
+
 scripts/lite-status.ps1 and scripts/lite-logs.ps1 render these files.
 """
 import argparse
@@ -56,6 +66,21 @@ SCAN_TIMEOUT = 1800
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def describe_command(command):
+    """Console-safe rendering of one scan command.
+
+    Shows the interpreter name and the literal CLI arguments (module, mode
+    flags, local paths) so the operator can see which scan is running; the
+    executable's full path, the environment and the child's own output never
+    reach the console. list2cmdline keeps Windows paths with spaces, Chinese
+    characters or trailing backslashes unambiguous.
+    """
+    if not command:
+        return ""
+    program = str(command[0]).replace("\\", "/").rsplit("/", 1)[-1]
+    return subprocess.list2cmdline([program, *(str(part) for part in command[1:])])
 
 
 def atomic_write_json(path, data):
@@ -365,7 +390,7 @@ def build_scanners(args, root, since):
     return scanners, mail_note
 
 
-def run(args, *, run_scan=None, sleep=time.sleep):
+def run(args, *, run_scan=None, sleep=time.sleep, console=None):
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     state_path = root / "daemon-state.json"
@@ -408,9 +433,30 @@ def run(args, *, run_scan=None, sleep=time.sleep):
         heartbeat["beat_at"] = utc_now()
         atomic_write_json(heartbeat_path, heartbeat)
 
+    stream = console if console is not None else sys.stdout
+
+    def emit(message):
+        # 控制台即时状态行：UTC 时间戳、逐行 flush，长扫描期间最后一行即当前
+        # 来源。编码失败降级为 ASCII；终端关闭/断管只跳过该行，绝不影响扫描与心跳。
+        line = f"[daemon {utc_now()}] {message}"
+        try:
+            print(line, file=stream, flush=True)
+        except UnicodeEncodeError:
+            try:
+                print(line.encode("ascii", errors="replace").decode("ascii"),
+                      file=stream, flush=True)
+            except OSError:
+                pass
+        except OSError:  # BrokenPipeError / 控制台已关闭：跳过该行
+            pass
+
     logger.info("daemon start pid=%s since=%s interval=%ss log_days=%s sources=%s root=%s",
                 os.getpid(), state["since"], args.interval, args.log_days,
                 ",".join(scanners), root)
+    emit(f"start pid={os.getpid()} root={root} interval={args.interval}s "
+         f"sources={','.join(scanners)} since={state['since']} once={args.once}")
+    if mail_note:
+        emit("source mail disconnected: mail config not found, scan disabled")
     beat()
     reason = "once" if args.once else "stopped"
     previous = {}
@@ -421,10 +467,12 @@ def run(args, *, run_scan=None, sleep=time.sleep):
             beat()
             heartbeat["cycles"] += 1
             cycle = heartbeat["cycles"]
+            emit(f"cycle {cycle} begin")
             results = {}
             documents = []
             for name in scanners:
                 logger.info("scan start cycle=%s source=%s", cycle, name)
+                emit(f"cycle={cycle} scan {name}: {describe_command(scanners[name])}")
                 began = time.monotonic()
                 try:
                     returncode, out, err = invoke(name)
@@ -439,6 +487,8 @@ def run(args, *, run_scan=None, sleep=time.sleep):
                 logger.log(logging.ERROR if result == "error" else logging.INFO,
                            "scan done cycle=%s source=%s rc=%s result=%s duration=%ss %s",
                            cycle, name, returncode, result, duration, detail)
+                emit(f"cycle={cycle} {name} done rc={returncode} result={result} "
+                     f"duration={duration}s")
                 beat()
             # 三路扫描合并后再比较状态：同一任务在单轮内会被不同来源以不同
             # detail 覆盖，逐来源比较会让已完成任务每轮重复打印并随票数放大
@@ -471,7 +521,10 @@ def run(args, *, run_scan=None, sleep=time.sleep):
             heartbeat["phase"] = "idle"
             beat()
             if args.once:
+                emit(f"cycle {cycle} done result={worst}")
                 break
+            emit(f"cycle {cycle} done result={worst}; next scan in {args.interval}s "
+                 f"(Ctrl+C to stop)")
             sleep(args.interval)
     except KeyboardInterrupt:
         reason = "interrupt"
@@ -482,6 +535,7 @@ def run(args, *, run_scan=None, sleep=time.sleep):
         heartbeat["exited_at"] = utc_now()
         beat()
         logger.info("daemon exit reason=%s cycles=%s", reason, heartbeat["cycles"])
+        emit(f"exit reason={reason} cycles={heartbeat['cycles']}")
     return 0
 
 

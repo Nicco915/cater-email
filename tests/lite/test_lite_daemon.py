@@ -8,6 +8,7 @@ rotation/retention and the on-disk task state derivation.
 import importlib.util
 import json
 import logging
+import re
 from argparse import Namespace
 from pathlib import Path
 
@@ -476,3 +477,169 @@ def test_scan_mail_group_shows_supplement_conflict(tmp_path):
     tasks = lite_daemon.scan_tasks(tmp_path)
     assert tasks["mail-confl"]["state"] == "failed"  # 补件冲突停住并可见
     assert "补件冲突" in tasks["mail-confl"]["detail"]
+
+
+# --- 控制台状态行（计划任务窗口） -----------------------------------------------
+
+
+class RecordingConsole:
+    """Collects printed lines and counts flush calls, like a live terminal."""
+
+    def __init__(self):
+        self.lines = []
+        self.flushes = 0
+        self._buffer = ""
+
+    def write(self, text):
+        self._buffer += text
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            self.lines.append(line)
+
+    def flush(self):
+        self.flushes += 1
+
+    def text(self):
+        return "\n".join(self.lines)
+
+
+TIMESTAMP = re.compile(r"^\[daemon \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00\] ")
+
+
+def test_console_shows_startup_scan_result_and_exit(tmp_path):
+    console = RecordingConsole()
+
+    def scan(name):
+        if name == "feishu":
+            return 0, render([READY_DOC]), ""
+        return 0, "", ""
+
+    lite_daemon.run(make_args(tmp_path), run_scan=scan, console=console)
+
+    text = console.text()
+    # 每行带 UTC 时间戳，操作员能区分陈旧画面与最新一轮扫描
+    for line in console.lines:
+        assert TIMESTAMP.match(line), line
+    start = next(line for line in console.lines if " start " in line)
+    assert f"pid=" in start and f"root={tmp_path}" in start
+    assert "interval=1s" in start and "sources=feishu,local" in start
+    # 长扫描期间最后一行须指向当前来源及其 CLI 模式参数
+    scan_line = next(line for line in console.lines
+                     if "scan feishu:" in line)
+    assert "-m cater.lite.cli" in scan_line and "--feishu-intake" in scan_line
+    done = next(line for line in console.lines if "feishu done" in line)
+    assert "rc=0" in done and "result=ok" in done and "duration=" in done
+    assert "cycle 1 done result=ok" in text
+    assert " exit reason=once cycles=1" in console.lines[-1]
+    # 无邮箱配置时控制台如实提示该来源未接入
+    assert "source mail disconnected" in text
+
+
+def test_console_flushes_every_status_line(tmp_path):
+    console = RecordingConsole()
+    lite_daemon.run(make_args(tmp_path), run_scan=lambda name: (0, "", ""),
+                    console=console)
+    assert console.lines
+    assert console.flushes == len(console.lines)  # 每行立即 flush，无缓冲滞留
+
+
+def test_console_never_leaks_subprocess_output_or_ticket_detail(tmp_path):
+    console = RecordingConsole()
+    sensitive_stderr = ("Traceback...\nPermissionError: 读取 CQLALB261103KHCB 工作簿失败\n"
+                        + NETWORK_STDERR)
+
+    def scan(name):
+        if name == "feishu":
+            return 1, render([BLOCKED_DOC]), sensitive_stderr
+        return 0, "", ""
+
+    lite_daemon.run(make_args(tmp_path), run_scan=scan, console=console)
+
+    text = console.text()
+    assert "feishu done rc=1 result=error" in text  # 结果行只带结果码与耗时
+    assert TICKET not in text
+    assert "Traceback" not in text and "PermissionError" not in text
+    assert "blocked" not in text  # 详细原因只进 daemon.log，不进终端
+
+
+def test_console_shows_pause_before_next_scan_and_interrupt_exit(tmp_path):
+    console = RecordingConsole()
+    sleeps = iter([None])
+
+    def sleep(_seconds):
+        try:
+            next(sleeps)
+        except StopIteration:
+            raise KeyboardInterrupt
+
+    lite_daemon.run(make_args(tmp_path, once=False, interval=30),
+                    run_scan=lambda name: (0, "", ""),
+                    sleep=sleep, console=console)
+
+    pause = next(line for line in console.lines if "next scan in" in line)
+    assert "next scan in 30s" in pause and "cycle 1 done" in pause
+    assert " exit reason=interrupt cycles=2" in console.lines[-1]
+
+
+class BrokenConsole:
+    """Terminal whose pipe is closed: every write and flush fails."""
+
+    def write(self, text):
+        raise BrokenPipeError("console closed")
+
+    def flush(self):
+        raise BrokenPipeError("console closed")
+
+
+def test_broken_console_never_stops_daemon_or_changes_state(tmp_path):
+    def scan(name):
+        if name == "feishu":
+            make_task_dir(tmp_path, "om_task1", done=READY_DOC)
+            return 0, render([READY_DOC]), ""
+        return 0, "", ""
+
+    assert lite_daemon.run(make_args(tmp_path), run_scan=scan,
+                           console=BrokenConsole()) == 0
+
+    heartbeat = read_heartbeat(tmp_path)  # 终端失效不改变扫描与心跳结果
+    assert heartbeat["state"] == "exited" and heartbeat["exit_reason"] == "once"
+    assert heartbeat["last_cycle"]["result"] == "ok"
+    assert read_tasks(tmp_path)[TICKET]["state"] == "ready"
+    assert "scan done" in read_log(tmp_path)
+
+
+class AsciiOnlyConsole(RecordingConsole):
+    """Redirected stream that rejects non-ASCII (e.g. cp1252 code page)."""
+
+    def write(self, text):
+        text.encode("ascii")  # 非 ASCII 触发 UnicodeEncodeError
+        super().write(text)
+
+
+def test_console_encoding_failure_falls_back_to_ascii_line(tmp_path):
+    console = AsciiOnlyConsole()
+    root = tmp_path / "生产根目录"  # 中文任务根路径出现在启动与命令行里
+
+    lite_daemon.run(make_args(root), run_scan=lambda name: (0, "", ""),
+                    console=console)
+
+    assert console.lines  # 编码失败的行以 ASCII 降级形式仍然可见
+    for line in console.lines:
+        line.encode("ascii")
+    assert any(" start " in line and "pid=" in line for line in console.lines)
+    assert any("exit reason=once" in line for line in console.lines)
+    assert read_heartbeat(root)["state"] == "exited"  # 编码失败不影响守护
+
+
+def test_describe_command_hides_executable_path_keeps_flags():
+    command = ["C:\\cater\\.venv\\Scripts\\python.exe", "-X", "utf8", "-m",
+               "cater.lite.cli", "--feishu", "--scan-mail",
+               "--config", "D:\\cater\\config\\production.local.toml",
+               "--output", "D:\\任务 根\\production-intake\\"]
+    described = lite_daemon.describe_command(command)
+    assert described.startswith("python.exe -X utf8 -m cater.lite.cli")
+    assert "--scan-mail" in described and "--config" in described
+    assert "Scripts" not in described  # 解释器完整路径不上终端
+    # list2cmdline：含空格/中文/结尾反斜杠的路径加引号且结尾反斜杠 doubling
+    assert '"D:\\任务 根\\production-intake\\\\"' in described
+    assert lite_daemon.describe_command([]) == ""
