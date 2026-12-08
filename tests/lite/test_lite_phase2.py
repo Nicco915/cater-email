@@ -166,6 +166,16 @@ def test_destination_conflict_and_missing_ask_instead():
     assert labelled["confirmation_needed"] is False  # 正文明确标注，无需确认
 
 
+def test_destination_label_does_not_cross_newlines_into_signature():
+    # 正文以"……目的国"结尾、签名换行紧跟英文时，标签取值不得跨行吞掉签名词，
+    # 也不得把 "Best" 逐字符回退成 "Be" 误配比利时（2026-12-08 联调实报）。
+    body = "两台 SEM655D 混合目的国\n\nBest Regards\nChonghuang Zhong"
+    result = derive_destination("转发：CQLMIT261208M-5/6 两台SEM655D 混合目的国", body)
+    assert result is None or result["alpha3"] != "BEL"
+    same_line = derive_destination("", "目的国：Best Regards")
+    assert same_line is None
+
+
 def test_machine_recipe_direct_output_with_derived_destination(tmp_path):
     destination = {"alpha3": "KAZ", "name": "哈萨克斯坦",
                    "evidence": [{"rule": "subject_leading", "text": "哈萨克斯坦",

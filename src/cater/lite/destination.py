@@ -12,10 +12,11 @@ import re
 
 from cater.core.references import CountryIndex
 
-# 目的国：坦桑尼亚 / 目的国: 肯尼亚 / 运抵国 等中文标签
-_LABEL_ZH = re.compile(r"(?:目的国|运抵国|到达国)\s*[:：]?\s*([^\s，。；;,、（()【】\[\]]{2,20})")
+# 目的国：坦桑尼亚 / 目的国: 肯尼亚 / 运抵国 等中文标签；值必须与标签同处一行，
+# 否则正文"……目的国"末尾后接签名（如 "Best Regards"）会被误当取值
+_LABEL_ZH = re.compile(r"(?:目的国|运抵国|到达国)[ \t]*[:：]?[ \t]*([^\s，。；;,、（()【】\[\]]{2,20})")
 # Destination: Tanzania / Destination country: KENYA
-_LABEL_EN = re.compile(r"(?i)\bdestination(?:\s+country)?\s*[:：]\s*([A-Za-z][A-Za-z .]{1,30})")
+_LABEL_EN = re.compile(r"(?i)\bdestination(?:\s+country)?[ \t]*[:：][ \t]*([A-Za-z][A-Za-z .]{1,30})")
 # 工作簿单元格锚定标签：整格以标签开头，避免命中出口管制长句
 _LABEL_CELL = re.compile(
     r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination(?:\s+country)?)\s*[:：]?\s*(.*)$",
@@ -40,6 +41,10 @@ def _resolve_shrinking(token, index):
         if alpha3:
             return alpha3, " ".join(words)
     compact = token.replace(" ", "")
+    if compact.isascii():
+        # ASCII tokens resolve whole-word above; char-by-char prefix fallback
+        # only invents matches ("Best" -> "Be" -> Belgium).
+        return None, token
     for size in range(len(compact) - 1, 1, -1):
         alpha3 = index.resolve(compact[:size])
         if alpha3:
