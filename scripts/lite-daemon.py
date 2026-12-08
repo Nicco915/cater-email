@@ -108,6 +108,15 @@ def issue_codes(document):
     return sorted({str(issue.get("code", "?")) for issue in document.get("issues") or []})
 
 
+def first_issue_message(document):
+    """First issue message, truncated — codes alone hide the real cause in logs."""
+    for issue in document.get("issues") or []:
+        message = str(issue.get("message") or "").strip()
+        if message:
+            return message[:120]
+    return ""
+
+
 def last_line(text):
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     return lines[-1][:300] if lines else ""
@@ -135,7 +144,8 @@ def classify(returncode, stdout, stderr):
             elif set(codes) <= OPERATOR_STATES:
                 send_pending.append(identity)  # 部分取消等运维状态单列
             else:
-                blocked.append(f"{identity}: issues={','.join(codes)}")
+                blocked.append(f"{identity}: issues={','.join(codes)}"
+                               f" ({first_issue_message(document)})")
         elif document.get("status") != "ready":
             blocked.append(f"{identity}: status={document.get('status')}")
     if blocked:

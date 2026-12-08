@@ -3,6 +3,15 @@ import json
 from urllib.request import Request, urlopen
 
 
+class AgentStalled(RuntimeError):
+    """The model exhausted the step budget without a terminal submission.
+
+    Quasi-deterministic: same prompt, tools and inputs send the model down the
+    same loop, so retrying every scan cycle only burns API calls. Frozen like a
+    rejection until an operator restores the ticket or a supplement lands.
+    """
+
+
 def deepseek(key, model):
     def complete(messages, tools):
         body = json.dumps(dict(model=model, messages=messages, tools=tools,
@@ -27,7 +36,12 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
         messages.append(message)
         calls = message.get("tool_calls") or []
         if not calls:
-            raise ValueError(message.get("content") or "模型未提交标准件")
+            content = (message.get("content") or "").strip()
+            if content:
+                # 模型主动收手（如问答通道死循环给不出所需数据）：同轮数耗尽，
+                # 定格而非当临时错误重试
+                raise AgentStalled(content)
+            raise ValueError("模型未提交标准件")
         for call in calls:
             function = call["function"]
             name = function["name"]
@@ -45,4 +59,4 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
                 if submissions == 4 or any(issue["code"] == "INVOICE_DIFFERENCE"
                                            for issue in result.get("issues", [])):
                     return {"status": "waiting_input", **result}
-    raise ValueError("模型调用轮数已达上限")
+    raise AgentStalled("模型调用轮数已达上限")

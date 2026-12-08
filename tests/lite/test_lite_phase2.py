@@ -1140,6 +1140,88 @@ def test_run_scanned_ticket_converts_standard_rejection(tmp_path):
     assert result["issues"][0]["message"] == "标准件值与原件不符"
 
 
+def test_agent_stall_blocks_subtask_instead_of_retrying(tmp_path):
+    from cater.lite import ops
+    from cater.lite.agent import AgentStalled
+    from cater.lite.dashboard.state import dir_state
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋", message_id="<stall@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    calls = {"n": 0}
+
+    def stalling_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        raise AgentStalled("模型调用轮数已达上限")
+
+    results = cycle(mailbox, group, root, run_ticket=stalling_ticket)
+    assert {issue["code"] for issue in results[0]["issues"]} == {"AGENT_STALLED"}
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+    blocked = json.loads((subtask / "blocked.json").read_text(encoding="utf-8"))
+    assert blocked["issues"][0]["message"] == "模型调用轮数已达上限"
+    assert "模型调用轮数已达上限" in dir_state(subtask)["detail"]
+
+    cycle(mailbox, group, root, run_ticket=stalling_ticket)
+    assert calls["n"] == 1  # 轮数耗尽是准确定性的：定格不再白烧 API
+
+    ops.restore(root, results[0]["task"], "t1")
+    cycle(mailbox, group, root, run_ticket=stalling_ticket)
+    assert calls["n"] == 2  # 恢复后重新尝试
+
+
+def test_run_agent_raises_agent_stalled_at_step_budget(tmp_path):
+    from cater.lite.agent import AgentStalled, run_agent
+
+    def keep_calling(messages, tools):
+        return {"role": "assistant", "content": None,
+                "tool_calls": [{"id": "c1", "type": "function",
+                                "function": {"name": "noop", "arguments": "{}"}}]}
+
+    handlers = {"noop": lambda: {"ok": True}}
+    schemas = {"noop": ("什么也不做", {})}
+    with pytest.raises(AgentStalled, match="模型调用轮数已达上限"):
+        run_agent(keep_calling, "prompt", handlers, schemas,
+                  tmp_path / "conversation.json", max_steps=3)
+
+
+def test_run_agent_giving_up_without_tool_call_is_agent_stalled(tmp_path):
+    from cater.lite.agent import AgentStalled, run_agent
+
+    def gives_up(messages, tools):
+        return {"role": "assistant",
+                "content": "问答通道始终只返回同一句答复，无法获得邮件数据。"}
+
+    with pytest.raises(AgentStalled, match="无法获得邮件数据"):
+        run_agent(gives_up, "prompt", {}, {}, tmp_path / "conversation.json")
+
+
+def test_run_agent_empty_reply_stays_transient_valueerror(tmp_path):
+    from cater.lite.agent import AgentStalled, run_agent
+
+    def empty_reply(messages, tools):
+        return {"role": "assistant", "content": None}
+
+    with pytest.raises(ValueError, match="模型未提交标准件"):
+        run_agent(empty_reply, "prompt", {}, {}, tmp_path / "conversation.json")
+
+
+def test_run_scanned_ticket_converts_agent_stall(tmp_path):
+    from cater.lite.agent import AgentStalled
+    from cater.lite.cli import run_scanned_ticket
+
+    directory = tmp_path / "local-1"
+    directory.mkdir()
+    result = run_scanned_ticket(
+        directory, lambda: (_ for _ in ()).throw(AgentStalled("模型调用轮数已达上限")),
+        source="local")
+    assert result["status"] == "blocked"
+    assert result["issues"][0]["code"] == "AGENT_STALLED"
+    assert result["issues"][0]["message"] == "模型调用轮数已达上限"
+
+
 def test_pending_tasks_skips_blocked_directories(tmp_path):
     directory = tmp_path / "local-1"
     (directory / "input").mkdir(parents=True)

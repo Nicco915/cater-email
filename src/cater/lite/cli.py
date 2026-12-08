@@ -67,6 +67,7 @@ def run_scanned_ticket(directory, work, *, source):
     """
     from . import events as lite_events
     from . import ops as lite_ops
+    from .agent import AgentStalled
     from .standard import StandardRejected
 
     directory = Path(directory).resolve()
@@ -91,6 +92,10 @@ def run_scanned_ticket(directory, work, *, source):
             # 恢复（ops.restore）后重新核验
             result = {"status": "blocked", "artifacts": [],
                       "issues": [{"code": "STANDARD_REJECTED", "message": str(rejected)}]}
+        except AgentStalled as stalled:
+            # 模型轮数耗尽：再跑只会重复同一循环，定格等同核验拒绝
+            result = {"status": "blocked", "artifacts": [],
+                      "issues": [{"code": "AGENT_STALLED", "message": str(stalled)}]}
         finally:
             marker.unlink(missing_ok=True)
     if result.get("status") == "ready":

@@ -43,6 +43,7 @@ from . import events, ops
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
 from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
+from .agent import AgentStalled
 from .standard import StandardRejected
 
 STATE_FILE = "mail-state.json"
@@ -582,6 +583,11 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     result = {"status": "blocked", "artifacts": [],
                               "issues": [{"code": "STANDARD_REJECTED",
                                           "message": str(rejected)}]}
+                except AgentStalled as stalled:
+                    # 模型轮数耗尽：重试只会重复同一循环并白烧 API，定格等同核验拒绝
+                    result = {"status": "blocked", "artifacts": [],
+                              "issues": [{"code": "AGENT_STALLED",
+                                          "message": str(stalled)}]}
                 except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
                     result = {"status": "error", "artifacts": [],
                               "issues": [{"code": "PROCESS_ERROR",
