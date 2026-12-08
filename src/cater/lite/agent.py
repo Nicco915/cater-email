@@ -102,6 +102,7 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
                       "messages": messages, "submissions": submissions,
                       "facts": dict(facts) if facts is not None else {},
                       "waiting": waiting, "updated_at": _utc_now()}
+            Path(state_path).parent.mkdir(parents=True, exist_ok=True)
             temporary = Path(state_path).with_suffix(".tmp")
             temporary.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
             temporary.replace(state_path)
