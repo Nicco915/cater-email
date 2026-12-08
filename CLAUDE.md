@@ -66,6 +66,23 @@
 - venv：`.venv\Scripts\python.exe`，一律 `-X utf8`。
 - openpyxl 重新保存会丢公式缓存（data_only 读 None）：验收造数脚本必须先快照缓存再把公式冻结为字面值；生产邮件工作簿尽量只读不存。
 
+## 取证手法（实战验证过）
+
+- **手动扫描取证**：daemon.log 只有 issue code 没有 message 时——停计划任务 → 用计划任务同款参数手动跑一次扫描并把 stdout 存文件（子进程打印完整 JSON，含每条 issue 的 message）→ 看完重启任务。这是拿到 PROCESS_ERROR 真因的确定性方法，比猜快。
+- **燃烧判定**：对比同一票连续几轮的 conversation.json mtime/assistant 轮数——每轮都重写且轮数接近 24 就是燃烧；定格生效后 mtime 不再变化。
+- **改代码生效边界**：`src/` 改动下个扫描子进程自动生效；`scripts/` 改动必须重启计划任务。重启前先确认当前周期已结束（心跳 phase=idle），别杀正在发送的周期。
+
+## 合成演练套路（V1–V6 复盘用）
+
+- `runtime/windows-acceptance/ops-dashboard/setup_synth.py` 可擦除重建 synth-root（9 张合成票：待处理/处理中/待答复/多票父邮件/逾期 5 天/未满 3 天/飞书/本地/部分取消）。
+- 合成看板固定 8781 端口、回环_only；真实任务根用 8780。**破坏性演练（删除/取消/持锁）只在 synth-root 做**。
+- `hold_lock.py <任务名> <秒数>` 持锁演练 V4/V6 的互斥拒绝。
+
+## 文档地图
+
+- 执行入口与判定：`plan/lite/windows-ops-acceptance.md`；看板行为规格：`plan/lite/web-dashboard.md`；安装排障：`Windows部署与联调验收.md`。
+- 证据归档：`runtime/windows-acceptance/`（ops-phase1、ops-phase2、ops-dashboard 已入库；**phase2-intake 等真实任务根永不上库**，留本地复核）。
+
 ## 证据与汇报
 
 - 每次运维动作记录到 `runtime/windows-acceptance/` 下的验收/运维记录：时间、票号/问题编号、现象、根因、处置、Git 提交、证据路径（日志行、blocked.json、conversation.json）。
