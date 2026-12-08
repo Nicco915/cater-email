@@ -8,7 +8,15 @@ from uuid import uuid4
 
 
 class AwaitingAnswer(Exception):
-    """A per-ticket business question was published but is not answered yet."""
+    """A per-ticket business question was published but is not answered yet.
+
+    ``question_id`` names the journal entry the ticket is parked on, so the
+    persisted loop state can point at the exact wait condition.
+    """
+
+    def __init__(self, message, *, question_id=None):
+        super().__init__(message)
+        self.question_id = question_id
 
 
 class Feishu:
@@ -196,6 +204,18 @@ def ask_business_question(client, journal, question, *, context):
     return None
 
 
+def open_question_id(journal, context):
+    """The question_id of the ticket's latest unanswered entry, if any."""
+    try:
+        state = json.loads(Path(journal).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for entry in reversed(state.get("entries", [])):
+        if entry.get("context") == context and not entry.get("answer"):
+            return entry.get("question_id")
+    return None
+
+
 def ticket_ask(client, journal, context):
     """An ``ask(question)`` callable for run_local backed by the ticket journal.
 
@@ -205,7 +225,8 @@ def ticket_ask(client, journal, context):
     def ask(question):
         found = ask_business_question(client, journal, question, context=context)
         if not found:
-            raise AwaitingAnswer(f"等待飞书答复【{context}】：{question}")
+            raise AwaitingAnswer(f"等待飞书答复【{context}】：{question}",
+                                 question_id=open_question_id(journal, context))
         return found["answer"]
 
     return ask

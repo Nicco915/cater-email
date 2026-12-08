@@ -17,10 +17,24 @@ from openpyxl.utils.cell import get_column_letter
 
 from cater.core.api import import_machine_reference
 from cater.core.parsing.workbook import load_workbook_pair
-from .agent import deepseek, run_agent
+from .agent import ConversationSuspended, deepseek, run_agent
+from .feishu import AwaitingAnswer
 
 
 DEFAULT_RECIPE_DIR = Path(__file__).resolve().parents[3] / "config" / "lite-recipes"
+
+
+def input_version(sources):
+    """Fingerprint of the ticket's current inputs: any supplement, replacement
+    or body edit changes it, which invalidates a persisted conversation whose
+    reads and verdicts predate the change."""
+    import hashlib
+
+    items = []
+    for path in sources:
+        stat = Path(path).stat()
+        items.append([Path(path).name, stat.st_size, stat.st_mtime_ns])
+    return hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
 
 
 def _write_lite_context(root, reference, loaded):
@@ -204,7 +218,15 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
         def ask_business(question):
-            answer = ask(question).strip()
+            try:
+                answer = ask(question).strip()
+            except AwaitingAnswer as waiting:
+                # 挂起在待答的工具调用上：状态落盘后本轮不再消耗模型调用，
+                # 答复落盘重进时从同一个 ask_business 调用接续
+                raise ConversationSuspended(
+                    "AWAITING_ANSWER", str(waiting),
+                    {"kind": "business_question", "question_id": waiting.question_id}
+                ) from waiting
             key = str(len(answers) + 1)
             code, _, name = answer.partition(" ")
             if len(code) == 3 and code.isascii() and code.isalpha():
@@ -227,6 +249,13 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                         result = run_standard(path, books, str(output), mail_tables=tables,
                                               references=references, answers=answers,
                                               confirmations=[confirmation])
+                    else:
+                        issue = next((item for item in result.get("issues", [])
+                                      if item.get("code") == "INVOICE_DIFFERENCE"), {})
+                        raise ConversationSuspended(
+                            "INVOICE_DIFFERENCE", issue.get("message") or str(pending),
+                            {"kind": "invoice_difference"},
+                            business_identity=result.get("business_identity"))
             except ValueError as exc:
                 # 核验拒绝是确定性的：同票同源重跑必然同样失败，
                 # 必须定格给业务看原因，而不是当临时错误每轮重试
@@ -243,9 +272,18 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 matches.append((candidate, document))
         if len(matches) == 1:
             candidate, document = matches[0]
-            ask_business("请确认本票目的国。")
-            result = submit_standard(document)
             extra = {"reading_recipe": str(candidate)}
+            try:
+                ask_business("请确认本票目的国。")
+                result = submit_standard(document)
+            except ConversationSuspended as suspended:
+                # 配方路径无模型循环可持久化：直接以等待结果交出，答复落盘后
+                # 下一轮由同一配方重新核验（确定性，无模型调用）
+                outcome = {"status": "waiting_input", "artifacts": [],
+                           "issues": [{"code": suspended.code, "message": str(suspended)}]}
+                if suspended.business_identity:
+                    outcome["business_identity"] = suspended.business_identity
+                return {**outcome, **extra}
             if destination and destination.get("alpha3"):
                 extra["destination"] = destination  # 目的国取自本票原件的来源记录
             return {**result, **extra}
@@ -265,7 +303,9 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         }
         handlers = dict(list_files=list_files, read_rows=read_rows, ask_business=ask_business,
                         submit_standard=submit_standard)
-        return run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json")
+        return run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json",
+                         state_path=output / "agent-state.json", facts=answers,
+                         input_version=input_version(sources))
 
 
 def deepseek_settings():
@@ -340,7 +380,7 @@ def main():
 
     def process(sources, output, task=None):
         """Run one ticket; scan mode parks unanswered tickets instead of blocking."""
-        from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
+        from .feishu import confirm_difference, ticket_ask
 
         callback = None
         ask = None
