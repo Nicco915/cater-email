@@ -1,0 +1,5 @@
+{"at": "2026-12-07T08:00:00+00:00", "type": "mail_staged", "subject": "合成V1/V3/V4：待答复单票"}
+{"at": "2026-12-07T09:18:39+00:00", "type": "ticket_cancelled", "subtask": "t1", "reason": "V3ÑÝÁ·È¡Ïû"}
+{"at": "2026-12-07T09:19:16+00:00", "type": "ticket_restored", "subtask": "t1", "was_cancelled": true, "reason": "V3 restore"}
+{"at": "2026-12-07T09:20:20+00:00", "type": "ticket_cancelled", "subtask": "t1", "reason": "V4 after crash"}
+{"at": "2026-12-07T09:20:20+00:00", "type": "ticket_restored", "subtask": "t1", "was_cancelled": true, "reason": "V4 cleanup"}

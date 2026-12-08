@@ -1,0 +1,30 @@
+{
+  "state": "running",
+  "pid": 424242,
+  "beat_at": "2026-12-07T08:59:00+00:00",
+  "phase": "idle",
+  "cycles": 7,
+  "consecutive_errors": 0,
+  "log": {
+    "file": "D:\\project\\cater\\runtime\\windows-acceptance\\ops-dashboard\\synth-root\\daemon.log",
+    "rotation": "daily",
+    "keep_days": 30
+  },
+  "sources": {
+    "feishu": {
+      "connected": true,
+      "last_scan_at": "2026-12-07T08:58:00+00:00",
+      "last_result": "ok"
+    },
+    "mail": {
+      "connected": true,
+      "last_scan_at": "2026-12-07T08:58:30+00:00",
+      "last_result": "ok"
+    },
+    "local": {
+      "connected": true,
+      "last_scan_at": "2026-12-07T08:58:55+00:00",
+      "last_result": "ok"
+    }
+  }
+}

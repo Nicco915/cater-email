@@ -1,0 +1,12 @@
+{
+  "entries": [],
+  "superseded": [
+    {
+      "question": "请确认本票目的国。",
+      "context": "t1.xlsx",
+      "question_id": "QOLD000005",
+      "message_id": "om_synth",
+      "start_time": 1796202995
+    }
+  ]
+}

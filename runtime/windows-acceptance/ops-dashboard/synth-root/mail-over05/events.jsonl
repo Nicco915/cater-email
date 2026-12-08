@@ -1,0 +1,3 @@
+{"at": "2026-12-07T08:00:00+00:00", "type": "mail_staged", "subject": "合成V2：逾期待答复（5天）"}
+{"at": "2026-12-07T09:19:32+00:00", "type": "ticket_cancelled", "subtask": "t1", "reason": "V3 renumber check"}
+{"at": "2026-12-07T09:19:32+00:00", "type": "ticket_restored", "subtask": "t1", "was_cancelled": true, "reason": "V3 renumber check"}
