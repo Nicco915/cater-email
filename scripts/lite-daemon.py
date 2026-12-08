@@ -189,18 +189,18 @@ def delivery_detail(delivery):
 
 
 def unanswered_question(output):
-    """First unanswered per-ticket question id in output/feishu-answers.json."""
+    """(question_id, muted) of the open question in output/feishu-answers.json."""
     journal = output / "feishu-answers.json"
     if not journal.exists():
-        return None
+        return None, False
     try:
         state = json.loads(journal.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return None
+        return None, False
     for entry in state.get("entries", []):
-        if not entry.get("answer"):
-            return entry.get("question_id")
-    return None
+        if not entry.get("answer") or entry.get("muted"):
+            return entry.get("question_id"), bool(entry.get("muted"))
+    return None, False
 
 
 def dir_state(entry):
@@ -220,7 +220,7 @@ def dir_state(entry):
         record.update(ticket=data.get("business_identity"), state="ready",
                       detail=delivery_detail(data.get("delivery")))
         return record
-    pending_question = unanswered_question(output)
+    pending_question, muted = unanswered_question(output)
     if question.exists():
         data = json.loads(question.read_text(encoding="utf-8"))
         record.update(ticket=(data.get("pending") or {}).get("ticket"),
@@ -232,7 +232,8 @@ def dir_state(entry):
         return record
     if pending_question:
         record.update(state="waiting_reply", question_id=pending_question,
-                      detail="等待票内飞书答复")
+                      detail=("多次答复未解决，已暂停群内提醒，需人工关注" if muted
+                              else "等待票内飞书答复"))
         return record
     blocked = entry / "blocked.json"
     if blocked.exists():

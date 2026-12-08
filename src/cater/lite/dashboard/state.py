@@ -30,14 +30,15 @@ def _read(path, default):
 
 
 def _question_pending(output):
+    """(question_id, muted) of the ticket's open question, if any."""
     journal = _read(output / "feishu-answers.json", {})
     for entry in journal.get("entries", []):
-        if not entry.get("answer"):
-            return entry.get("question_id")
+        if not entry.get("answer") or entry.get("muted"):
+            return entry.get("question_id"), bool(entry.get("muted"))
     question = _read(output / "feishu-question.json", {})
     if question and not question.get("confirmation"):
-        return question.get("question_id")
-    return None
+        return question.get("question_id"), False
+    return None, False
 
 
 def dir_state(directory):
@@ -59,10 +60,13 @@ def dir_state(directory):
                       detail=str(data.get("business_identity") or ""),
                       updated_at=data.get("finished_at"))
         return record
-    question_id = _question_pending(output)
+    question_id, muted = _question_pending(output)
     question = _read(output / "feishu-question.json", {})
     if question_id:
-        if question and question.get("confirmation"):
+        if muted:
+            record.update(state="waiting_reply",
+                          detail="多次答复未解决，已暂停群内提醒，需人工关注")
+        elif question and question.get("confirmation"):
             record.update(state="answered", detail="业务已答复，待恢复处理")
         else:
             record.update(state="waiting_reply", detail="等待业务答复")

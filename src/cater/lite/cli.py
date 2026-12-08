@@ -65,7 +65,9 @@ parts 还需 gross_weight、packages、invoice_total_cell、coverage={first,last
 machine 每条为 {invoice_fields:{mso,model,loader,pin,engine},mail_fields:{mso,invoice_no,order,dealer_code,
 dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，省略 invoice_fields.mso，靠完全相同的序列号关联邮件。invoice_fields.loader 是机器序列号，值应与邮件 SO Serial Number 完全相同。pin 是完整 PIN，engine 是发动机号；邮件表无发票号则省略 mail_fields.invoice_no。重量组 msos 引用邮件 MSO。
 所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
-遇到多个票或无法确定字段时向操作员询问。根据校验反馈修正来源，保留原始金额。
+遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项；答复只解决部分项时，保留已解决项，
+仅就剩余项追问；答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
+根据校验反馈修正来源，保留原始金额。
 """
 
 
@@ -154,6 +156,11 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         raise ValueError("输入文件名须唯一")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+    from .feishu import consume_corrections
+    if consume_corrections(output / "feishu-answers.json"):
+        # 未交付前收到明确更正：旧答复与更正记录都保留在票内 journal，
+        # 旧对话失效，按更正后的有效答复重新读取并核验
+        (output / "agent-state.json").unlink(missing_ok=True)
     books, tables, answers = {}, {}, {}
     with ExitStack() as stack:
         def add_workbook(name, content):
@@ -408,15 +415,28 @@ def main():
 
     if args.scan_feishu_since is not None:
         from .deliver import deliver
-        from .feishu import intake_tasks
+        from .feishu import distribute_replies, intake_tasks, poll_group
+        from .wakeup import parked_result, ticket_wakeup
 
+        updates, commit = poll_group(client, args.output,
+                                     since_fallback=args.scan_feishu_since)
+        distribute_replies(client, args.output, updates)
         exit_code = 0
-        for directory, source in intake_tasks(client, args.scan_feishu_since, args.output):
+        for directory, source in intake_tasks(client, args.scan_feishu_since, args.output,
+                                              messages=updates):
             directory = Path(directory)
             if (directory / "done.json").exists():
                 continue
             if (directory / "blocked.json").exists():
                 continue  # 核验拒绝已定格，等恢复（ops.restore 清除后再重跑）
+            if not ticket_wakeup(directory):
+                # 业务等待（含反复无进展）：不进入模型，只按落盘状态报告
+                parked = parked_result(directory)
+                if parked is not None:
+                    parked["task"] = directory.name
+                    exit_code = 1
+                    print(json.dumps(parked, ensure_ascii=False, indent=2))
+                continue
 
             def work(directory=directory, source=source):
                 result = process([source], directory / "output", task=directory.name)
@@ -439,6 +459,7 @@ def main():
                     (directory / "blocked.json").write_text(
                         json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
+        commit()  # 答复入账、建单落地后才推进群读取位置
         return exit_code
 
     if args.scan_mail:
@@ -459,11 +480,22 @@ def main():
         return exit_code
 
     if args.scan_local is not None:
+        from .feishu import distribute_replies, poll_group
         from .localintake import pending_tasks, stage_local
+        from .wakeup import parked_result, ticket_wakeup
 
+        updates, commit = poll_group(client, args.output)
+        distribute_replies(client, args.output, updates)
         stage_local(args.scan_local, args.output)
         exit_code = 0
         for directory, sources in pending_tasks(args.output):
+            if not ticket_wakeup(directory):
+                parked = parked_result(directory)
+                if parked is not None:
+                    parked["task"] = directory.name
+                    exit_code = 1
+                    print(json.dumps(parked, ensure_ascii=False, indent=2))
+                continue
             result = run_scanned_ticket(
                 directory,
                 lambda d=directory, s=sources: process(s, d / "output", task=d.name),
@@ -481,6 +513,7 @@ def main():
                     (directory / "blocked.json").write_text(
                         json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
+        commit()  # 答复入账后才推进群读取位置
         return exit_code
 
     result = process(args.sources, args.output)

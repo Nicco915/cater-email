@@ -39,7 +39,7 @@ from cater.app.errors import MailTransportError, SendRejectedError, SendUnknownE
 from cater.app.mail.message import parse_mail
 from cater.app.supplement import _QUOTE_BOUNDARIES, strip_quoted
 
-from . import events, ops
+from . import events, ops, wakeup
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
 from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
@@ -555,6 +555,12 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
             blocked = subtask / "blocked.json"
             if blocked.exists():
                 result = _read_json(blocked, {})
+            elif not wakeup.ticket_wakeup(subtask):
+                # 业务等待（含反复无进展）：不进入模型，按落盘状态汇总
+                result = wakeup.parked_result(subtask) or {
+                    "status": "waiting_input", "artifacts": [],
+                    "business_identity": None,
+                    "issues": [{"code": "AWAITING_ANSWER", "message": "等待业务答复"}]}
             else:
                 output = subtask / "output"
                 subtask_meta = _read_json(subtask / "subtask.json", {})
@@ -636,9 +642,22 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
 
 def run_cycle(config, gateway, client, root, *, complete=None, references=None,
               from_address=None, run_ticket=None):
-    """One monitored-mailbox cycle: watermark poll, stage, advance groups."""
+    """One monitored-mailbox cycle: group collect, watermark poll, stage,
+    advance groups.
+
+    When a Feishu client is present the cycle first pulls the group
+    incrementally (persisted cursor) and journals business replies and
+    difference confirmations into each ticket's own files, so parked tickets
+    wake from local state instead of re-reading the group.
+    """
+    from .feishu import distribute_replies, poll_group
+
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    commit = None
+    if client is not None:
+        messages, commit = poll_group(client, root)
+        distribute_replies(client, root, messages)
     account, folder = config.mail.account, config.mail.folder
     state = _read_json(root / STATE_FILE, {})
     cursor = state.get(f"{account}|{folder}")
@@ -651,6 +670,8 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
                                         "uid_validity": scan.uid_validity,
                                         "first_scan_completed": True}
         _write_json(root / STATE_FILE, state)
+        if commit:
+            commit()
         return []
     for raw in scan.messages:
         stage_message(raw, root, config)
@@ -660,6 +681,8 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
     if scan.skipped_oversized:
         state[f"{account}|{folder}"]["skipped_oversized"] = list(scan.skipped_oversized)
     _write_json(root / STATE_FILE, state)
+    if commit:
+        commit()  # 群消息与任务组都入账后才推进读取位置
 
     results = []
     for group_dir in sorted(root.glob("mail-*")):
