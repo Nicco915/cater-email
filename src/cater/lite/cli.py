@@ -24,16 +24,22 @@ from .feishu import AwaitingAnswer
 DEFAULT_RECIPE_DIR = Path(__file__).resolve().parents[3] / "config" / "lite-recipes"
 
 
-def input_version(sources):
-    """Fingerprint of the ticket's current inputs: any supplement, replacement
-    or body edit changes it, which invalidates a persisted conversation whose
-    reads and verdicts predate the change."""
+def input_version(sources, journal=None):
+    """Fingerprint of the ticket's current inputs and business answers.
+
+    Any supplement, replacement or body edit changes the source part; a new
+    answer or correction changes the answers part. Artifacts and persisted
+    conversations tied to an older version must not be delivered or resumed.
+    """
     import hashlib
 
     items = []
     for path in sources:
         stat = Path(path).stat()
         items.append([Path(path).name, stat.st_size, stat.st_mtime_ns])
+    if journal is not None:
+        from .feishu import answers_digest
+        items.append(["answers", answers_digest(journal)])
     return hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
 
 
@@ -83,6 +89,7 @@ def run_scanned_ticket(directory, work, *, source):
     """
     from . import events as lite_events
     from . import ops as lite_ops
+    from . import wakeup as lite_wakeup
     from .agent import AgentStalled
     from .standard import StandardRejected
 
@@ -112,8 +119,14 @@ def run_scanned_ticket(directory, work, *, source):
             # 模型轮数耗尽：再跑只会重复同一循环，定格等同核验拒绝
             result = {"status": "blocked", "artifacts": [],
                       "issues": [{"code": "AGENT_STALLED", "message": str(stalled)}]}
+        except Exception as exc:  # noqa: BLE001 — 临时错误：退避重试，耗尽定格需人工
+            result = lite_wakeup.note_failure(directory, f"{type(exc).__name__}: {exc}")
         finally:
             marker.unlink(missing_ok=True)
+        codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+        if result.get("status") != "error" and not codes & {
+                "RETRY_SCHEDULED", "RETRY_EXHAUSTED"}:
+            lite_wakeup.clear_retry(directory)  # 有定论：结束退避
     if result.get("status") == "ready":
         lite_events.record(directory, "task_ready",
                            ticket=result.get("business_identity"), source=source)
@@ -271,6 +284,11 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
 
         from .recipes import read_recipe
 
+        def versioned(result):
+            # 产物与生成时的资料、答复版本关联：交付前按此复核，旧版本产物不交付
+            return {**result, "input_version": input_version(
+                sources, output / "feishu-answers.json")}
+
         candidates = [Path(recipe)] if recipe else sorted(DEFAULT_RECIPE_DIR.glob("*.json"))
         matches = []
         for candidate in candidates:
@@ -290,10 +308,10 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                            "issues": [{"code": suspended.code, "message": str(suspended)}]}
                 if suspended.business_identity:
                     outcome["business_identity"] = suspended.business_identity
-                return {**outcome, **extra}
+                return versioned({**outcome, **extra})
             if destination and destination.get("alpha3"):
                 extra["destination"] = destination  # 目的国取自本票原件的来源记录
-            return {**result, **extra}
+            return versioned({**result, **extra})
         if complete is None:
             raise ValueError("配方未匹配，请配置 DEEPSEEK_API_KEY 以识别该票")
 
@@ -310,9 +328,10 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         }
         handlers = dict(list_files=list_files, read_rows=read_rows, ask_business=ask_business,
                         submit_standard=submit_standard)
-        return run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json",
-                         state_path=output / "agent-state.json", facts=answers,
-                         input_version=input_version(sources))
+        result = run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json",
+                           state_path=output / "agent-state.json", facts=answers,
+                           input_version=input_version(sources))
+        return versioned(result)
 
 
 def deepseek_settings():

@@ -262,6 +262,7 @@ def restore(root, task_name, subtask_name=None, *, reason=""):
             # 取消后恢复：未决业务问题一律换新编号（含无子票的飞书/本地目录）
             _supersede_unresolved_questions(directory)
         (directory / "blocked.json").unlink(missing_ok=True)  # 恢复后重新核验
+        (directory / "retry.json").unlink(missing_ok=True)  # 退避计数一并清零
         (directory / _PROCESSING).unlink(missing_ok=True)  # 崩溃遗留的显示标记一并清掉
         events.record(group_dir, "ticket_restored",
                       subtask=subtask_name, was_cancelled=was_cancelled, reason=reason)

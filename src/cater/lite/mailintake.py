@@ -504,6 +504,24 @@ def process_group(group_dir, config, gateway, client, *, complete=None, referenc
                               run_ticket=run_ticket)
 
 
+def subtask_input_version(group_dir, subtask_name, *, has_body=None):
+    """Current input fingerprint of one subtask (sources + effective answers)."""
+    from .cli import input_version
+
+    group_dir = Path(group_dir)
+    subtask = group_dir / "subtasks" / subtask_name
+    meta = _read_json(subtask / "subtask.json", {})
+    workbook = group_dir / "attachments" / str(meta.get("workbook", ""))
+    if not workbook.exists():
+        return None
+    body_html = group_dir / "body.html"
+    if has_body is None:
+        has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
+    sources = [workbook] + ([body_html] if has_body else []) \
+        + supplement_sources(group_dir, subtask_name)
+    return input_version(sources, subtask / "output" / "feishu-answers.json")
+
+
 def _process_group(group_dir, config, gateway, client, *, complete=None, references=None,
                    from_address=None, run_ticket=None):
     from .cli import run_local
@@ -536,6 +554,15 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
         cancelled, archived = ops.is_cancelled(subtask), ops.is_archived(subtask)
         partially_cancelled = partially_cancelled or cancelled
         done = subtask / "done.json"
+        stale = False
+        if done.exists() and not (cancelled or archived):
+            # 发送前的资料版本核验：产物须对应当前资料与有效答复，
+            # 否则旧版本产物不得交付，按当前版本重跑重验
+            existing = _read_json(done, {})
+            version = existing.get("input_version")
+            current = subtask_input_version(group_dir, subtask.name, has_body=has_body)
+            if version and current and version != current:
+                stale = True
         if cancelled:
             # 取消仍阻断：即使有产物也不计入齐备，合并回执暂停
             events.record(group_dir, "subtask_skipped",
@@ -543,7 +570,7 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
             result = {"status": "cancelled", "artifacts": [],
                       "business_identity": _read_json(done, {}).get("business_identity"),
                       "issues": []}
-        elif done.exists():
+        elif done.exists() and not stale:
             # 已齐备的产物永远算数：归档只影响展示，不把可用产物变回未齐备
             result = _read_json(done, {})
         elif archived:
@@ -552,11 +579,14 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
             result = {"status": "archived", "artifacts": [],
                       "business_identity": None, "issues": []}
         else:
+            if stale:
+                events.record(group_dir, "subtask_version_stale", subtask=subtask.name)
+                done.rename(subtask / "done.stale.json")
             blocked = subtask / "blocked.json"
             if blocked.exists():
                 result = _read_json(blocked, {})
             elif not wakeup.ticket_wakeup(subtask):
-                # 业务等待（含反复无进展）：不进入模型，按落盘状态汇总
+                # 业务等待（含反复无进展）与技术退避：不进入模型，按落盘状态汇总
                 result = wakeup.parked_result(subtask) or {
                     "status": "waiting_input", "artifacts": [],
                     "business_identity": None,
@@ -601,16 +631,30 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                 finally:
                     marker.unlink(missing_ok=True)
                 if result.get("status") == "ready":
+                    wakeup.clear_retry(subtask)
                     result.setdefault("business_identity", None)
                     _write_json(done, result)
                     events.record(group_dir, "subtask_ready",
                                   subtask=subtask.name,
                                   ticket=result.get("business_identity"))
                 else:
+                    if result.get("status") == "error":
+                        # 临时错误：退避重试（持久化次数与下次时间），耗尽定格需人工
+                        result = wakeup.note_failure(
+                            subtask, result["issues"][0]["message"]
+                            if result.get("issues") else "PROCESS_ERROR")
+                        events.record(group_dir, "subtask_retry",
+                                      subtask=subtask.name,
+                                      code=result["issues"][0]["code"])
+                        if result["status"] == "blocked":
+                            _write_json(blocked, result)
+                    else:
+                        wakeup.clear_retry(subtask)  # 已有定论（等待/定格），不再退避
                     codes = {str(issue.get("code")) for issue in result.get("issues", [])}
                     events.record(group_dir, "subtask_waiting",
                                   subtask=subtask.name, codes=sorted(codes))
-                    if result.get("status") != "error" and not codes <= BUSINESS_ISSUES:
+                    if (result.get("status") not in ("error", "blocked")
+                            and not codes <= BUSINESS_ISSUES | wakeup.TECHNICAL_ISSUES):
                         _write_json(blocked, result)  # 组不确定或数据问题只停本票
 
         if result.get("business_identity"):

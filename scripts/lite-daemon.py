@@ -57,6 +57,8 @@ NETWORK_MARKERS = (
 )
 # 仅业务等待（发票差额确认、票内目的国答复）不算失败，其余 issue 视为该票失败
 BUSINESS_ISSUES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
+# 技术重试是调度状态：退避期间不算失败也不反复运行
+RETRY_ISSUES = {"RETRY_SCHEDULED"}
 # 发送侧待处理：SMTP 不确定或授权未开启，等待人工核验/授权，不计入扫描错误
 SEND_PENDING_ISSUES = {"SEND_UNKNOWN", "SEND_DISABLED"}
 # 取消/归档是网页操作的稳定业务状态，不算扫描错误
@@ -164,6 +166,8 @@ def classify(returncode, stdout, stderr):
             codes = issue_codes(document)
             if set(codes) <= BUSINESS_ISSUES:
                 waiting.append(identity)
+            elif set(codes) <= RETRY_ISSUES:
+                waiting.append(f"{identity}(技术重试)")
             elif set(codes) <= BUSINESS_ISSUES | SEND_PENDING_ISSUES:
                 send_pending.append(identity)
             elif set(codes) <= OPERATOR_STATES:
@@ -240,6 +244,16 @@ def dir_state(entry):
         data = json.loads(blocked.read_text(encoding="utf-8"))
         codes = sorted({str(issue.get("code", "?")) for issue in data.get("issues", [])})
         record.update(state="failed", detail="issues=" + ",".join(codes))
+        return record
+    retry = entry / "retry.json"
+    if retry.exists():
+        try:
+            data = json.loads(retry.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            data = {}
+        record.update(state="retry",
+                      detail=f"技术重试中（第 {data.get('attempts', '?')} 次）："
+                             f"{data.get('last_error', '')}"[:140])
         return record
     if (output / "standard.json").exists():
         record.update(state="failed", detail="已提交标准件但未通过核验，详见日志")
@@ -353,6 +367,9 @@ def merge_results(tasks, documents, stamp):
             if set(codes) <= BUSINESS_ISSUES:
                 record.update(state="waiting_reply",
                               detail="等待业务答复: " + ",".join(codes))
+            elif set(codes) <= RETRY_ISSUES:
+                record.update(state="retry",
+                              detail="技术重试待到期: " + first_issue_message(document))
             elif "SEND_DISABLED" in codes:
                 record.update(state="send_unknown",
                               detail="发送未授权（sending 开关未启用），出表已就绪待授权发送")

@@ -467,6 +467,18 @@ def ask_business_question(client, journal, question, *, context):
     return effective_answer(entry)
 
 
+def answers_digest(journal):
+    """Stable digest of the journal's effective answers, for version checks.
+
+    Only the effective answer per entry counts (answer or latest
+    correction), so a new correction changes the digest while bookkeeping
+    (muting, reply ids) does not.
+    """
+    entries = _read_journal(journal).get("entries", [])
+    return [[entry.get("question_id"), (effective_answer(entry) or {}).get("answer")]
+            for entry in entries]
+
+
 def consume_corrections(journal):
     """Clear ``correction_pending`` flags; True when any correction was pending.
 

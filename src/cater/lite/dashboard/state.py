@@ -15,7 +15,7 @@ STATE_NAMES = {
     "pending": "待处理", "processing": "处理中", "waiting_reply": "待答复",
     "answered": "已答复待恢复", "send_unknown": "发送不确定", "ready": "完成",
     "failed": "失败", "cancelled": "已取消", "archived": "已归档",
-    "partially_cancelled": "部分取消",
+    "partially_cancelled": "部分取消", "retry": "技术重试",
 }
 
 
@@ -83,6 +83,12 @@ def dir_state(directory):
         if messages:
             detail += "：" + messages[0][:120]
         record.update(state="failed", detail=detail)
+        return record
+    retry = _read(directory / "retry.json", None)
+    if retry:
+        record.update(state="retry",
+                      detail=f"技术重试中（第 {retry.get('attempts', '?')} 次）："
+                             f"{retry.get('last_error', '')}"[:140])
         return record
     if (output / "standard.json").exists():
         record.update(state="failed", detail="已提交标准件但未通过核验")

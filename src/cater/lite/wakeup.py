@@ -8,11 +8,16 @@ waiting on the group, muted no-progress loops, blocked, cancelled, archived
 or done — is skipped without spending a model call or a group read.
 """
 import json
+import time
 from pathlib import Path
 
 from . import ops
 
 BUSINESS_ISSUES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
+RETRY_FILE = "retry.json"
+RETRY_DELAYS = (60, 300, 900)  # 逐步拉长：第 1/2/3 次额外重试的间隔（秒）
+RETRY_MAX_EXTRA = 3  # 首次失败之外最多额外自动重试三次
+TECHNICAL_ISSUES = {"RETRY_SCHEDULED"}
 
 
 def _read_json(path, default):
@@ -23,6 +28,13 @@ def _read_json(path, default):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return default
+
+
+def _write_json(path, data):
+    path = Path(path)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
 
 
 def _entry_by_id(journal, question_id):
@@ -44,6 +56,42 @@ def _business_wait_resolved(output, question_id):
     return bool(entry.get("answer"))
 
 
+def note_failure(directory, message, *, now=None):
+    """Record one transient failure and return the ticket's parked result.
+
+    Intervals grow per attempt and persist across restarts; during the wait
+    the group gets no reminders. After the extra retries are exhausted the
+    ticket freezes as needing a human (caller stores the blocked result).
+    """
+    now = time.time() if now is None else now
+    directory = Path(directory)
+    state = _read_json(directory / RETRY_FILE, {})
+    attempts = int(state.get("attempts", 0)) + 1
+    if attempts > RETRY_MAX_EXTRA:
+        _write_json(directory / RETRY_FILE,
+                    {"attempts": attempts, "last_error": message, "at": now})
+        return {"status": "blocked", "artifacts": [],
+                "issues": [{"code": "RETRY_EXHAUSTED",
+                            "message": f"连续临时失败 {attempts} 次，需人工处理：{message}"}]}
+    delay = RETRY_DELAYS[min(attempts - 1, len(RETRY_DELAYS) - 1)]
+    _write_json(directory / RETRY_FILE,
+                {"attempts": attempts, "next_at": now + delay,
+                 "last_error": message, "at": now})
+    return {"status": "waiting_input", "artifacts": [],
+            "issues": [{"code": "RETRY_SCHEDULED",
+                        "message": f"临时失败，{delay} 秒后第 {attempts} 次额外重试：{message}"}]}
+
+
+def clear_retry(directory):
+    """A definitive outcome (ready, business wait, frozen) ends the backoff."""
+    (Path(directory) / RETRY_FILE).unlink(missing_ok=True)
+
+
+def retry_state(directory):
+    """The persisted backoff record, or None."""
+    return _read_json(Path(directory) / RETRY_FILE, None)
+
+
 def ticket_wakeup(directory):
     """True when the ticket may make progress this cycle (local files only)."""
     directory = Path(directory)
@@ -51,9 +99,10 @@ def ticket_wakeup(directory):
         return False
     if ops.operator_state(directory):
         return False
-    retry = _read_json(directory / "retry.json", None)
+    retry = _read_json(directory / RETRY_FILE, None)
     if retry is not None:
-        import time
+        if int(retry.get("attempts", 0)) > RETRY_MAX_EXTRA:
+            return False  # 重试耗尽：需人工处理
         return time.time() >= retry.get("next_at", 0)
     output = directory / "output"
     state = _read_json(output / "agent-state.json", None)
@@ -79,10 +128,17 @@ def ticket_wakeup(directory):
 def parked_result(directory):
     """The waiting document a gated ticket would report, derived from disk.
 
-    Returns None for tickets that are not parked on a business wait (done,
-    blocked, operator-flagged or retry-scheduled — callers report those).
+    Returns None for tickets that are not parked on a business or technical
+    wait (done, blocked, operator-flagged or retry-exhausted — callers
+    report those).
     """
     directory = Path(directory)
+    retry = _read_json(directory / RETRY_FILE, None)
+    if retry is not None and int(retry.get("attempts", 0)) <= RETRY_MAX_EXTRA:
+        return {"status": "waiting_input", "artifacts": [], "business_identity": None,
+                "issues": [{"code": "RETRY_SCHEDULED",
+                            "message": f"技术重试待到期（第 {retry.get('attempts')} 次）："
+                                       f"{retry.get('last_error', '')}"}]}
     output = directory / "output"
     question = _read_json(output / "feishu-question.json", {})
     if question and not question.get("confirmation"):
