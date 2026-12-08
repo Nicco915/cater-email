@@ -72,7 +72,13 @@ def dir_state(directory):
     if blocked.exists():
         data = _read(blocked, {})
         codes = sorted({str(issue.get("code", "?")) for issue in data.get("issues", [])})
-        record.update(state="failed", detail="issues=" + ",".join(codes))
+        detail = "issues=" + ",".join(codes)
+        messages = [str(issue.get("message", "")).strip()
+                    for issue in data.get("issues", [])]
+        messages = [m for m in messages if m]
+        if messages:
+            detail += "：" + messages[0][:120]
+        record.update(state="failed", detail=detail)
         return record
     if (output / "standard.json").exists():
         record.update(state="failed", detail="已提交标准件但未通过核验")

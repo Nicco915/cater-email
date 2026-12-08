@@ -67,6 +67,7 @@ def run_scanned_ticket(directory, work, *, source):
     """
     from . import events as lite_events
     from . import ops as lite_ops
+    from .standard import StandardRejected
 
     directory = Path(directory).resolve()
     flag = lite_ops.operator_state(directory)
@@ -85,6 +86,11 @@ def run_scanned_ticket(directory, work, *, source):
         lite_events.record(directory, "task_processing_started", source=source)
         try:
             result = work()
+        except StandardRejected as rejected:
+            # 核验拒绝是确定性的：定格原因，不再每轮重试；
+            # 恢复（ops.restore）后重新核验
+            result = {"status": "blocked", "artifacts": [],
+                      "issues": [{"code": "STANDARD_REJECTED", "message": str(rejected)}]}
         finally:
             marker.unlink(missing_ok=True)
     if result.get("status") == "ready":
@@ -203,16 +209,23 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             return {"answer_id": key, "answer": answer}
 
         def submit_standard(document):
+            from .standard import StandardRejected
             path = output / "standard.json"
             path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-            result = run_standard(path, books, str(output), mail_tables=tables,
-                                  references=references, answers=answers)
-            pending = result.get("invoice_difference")
-            if pending and confirm_difference:
-                confirmation = confirm_difference(pending)
-                if confirmation:
-                    result = run_standard(path, books, str(output), mail_tables=tables,
-                                          references=references, answers=answers, confirmations=[confirmation])
+            try:
+                result = run_standard(path, books, str(output), mail_tables=tables,
+                                      references=references, answers=answers)
+                pending = result.get("invoice_difference")
+                if pending and confirm_difference:
+                    confirmation = confirm_difference(pending)
+                    if confirmation:
+                        result = run_standard(path, books, str(output), mail_tables=tables,
+                                              references=references, answers=answers,
+                                              confirmations=[confirmation])
+            except ValueError as exc:
+                # 核验拒绝是确定性的：同票同源重跑必然同样失败，
+                # 必须定格给业务看原因，而不是当临时错误每轮重试
+                raise StandardRejected(str(exc)) from exc
             return {k: result[k] for k in ("status", "issues", "artifacts", "business_identity")}
 
         from .recipes import read_recipe
@@ -357,6 +370,8 @@ def main():
             directory = Path(directory)
             if (directory / "done.json").exists():
                 continue
+            if (directory / "blocked.json").exists():
+                continue  # 核验拒绝已定格，等恢复（ops.restore 清除后再重跑）
 
             def work(directory=directory, source=source):
                 result = process([source], directory / "output", task=directory.name)
@@ -375,6 +390,9 @@ def main():
                     json.dumps(result, ensure_ascii=False), encoding="utf-8")
             else:
                 exit_code = 1
+                if result["status"] == "blocked":
+                    (directory / "blocked.json").write_text(
+                        json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return exit_code
 
@@ -414,6 +432,9 @@ def main():
                     json.dumps(result, ensure_ascii=False), encoding="utf-8")
             else:
                 exit_code = 1
+                if result["status"] == "blocked":
+                    (directory / "blocked.json").write_text(
+                        json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return exit_code
 

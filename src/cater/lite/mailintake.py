@@ -43,6 +43,7 @@ from . import events, ops
 from .deliver import thread_reply
 from .destination import derive_destination, ticket_destination, workbook_destination
 from .feishu import AwaitingAnswer, confirm_difference, ticket_ask
+from .standard import StandardRejected
 
 STATE_FILE = "mail-state.json"
 WORKBOOK_SUFFIXES = (".xlsx", ".xls")
@@ -575,6 +576,12 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     result = {"status": "waiting_input", "artifacts": [],
                               "issues": [{"code": "AWAITING_ANSWER",
                                           "message": str(waiting)}]}
+                except StandardRejected as rejected:
+                    # 核验拒绝：确定性失败，定格原因停本票（补件/恢复后重跑），
+                    # 绝不当临时错误每轮重试
+                    result = {"status": "blocked", "artifacts": [],
+                              "issues": [{"code": "STANDARD_REJECTED",
+                                          "message": str(rejected)}]}
                 except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
                     result = {"status": "error", "artifacts": [],
                               "issues": [{"code": "PROCESS_ERROR",

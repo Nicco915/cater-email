@@ -1069,3 +1069,92 @@ def test_late_supplement_never_reopens_completed_or_send_pending(tmp_path):
     index = json.loads(next(root2.glob("mail-*/supplements.json"))
                        .read_text(encoding="utf-8"))
     assert index[0]["status"] == "ignored_send_pending"
+
+
+# --- 核验拒绝定格（STANDARD_REJECTED）：确定性失败不重试，恢复后可重跑 ---------
+
+
+def test_standard_rejection_blocks_subtask_instead_of_retrying(tmp_path):
+    from cater.lite import ops
+    from cater.lite.dashboard.state import dir_state
+    from cater.lite.standard import StandardRejected
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋", message_id="<rej@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    calls = {"n": 0}
+
+    def rejecting_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        raise StandardRejected("整机邮件字段须来自同一行")
+
+    results = cycle(mailbox, group, root, run_ticket=rejecting_ticket)
+    assert {issue["code"] for issue in results[0]["issues"]} == {"STANDARD_REJECTED"}
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+    blocked = json.loads((subtask / "blocked.json").read_text(encoding="utf-8"))
+    assert blocked["issues"][0]["message"] == "整机邮件字段须来自同一行"
+    assert "整机邮件字段须来自同一行" in dir_state(subtask)["detail"]
+
+    cycle(mailbox, group, root, run_ticket=rejecting_ticket)
+    assert calls["n"] == 1  # 已定格：不再每轮重试
+
+    ops.restore(root, results[0]["task"], "t1")
+    cycle(mailbox, group, root, run_ticket=rejecting_ticket)
+    assert calls["n"] == 2  # 恢复后重新核验
+
+
+def test_transient_process_error_still_retries_without_blocking(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    cycle(mailbox, group, root)
+    mailbox.messages.append(make_eml("目的国：阿联酋", message_id="<err@test>",
+                                     attachments=[("t.xlsx", b"data")]))
+    calls = {"n": 0}
+
+    def flaky_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        raise RuntimeError("network down")
+
+    results = cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert {issue["code"] for issue in results[0]["issues"]} == {"PROCESS_ERROR"}
+    assert not next(root.glob("mail-*/subtasks/t1/blocked.json"), None) is not None
+    cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert calls["n"] == 2  # 临时错误保持重试语义
+
+
+def test_run_scanned_ticket_converts_standard_rejection(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+    from cater.lite.standard import StandardRejected
+
+    directory = tmp_path / "local-1"
+    directory.mkdir()
+    result = run_scanned_ticket(
+        directory, lambda: (_ for _ in ()).throw(StandardRejected("标准件值与原件不符")),
+        source="local")
+    assert result["status"] == "blocked"
+    assert result["issues"][0]["code"] == "STANDARD_REJECTED"
+    assert result["issues"][0]["message"] == "标准件值与原件不符"
+
+
+def test_pending_tasks_skips_blocked_directories(tmp_path):
+    directory = tmp_path / "local-1"
+    (directory / "input").mkdir(parents=True)
+    (directory / "input" / "a.xlsx").write_bytes(b"x")
+    assert [item[0].name for item in pending_tasks(tmp_path)] == ["local-1"]
+    (directory / "blocked.json").write_text("{}", encoding="utf-8")
+    assert list(pending_tasks(tmp_path)) == []
+
+
+def test_run_local_wraps_verification_valueerror_as_standard_rejected(tmp_path, monkeypatch):
+    import cater.lite.standard as standard
+    from cater.lite.standard import StandardRejected
+
+    def boom(*args, **kwargs):
+        raise ValueError("整机邮件字段须来自同一行")
+    monkeypatch.setattr(standard, "run_standard", boom)
+    with pytest.raises(StandardRejected, match="整机邮件字段须来自同一行"):
+        run_local([QM30], tmp_path / "out", None, ask=lambda q: "1")

@@ -7,6 +7,16 @@ from cater.core.models import Issue
 from .checker import check_invoice_lines, invoice_difference
 
 
+class StandardRejected(ValueError):
+    """A submitted standard document failed verification deterministically.
+
+    Unlike a transient processing error, re-running the same ticket against
+    the same sources fails identically, so callers must freeze the ticket
+    with the reason instead of retrying it every cycle. Subclasses
+    ``ValueError`` for backwards compatibility with existing callers.
+    """
+
+
 def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
                            coverage, invoice_total_cell, confirmations=()):
     """Use the same records for checking and output.

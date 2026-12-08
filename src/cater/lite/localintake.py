@@ -51,6 +51,8 @@ def pending_tasks(root):
     for directory in sorted(root.glob("local-*")):
         if not directory.is_dir() or (directory / "done.json").exists():
             continue
+        if (directory / "blocked.json").exists():
+            continue  # 核验拒绝已定格，等恢复（ops.restore 清除后再重跑）
         input_dir = directory / "input"
         if not input_dir.is_dir():
             continue  # 监视目录本身（root/local-input）也匹配 local-*，不是任务
