@@ -1116,7 +1116,9 @@ def test_standard_rejection_blocks_subtask_instead_of_retrying(tmp_path):
     assert calls["n"] == 2  # 恢复后重新核验
 
 
-def test_transient_process_error_still_retries_without_blocking(tmp_path):
+def test_transient_process_error_retries_with_backoff_then_freezes(tmp_path):
+    from cater.lite import ops
+
     mailbox = FakeMailbox()
     group = FakeGroup()
     root = tmp_path / "intake"
@@ -1130,10 +1132,36 @@ def test_transient_process_error_still_retries_without_blocking(tmp_path):
         raise RuntimeError("network down")
 
     results = cycle(mailbox, group, root, run_ticket=flaky_ticket)
-    assert {issue["code"] for issue in results[0]["issues"]} == {"PROCESS_ERROR"}
-    assert not next(root.glob("mail-*/subtasks/t1/blocked.json"), None) is not None
+    assert {issue["code"] for issue in results[0]["issues"]} == {"RETRY_SCHEDULED"}
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+    assert not (subtask / "blocked.json").exists()
+
     cycle(mailbox, group, root, run_ticket=flaky_ticket)
-    assert calls["n"] == 2  # 临时错误保持重试语义
+    assert calls["n"] == 1  # 退避未到期：不重复运行
+
+    def make_due():
+        retry = json.loads((subtask / "retry.json").read_text(encoding="utf-8"))
+        retry["next_at"] = 0
+        (subtask / "retry.json").write_text(json.dumps(retry), encoding="utf-8")
+
+    make_due()  # 模拟重试到期
+    results = cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert calls["n"] == 2
+    assert {issue["code"] for issue in results[0]["issues"]} == {"RETRY_SCHEDULED"}
+
+    for _ in range(2):  # 第 3、4 次失败：额外重试耗尽，定格需人工
+        make_due()
+        results = cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert calls["n"] == 4
+    assert {issue["code"] for issue in results[0]["issues"]} == {"RETRY_EXHAUSTED"}
+    assert (subtask / "blocked.json").exists()
+    cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert calls["n"] == 4  # 定格后不再自动重试
+
+    ops.restore(root, results[0]["task"], "t1")  # 人工恢复：次数清零重跑
+    assert not (subtask / "retry.json").exists()
+    cycle(mailbox, group, root, run_ticket=flaky_ticket)
+    assert calls["n"] == 5
 
 
 def test_run_scanned_ticket_converts_standard_rejection(tmp_path):

@@ -450,3 +450,277 @@ def test_mail_subtask_wakes_from_journaled_reply(tmp_path):
     again = run_cycle(config(), mailbox, group, root, run_ticket=waiting_ticket)
     assert calls["n"] == 2  # 交付后重扫不再运行
     assert len(mailbox.sent) == 1
+
+
+# --- 技术重试退避 -------------------------------------------------------------------
+
+
+def test_scanned_ticket_retry_backoff_and_exhaustion(tmp_path):
+    from cater.lite import ops
+    from cater.lite.cli import run_scanned_ticket
+
+    directory = tmp_path / "local-1"
+    (directory / "input").mkdir(parents=True)
+    calls = {"n": 0}
+
+    def flaky():
+        calls["n"] += 1
+        raise ConnectionResetError("网络中断")
+
+    result = run_scanned_ticket(directory, flaky, source="local")
+    assert result["status"] == "waiting_input"
+    assert result["issues"][0]["code"] == "RETRY_SCHEDULED"
+    retry = json.loads((directory / "retry.json").read_text(encoding="utf-8"))
+    assert retry["attempts"] == 1 and retry["next_at"] > retry["at"]
+    assert ticket_wakeup(directory) is False  # 退避未到期不进入
+    parked = parked_result(directory)
+    assert parked["issues"][0]["code"] == "RETRY_SCHEDULED"
+
+    retry["next_at"] = 0  # 模拟到期（重启后仍按落盘时间判断）
+    (directory / "retry.json").write_text(json.dumps(retry), encoding="utf-8")
+    assert ticket_wakeup(directory) is True
+    run_scanned_ticket(directory, flaky, source="local")
+    retry = json.loads((directory / "retry.json").read_text(encoding="utf-8"))
+    assert retry["attempts"] == 2
+    assert retry["next_at"] - retry["at"] == 300  # 间隔逐步拉长
+
+    for expected in (3, 4):  # 额外三次后耗尽
+        retry = json.loads((directory / "retry.json").read_text(encoding="utf-8"))
+        retry["next_at"] = 0
+        (directory / "retry.json").write_text(json.dumps(retry), encoding="utf-8")
+        result = run_scanned_ticket(directory, flaky, source="local")
+    assert calls["n"] == 4
+    assert result["status"] == "blocked"
+    assert result["issues"][0]["code"] == "RETRY_EXHAUSTED"
+    assert "需人工处理" in result["issues"][0]["message"]
+    (directory / "blocked.json").write_text(json.dumps(result), encoding="utf-8")
+    assert ticket_wakeup(directory) is False  # 耗尽后不再自动重试
+
+    ops.restore(tmp_path, directory.name)  # 人工恢复：清零重跑
+    assert not (directory / "retry.json").exists()
+    result = run_scanned_ticket(directory, lambda: {"status": "ready", "issues": [],
+                                                    "artifacts": []},
+                                source="local")
+    assert result["status"] == "ready"
+
+
+def test_success_clears_retry_backoff(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+
+    directory = tmp_path / "local-1"
+    directory.mkdir()
+    run_scanned_ticket(directory, lambda: (_ for _ in ()).throw(RuntimeError("x")),
+                       source="local")
+    assert (directory / "retry.json").exists()
+    retry = json.loads((directory / "retry.json").read_text(encoding="utf-8"))
+    retry["next_at"] = 0
+    (directory / "retry.json").write_text(json.dumps(retry), encoding="utf-8")
+    run_scanned_ticket(directory, lambda: {"status": "waiting_input", "artifacts": [],
+                                           "issues": [{"code": "AWAITING_ANSWER",
+                                                       "message": "等答复"}]},
+                       source="local")
+    assert not (directory / "retry.json").exists()  # 有定论即结束退避
+
+
+# --- 发送前资料版本核验 ---------------------------------------------------------------
+
+
+def stage_group(mailbox, group, root, workbook, *, message_id="<ver@test>"):
+    run_cycle(config(), mailbox, group, root)
+    mailbox.messages.append(make_eml("版本票", message_id=message_id,
+                                     attachments=[("t.xlsx", workbook.read_bytes())]))
+    return root
+
+
+def test_stale_done_artifacts_are_rerun_before_delivery(tmp_path):
+    from cater.lite.mailintake import subtask_input_version
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = stage_group(mailbox, group, tmp_path / "intake",
+                       make_workbook(tmp_path / "t.xlsx"))
+    offline = config()
+    offline.sending = SendingConfig()  # 未授权发送：出表就绪但暂不发送
+
+    calls = {"n": 0}
+
+    def ready_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+        return {"status": "ready", "issues": [], "business_identity": "SYN-VER",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}],
+                "input_version": subtask_input_version(group_dir, "t1")}
+
+    results = run_cycle(offline, mailbox, group, root, run_ticket=ready_ticket)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_DISABLED"]
+    assert calls["n"] == 1 and not mailbox.sent
+    run_cycle(offline, mailbox, group, root, run_ticket=ready_ticket)
+    assert calls["n"] == 1  # 版本一致：不重复运行
+
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+    done = json.loads((subtask / "done.json").read_text(encoding="utf-8"))
+    done["input_version"] = "outdated"  # 产物变成旧版本（如补件/更正后）
+    (subtask / "done.json").write_text(json.dumps(done), encoding="utf-8")
+
+    run_cycle(offline, mailbox, group, root, run_ticket=ready_ticket)
+    assert calls["n"] == 2  # 旧版本产物不交付：按当前版本重跑重验
+    assert (subtask / "done.stale.json").exists()
+    assert not mailbox.sent  # 重验期间仍未发送
+    run_cycle(offline, mailbox, group, root, run_ticket=ready_ticket)
+    assert calls["n"] == 2  # 新版本稳定，不再重跑
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"  # 授权后按现行规则发送当前版本
+    assert len(mailbox.sent) == 1 and calls["n"] == 2
+
+
+def test_correction_after_done_invalidates_artifacts(tmp_path):
+    from cater.lite.mailintake import subtask_input_version
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = stage_group(mailbox, group, tmp_path / "intake",
+                       make_workbook(tmp_path / "t.xlsx"))
+
+    def park(sources, output, complete, **kwargs):
+        return {"status": "waiting_input", "artifacts": [],
+                "issues": [{"code": "AWAITING_ANSWER", "message": "暂挂"}]}
+
+    offline = config()
+    offline.sending = SendingConfig()  # 未授权发送：出表就绪但暂不交付
+    run_cycle(offline, mailbox, group, root, run_ticket=park)  # 只落地任务组
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    subtask = group_dir / "subtasks" / "t1"
+    output = subtask / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / "出口台账表体.xlsx"
+    artifact.write_bytes(b"book")
+    (output / "feishu-answers.json").write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QVER000001",
+         "start_time": 1, "message_id": "om_qv",
+         "answer": {"answer": "刚果", "reply_id": "om_rv"}}]}), encoding="utf-8")
+    (subtask / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": "SYN-VER2",
+         "artifacts": [{"path": str(artifact), "filename": artifact.name, "sha256": "x"}],
+         "input_version": subtask_input_version(group_dir, "t1")}), encoding="utf-8")
+
+    calls = {"n": 0}
+
+    def rerun(sources, out, complete, **kwargs):
+        calls["n"] += 1
+        return {"status": "waiting_input", "artifacts": [],
+                "issues": [{"code": "AWAITING_ANSWER", "message": "重验中等确认"}]}
+
+    results = run_cycle(offline, mailbox, group, root, run_ticket=rerun)
+    assert calls["n"] == 0  # 版本一致：不重跑
+    assert [issue["code"] for issue in results[0]["issues"]] == ["SEND_DISABLED"]
+    assert not mailbox.sent
+
+    group.reply("更正 COG 刚果（布）", parent_id="om_qv")  # 未交付的更正
+    results = run_cycle(offline, mailbox, group, root, run_ticket=rerun)
+    assert calls["n"] == 1  # 更正使答复版本变化：旧产物失效并重跑
+    assert (subtask / "done.stale.json").exists()
+    entry = json.loads((output / "feishu-answers.json").read_text(encoding="utf-8"))["entries"][0]
+    assert entry["answer"]["answer"] == "刚果"  # 旧答复保留
+    assert entry["corrections"][0]["answer"] == "COG 刚果（布）"
+    assert not mailbox.sent  # 重验未完成，不发送
+
+
+# --- 断网补读与长等待 ------------------------------------------------------------------
+
+
+def test_offline_replies_caught_up_on_reconnect(tmp_path):
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    (root / "t1" / "output").mkdir(parents=True)
+    journal = root / "t1" / "output" / "feishu-answers.json"
+    journal.write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QOFF000001",
+         "start_time": group.clock - 80000, "message_id": "om_old_q"}]}), encoding="utf-8")
+    messages, commit = poll_group(group, root)
+    assert messages == []
+    commit()
+
+    # 断网期间：业务引用很早以前的问题答复，另有闲聊
+    group.reply("KAZ 哈萨克斯坦", parent_id="om_old_q")
+    group.reply("闲聊无编号")
+    messages, commit = poll_group(group, root)
+    assert {m["message_id"] for m in messages} == {"om_r1", "om_r2"}  # 恢复后补读
+    distribute_replies(group, root, messages)
+    commit()
+    entry = read_journal(journal)["entries"][0]
+    assert entry["answer"]["answer"] == "KAZ 哈萨克斯坦"  # 旧问题匹配到新回复
+    again, _ = poll_group(group, root)
+    assert again == []  # 不重读不重复入账
+
+
+def test_poll_window_is_incremental_not_from_fixed_start(tmp_path):
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    root.mkdir()
+    starts = []
+    original = group.history
+
+    def history(start_time):
+        starts.append(start_time)
+        return original(start_time)
+
+    group.history = history
+    group.reply("第一条")
+    messages, commit = poll_group(group, root)
+    commit()
+    group.reply("第二条")
+    messages, commit = poll_group(group, root)
+    commit()
+    assert starts[0] == 0  # 首次：无记录全量一次
+    assert [m["message_id"] for m in messages] == ["om_r2"]  # 只读增量
+    assert starts[1] > group.clock - 400  # 之后：增量加短重叠，不从固定旧起点翻页
+
+
+def test_slow_ticket_does_not_block_other_tickets_answers(tmp_path):
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    run_cycle(config(), mailbox, group, root)
+    wb_a, wb_b = make_workbook(tmp_path / "a.xlsx", "甲"), make_workbook(tmp_path / "b.xlsx", "乙")
+    mailbox.messages.append(make_eml("两票", message_id="<slow@test>",
+                                     attachments=[("a.xlsx", wb_a.read_bytes()),
+                                                  ("b.xlsx", wb_b.read_bytes())]))
+
+    def parking(sources, output, complete, **kwargs):
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        name = Path(sources[0]).name
+        try:
+            ticket_ask(group, output / "feishu-answers.json", name)(f"{name} 目的国？")
+        except AwaitingAnswer as waiting:
+            return {"status": "waiting_input", "artifacts": [],
+                    "issues": [{"code": "AWAITING_ANSWER", "message": str(waiting)}]}
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        return {"status": "ready", "issues": [], "business_identity": f"SYN-{name}",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}],
+                "input_version": "x"}
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=parking)
+    assert len(group.questions) == 2
+
+    group.reply(f"{group.questions[1][0]} KAZ 哈萨克斯坦")  # 只答 t2；t1 仍在等
+    results = run_cycle(config(), mailbox, group, root, run_ticket=parking)
+    journal_t2 = next(root.glob("mail-*/subtasks/t2/output/feishu-answers.json"))
+    assert read_journal(journal_t2)["entries"][0]["answer"]["answer"] == "KAZ 哈萨克斯坦"
+    journal_t1 = next(root.glob("mail-*/subtasks/t1/output/feishu-answers.json"))
+    assert not read_journal(journal_t1)["entries"][0].get("answer")  # 互不串票
+    assert results[0]["status"] == "waiting_input"  # t1 未齐备不合并发送
+    assert not mailbox.sent
+
+    group.reply(f"{group.questions[0][0]} ARE 阿联酋")  # t1 答复落盘
+    results = run_cycle(config(), mailbox, group, root, run_ticket=parking)
+    assert results[0]["status"] == "ready"
+    assert len(mailbox.sent) == 1  # 齐备后原线程合并一封
