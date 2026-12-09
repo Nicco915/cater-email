@@ -213,6 +213,74 @@ def test_muted_question_relief_answer_wakes_without_correction_prefix(tmp_path):
     assert "muted" not in entry
 
 
+def test_muted_ticket_stays_gated_by_question_anchor(tmp_path):
+    """定格票的待答锚点是定格问题：不纠正不唤醒，更正/解围才唤醒。"""
+    from cater.lite.feishu import open_question_id
+
+    group = FakeGroup()
+    journal = tmp_path / "answers.json"
+    ask = ticket_ask(group, journal, "a.xlsx")
+    with pytest.raises(AwaitingAnswer):
+        ask("目的国三字码？")
+    group.reply("刚果", parent_id=group.questions[0][1])
+    assert ask("目的国三字码？") == "刚果"
+    with pytest.raises(AwaitingAnswer):
+        ask("请直接回复 COG 或 COD。")
+    group.reply("刚果", parent_id=group.questions[1][1])
+    assert ask("请直接回复 COG 或 COD。") == "刚果"
+
+    with pytest.raises(AwaitingAnswer) as parked:
+        ask("请明确回复三字代码，谢谢。")
+    state = read_journal(journal)
+    muted_qid = state["entries"][1]["question_id"]
+    assert open_question_id(journal, "a.xlsx") == muted_qid  # 锚点是定格问题
+    assert parked.value.question_id == muted_qid
+
+    directory = tmp_path / "t1"
+    output = directory / "output"
+    output.mkdir(parents=True)
+    (output / "feishu-answers.json").write_text(journal.read_text(encoding="utf-8"),
+                                                encoding="utf-8")
+    (output / "agent-state.json").write_text(json.dumps(
+        {"version": 1, "messages": [{"role": "user", "content": "x"}],
+         "waiting": {"kind": "business_question", "question_id": muted_qid}}),
+        encoding="utf-8")
+    assert ticket_wakeup(directory) is False  # 定格期间不空转模型
+
+    group.reply("COD", parent_id=group.questions[1][1])  # 解围答复入账
+    messages, commit = poll_group(group, tmp_path)
+    distribute_replies(group, tmp_path, messages)
+    commit()
+    assert ticket_wakeup(directory) is True
+
+
+def test_difference_send_uncertain_reconciles_instead_of_duplicating(tmp_path):
+    from cater.lite.feishu import confirm_difference
+
+    class FlakyGroup(FakeGroup):
+        def send(self, kind, content, *, request_id=None):
+            message_id = super().send(kind, content, request_id=request_id)
+            raise ConnectionResetError("发送后回执未到达")
+
+    group = FlakyGroup()
+    pending = dict(ticket="T-1", currency="USD", final_total="10.00",
+                   invoice_total="9.95", difference="0.05")
+    journal = tmp_path / "question.json"
+    with pytest.raises(ConnectionResetError):
+        confirm_difference(group, pending, journal, timeout=0)
+    assert len(group.questions) == 1  # 群侧其实已发出
+
+    assert confirm_difference(group, pending, journal, timeout=0) is None
+    assert len(group.questions) == 1  # 核对到原消息，未重复发
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    assert state["message_id"] == group.questions[0][1]
+
+    group.reply(f"{state['question_id']} 确认")
+    assert confirm_difference(group, pending, journal, timeout=0)["type"] == \
+        "invoice_difference_confirmed"
+    assert len(group.questions) == 1
+
+
 def test_plain_chat_and_wrong_group_never_advance(tmp_path):
     state = {"entries": [{"question": "目的国？", "context": "a.xlsx",
                           "question_id": "QAAAA00001", "start_time": 1,

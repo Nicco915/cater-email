@@ -500,14 +500,19 @@ def consume_corrections(journal):
 
 
 def open_question_id(journal, context):
-    """The question_id of the ticket's latest unanswered entry, if any."""
+    """The question_id the ticket is parked on: latest unanswered, else muted."""
     try:
         state = json.loads(Path(journal).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    for entry in reversed(state.get("entries", [])):
-        if entry.get("context") == context and not entry.get("answer"):
+    entries = [entry for entry in state.get("entries", [])
+               if entry.get("context") == context]
+    for entry in reversed(entries):
+        if not entry.get("answer"):
             return entry.get("question_id")
+    for entry in reversed(entries):
+        if entry.get("muted"):
+            return entry.get("question_id")  # 定格问题仍是唤醒条件的锚点
     return None
 
 
@@ -530,22 +535,25 @@ def ticket_ask(client, journal, context):
 def confirm_difference(client, pending, journal, *, timeout=180):
     """Publish one question and resume waiting from its saved message ID.
 
-    ``timeout=0`` checks the group exactly once, letting a daemon park the
-    ticket and move on instead of holding the scan loop.
+    The journal leads the group message (write first, then send), so a
+    crash mid-publish reconciles against the group instead of duplicating
+    the question. ``timeout=0`` checks the group exactly once, letting a
+    daemon park the ticket and move on instead of holding the scan loop.
     """
-    import time
-
     journal = Path(journal)
     if journal.exists():
         state = json.loads(journal.read_text(encoding="utf-8"))
         if state["pending"] != pending or state["chat_id"] != client.chat_id:
             raise ValueError("差额或测试群已变更，请使用新的任务目录")
     else:
-        question_id = "Q" + uuid4().hex[:10].upper()
         state = dict(pending=pending, chat_id=client.chat_id, start_time=int(time.time()),
-                     question_id=question_id)
-        state["message_id"] = client.send("text", {"text": difference_question(pending, question_id)},
-                                          request_id=question_id)
+                     question_id="Q" + uuid4().hex[:10].upper())
+        journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    if not state.get("message_id"):
+        # 发送结果不确定：先按请求标识核对群侧原消息，查不到才补发
+        state["message_id"] = _locate_question_message(client, state) or client.send(
+            "text", {"text": difference_question(pending, state["question_id"])},
+            request_id=state["question_id"])
         journal.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     if state.get("confirmation"):
         return state["confirmation"]
