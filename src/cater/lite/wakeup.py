@@ -121,7 +121,10 @@ def ticket_wakeup(directory):
     if not waiting:
         return True  # 中断在工具循环中：从落盘位置继续
     if waiting.get("kind") == "invoice_difference":
-        return bool(_read_json(output / "feishu-question.json", {}).get("confirmation"))
+        question = _read_json(output / "feishu-question.json", None)
+        if question is None:
+            return True  # 差额确认已被换编号（如取消后恢复）：重跑以新编号发问
+        return bool(question.get("confirmation"))
     return _business_wait_resolved(output, waiting.get("question_id"))
 
 

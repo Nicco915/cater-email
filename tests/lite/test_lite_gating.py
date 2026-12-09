@@ -303,6 +303,9 @@ def test_wakeup_difference_confirmation(tmp_path):
     (output / "feishu-question.json").write_text(json.dumps(question), encoding="utf-8")
     assert ticket_wakeup(directory) is True
 
+    (output / "feishu-question.json").unlink()  # 取消后恢复换编号：重跑以新编号发问
+    assert ticket_wakeup(directory) is True
+
 
 # --- 增量收集与分发 -----------------------------------------------------------------
 
