@@ -143,7 +143,10 @@ def _halt_supplement(group_dir, base, reason):
 
 def _unfreeze(group_dir, subtask_names):
     for name in subtask_names:
-        (Path(group_dir) / "subtasks" / name / "blocked.json").unlink(missing_ok=True)
+        subtask = Path(group_dir) / "subtasks" / name
+        (subtask / "blocked.json").unlink(missing_ok=True)
+        # 有效补件同样结束技术退避：新资料立即推动该票，不等到期
+        (subtask / "retry.json").unlink(missing_ok=True)
 
 
 def _apply_supplement(group_dir, parsed, raw, base):

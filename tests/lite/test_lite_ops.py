@@ -410,15 +410,19 @@ def test_scanned_ticket_runs_under_lock_with_marker_and_events(tmp_path):
     assert "task_processing_started" in types and "task_ready" in types
 
 
-def test_scanned_ticket_work_exception_still_clears_marker(tmp_path):
+def test_scanned_ticket_work_exception_schedules_retry_and_clears_marker(tmp_path):
     from cater.lite.cli import run_scanned_ticket
     directory = make_feishu_dir(tmp_path)
 
     def work():
         raise RuntimeError("boom")
 
-    with pytest.raises(RuntimeError, match="boom"):
-        run_scanned_ticket(directory, work, source="feishu")
+    result = run_scanned_ticket(directory, work, source="feishu")
+    # 临时错误不再逐轮重跑：记录退避位置（跨重启保留），到期才重试
+    assert result["issues"][0]["code"] == "RETRY_SCHEDULED"
+    assert "boom" in result["issues"][0]["message"]
+    retry = json.loads((directory / "retry.json").read_text(encoding="utf-8"))
+    assert retry["attempts"] == 1 and retry["next_at"] > 0
     assert not (directory / "processing.json").exists()  # 异常退出可恢复
     ops.cancel(tmp_path, directory.name)  # 锁也已释放
 
