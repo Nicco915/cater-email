@@ -951,3 +951,43 @@ def test_blocked_feishu_dir_wakes_on_correction_via_scanned_ticket(tmp_path):
     assert not (directory / "blocked.json").exists()  # 锁内解除定格
 
 
+def test_delivered_group_ignores_corrections(tmp_path):
+    """已交付（delivery.json 有 mail 回执）后收到更正：不自动返工，留人工。"""
+    from cater.lite.mailintake import subtask_input_version
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = stage_group(mailbox, group, tmp_path / "intake",
+                       make_workbook(tmp_path / "t.xlsx"))
+
+    calls = {"n": 0}
+
+    def ready_ticket(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "feishu-answers.json").write_text(json.dumps({"entries": [
+            {"question": "目的国？", "context": "t.xlsx", "question_id": "QDLV000001",
+             "start_time": 1, "message_id": "om_qd",
+             "answer": {"answer": "刚果", "reply_id": "om_rd"}}]}), encoding="utf-8")
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+        return {"status": "ready", "issues": [], "business_identity": "SYN-DLV",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}],
+                "input_version": subtask_input_version(group_dir, "t1")}
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=ready_ticket)
+    assert results[0]["status"] == "ready"
+    assert len(mailbox.sent) == 1 and calls["n"] == 1
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+
+    group.reply("更正 COG 刚果（布）", parent_id="om_qd")  # 交付后的更正
+    results = run_cycle(config(), mailbox, group, root, run_ticket=ready_ticket)
+    assert calls["n"] == 1  # 不自动重跑
+    assert len(mailbox.sent) == 1  # 不重发
+    assert (subtask / "done.json").exists()  # 产物原样保留
+    assert not (subtask / "done.stale.json").exists()
+    entry = read_journal(subtask / "output" / "feishu-answers.json")["entries"][0]
+    assert entry["corrections"][0]["answer"] == "COG 刚果（布）"  # 更正留档待人工

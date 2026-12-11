@@ -550,6 +550,8 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                 "delivery": _read_json(group_dir / "delivery.json", {}) or None}
     body_html = group_dir / "body.html"
     has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
+    # 已交付的组不自动返工：更正与资料变化只留记录，交人工处理
+    delivered = "mail" in _read_json(group_dir / "delivery.json", {})
 
     all_ready, issues, tickets, artifacts = True, [], [], []
     partially_cancelled = False
@@ -558,7 +560,7 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
         partially_cancelled = partially_cancelled or cancelled
         done = subtask / "done.json"
         stale = False
-        if done.exists() and not (cancelled or archived):
+        if done.exists() and not (cancelled or archived) and not delivered:
             # 发送前的资料版本核验：产物须对应当前资料与有效答复，
             # 否则旧版本产物不得交付，按当前版本重跑重验
             existing = _read_json(done, {})
