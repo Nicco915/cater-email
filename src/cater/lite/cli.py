@@ -461,10 +461,12 @@ def main():
         return result
 
     if args.scan_feishu_since is not None:
+        from .archive import archive_delivered, resume_interrupted
         from .deliver import deliver
         from .feishu import distribute_replies, intake_tasks, poll_group
         from .wakeup import parked_result, ticket_wakeup
 
+        resume_interrupted(args.output)  # 上轮中断的归档先补完
         updates, commit = poll_group(client, args.output,
                                      since_fallback=args.scan_feishu_since)
         distribute_replies(client, args.output, updates)
@@ -482,6 +484,10 @@ def main():
             if directory.name not in seen:
                 staged.append((directory, sources))
         for directory, sources in staged:
+            if (directory / "done.json").exists():
+                # 已交付（含上轮交付后归档中断）：补归档，幂等
+                archive_delivered(args.output, directory, kind="feishu")
+                continue
             if not ticket_wakeup(directory):
                 # 业务等待（含反复无进展）、定格、退避未到期：不进入模型，
                 # 只按落盘状态报告
@@ -507,6 +513,9 @@ def main():
             if result["status"] == "ready":
                 (directory / "done.json").write_text(
                     json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                # 确认回传（出表文件已发到群）后自动归档，移出活跃区
+                if archive_delivered(args.output, directory, kind="feishu"):
+                    result["auto_archived"] = True
             else:
                 exit_code = 1
                 if result["status"] == "blocked":
@@ -534,10 +543,12 @@ def main():
         return exit_code
 
     if args.scan_local is not None:
+        from .archive import archive_delivered, resume_interrupted
         from .feishu import distribute_replies, poll_group
         from .localintake import pending_tasks, stage_local
         from .wakeup import parked_result, ticket_wakeup
 
+        resume_interrupted(args.output)  # 上轮中断的归档先补完
         updates, commit = poll_group(client, args.output)
         distribute_replies(client, args.output, updates)
         stage_local(args.scan_local, args.output)
@@ -561,6 +572,9 @@ def main():
                 result["delivery"] = {"local": "本地来件，出表留存任务目录，无外发回执"}
                 (directory / "done.json").write_text(
                     json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                # 本地票出表即终态（测试用途）：自动归档，移出活跃区
+                if archive_delivered(args.output, directory, kind="local"):
+                    result["auto_archived"] = True
             else:
                 exit_code = 1
                 if result["status"] == "blocked":

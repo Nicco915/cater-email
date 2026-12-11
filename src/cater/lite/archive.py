@@ -1,0 +1,182 @@
+"""Auto-archive of delivered Lite tasks: out of the active area, recoverably.
+
+A delivered task directory (Feishu ticket, local ticket or a whole mail
+group) moves into ``<root>/archive/<task-name>/`` — originals, standards,
+workbooks, the model conversation, business answers, receipts and the
+per-ticket event log all travel with the directory. A compact append-only
+index (``archive/index.jsonl``) supports lookup by task key, ticket number
+and source id, and answers "was this source already handled" without
+loading the archive into every scan.
+
+Every move runs under the task's cross-process lock and journals an
+inflight marker first: a crash between the marker, the rename and the
+index append is rolled forward by :func:`resume_interrupted` on the next
+scan. Archiving never creates a second active task and never changes a
+delivery outcome.
+"""
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import ops
+
+ARCHIVE_DIR = "archive"
+INFLIGHT_DIR = "_inflight"
+INDEX_FILE = "index.jsonl"
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _write_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _read_index(root):
+    """All compact index entries; tolerates a partial last line from a crash."""
+    path = Path(root) / ARCHIVE_DIR / INDEX_FILE
+    if not path.exists():
+        return []
+    entries = []
+    with open(path, encoding="utf-8") as handle:
+        for raw in handle:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                entries.append(json.loads(raw))
+            except json.JSONDecodeError:
+                continue
+    return entries
+
+
+def find(root, *, task=None, ticket=None, source_id=None):
+    """Look up archived tasks by task key, ticket number or source id."""
+    found = []
+    for entry in _read_index(root):
+        if task and entry.get("task") != task:
+            continue
+        if ticket and ticket not in (entry.get("tickets") or []):
+            continue
+        if source_id and entry.get("source_id") != source_id:
+            continue
+        found.append(entry)
+    return found
+
+
+def is_archived(root, task_name):
+    """True when this task identity was already archived (dedup on re-intake)."""
+    return bool(find(root, task=task_name))
+
+
+def _append_index(root, entry):
+    path = Path(root) / ARCHIVE_DIR / INDEX_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:  # O_APPEND 单行原子追加
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _archive_locked(root, task_name, summary):
+    """The move itself; the caller holds the task lock.
+
+    Order: inflight marker -> archive event in the ticket log -> atomic
+    same-volume rename -> index append -> marker removal. Any interruption
+    leaves enough on disk to roll forward.
+    """
+    root = Path(root)
+    archive = root / ARCHIVE_DIR
+    inflight = archive / INFLIGHT_DIR
+    marker_path = inflight / f"{task_name}.json"
+    source = root / task_name
+    target = archive / task_name
+    if marker_path.exists():
+        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+    else:
+        marker = {"task": task_name, "location": f"{ARCHIVE_DIR}/{task_name}",
+                  **summary, "archived_at": _utc_now()}
+        _write_json(marker_path, marker)
+    if source.exists() and not marker.get("event_recorded"):
+        from . import events
+        events.record(source, "task_auto_archived", location=marker["location"])
+        marker["event_recorded"] = True
+        _write_json(marker_path, marker)
+    if source.exists():
+        if target.exists():
+            raise ops.OpRefused(
+                f"归档目标已存在：{task_name}，保留标记待人工核对")
+        source.rename(target)  # 同卷原子移动
+    if not target.exists():
+        raise ops.OpRefused(f"归档源与目标都不存在：{task_name}，待人工核对")
+    if not find(root, task=task_name):  # 中断重试不重复入账
+        entry = {key: marker.get(key) for key in
+                 ("task", "kind", "tickets", "source_id", "subject",
+                  "location", "archived_at")}
+        _append_index(root, entry)
+    marker_path.unlink(missing_ok=True)
+    return target
+
+
+def archive_task(root, task_name, summary):
+    """Archive one delivered task under its own lock."""
+    with ops.task_lock(root, task_name):
+        return _archive_locked(Path(root), task_name, summary)
+
+
+def archive_locked(root, task_name, summary):
+    """Same move for callers already holding the task lock (mail groups)."""
+    return _archive_locked(Path(root), task_name, summary)
+
+
+def resume_interrupted(root):
+    """Roll forward any interrupted archive moves; returns (task, status) pairs.
+
+    Idempotent and never creates an active task: the source is either moved
+    into place or, when the target already has it, only the index and marker
+    are settled. A source/target conflict stops that one task for a human.
+    """
+    inflight = Path(root) / ARCHIVE_DIR / INFLIGHT_DIR
+    if not inflight.is_dir():
+        return []
+    resumed = []
+    for marker_path in sorted(inflight.glob("*.json")):
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        task_name = marker.get("task")
+        if not task_name:
+            continue
+        try:
+            with ops.task_lock(root, task_name):
+                _archive_locked(root, task_name, marker)
+            resumed.append((task_name, "archived"))
+        except ops.OpRefused:
+            resumed.append((task_name, "conflict"))  # 保留标记，人工核对
+    return resumed
+
+
+def archive_delivered(root, directory, *, kind):
+    """Archive a done Feishu/local ticket directory; None when not delivered.
+
+    Idempotent: safe to call every cycle for a done ticket that failed to
+    move earlier. The summary is rebuilt from the ticket's done.json.
+    """
+    root = Path(root)
+    directory = Path(directory)
+    done = directory / "done.json"
+    if not done.exists() or is_archived(root, directory.name):
+        return None
+    try:
+        result = json.loads(done.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if result.get("status") != "ready":
+        return None
+    tickets = [result["business_identity"]] if result.get("business_identity") else []
+    summary = {"kind": kind, "tickets": tickets, "source_id": directory.name}
+    return archive_task(root, directory.name, summary)

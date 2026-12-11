@@ -101,4 +101,22 @@
     {% endfor %}
   </table>
 </section>
+
+<section class="panel">
+  <h2>已归档（自动，已交付）</h2>
+  <table class="tasks">
+    <tr><th>任务</th><th>来源</th><th>票号</th><th>归档时间</th><th>位置</th></tr>
+    {% for entry in archived | reverse %}
+    <tr>
+      <td><a href="/task/{{ entry.task }}">{{ entry.task }}</a></td>
+      <td>{{ entry.kind }}</td>
+      <td>{{ (entry.tickets or []) | join("、") }}</td>
+      <td>{{ entry.archived_at }}</td>
+      <td class="muted">{{ entry.location }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">暂无自动归档的任务。</td></tr>
+    {% endfor %}
+  </table>
+</section>
 {% endblock %}

@@ -253,12 +253,46 @@ def _question_items(directory, subtask=None):
     return items
 
 
+def archived_records(root):
+    """Compact index entries of auto-archived (delivered) tasks, newest last."""
+    from ..archive import _read_index
+    return _read_index(root)
+
+
+def archived_record(root, name):
+    """Dashboard record for one auto-archived task, read on demand."""
+    from ..archive import find
+    entry = next((item for item in find(root, task=name)), None)
+    if entry is None:
+        return None
+    directory = Path(root) / entry.get("location", "")
+    record = {"name": entry["task"], "kind": entry.get("kind"), "key": entry["task"],
+              "subject": entry.get("subject") or "", "source": entry.get("kind"),
+              "from": "", "staged_at": None, "state": "archived",
+              "detail": f"已交付并自动归档（{entry.get('archived_at') or '?'}），"
+                        "完整记录保留在归档分区",
+              "children": [], "delivery": None, "auto_archived": True,
+              "overdue": False, "_dir": directory}
+    if (directory / "group.json").is_file():
+        record["children"] = [_subtask_record(directory, subtask)
+                              for subtask in sorted((directory / "subtasks").glob("t*"))]
+        record["delivery"] = _read(directory / "delivery.json", {}) or None
+    else:
+        record["delivery"] = _read(directory / "output" / "delivery.json", {}) or None
+    return record
+
+
 def timeline(root, task_name):
     """Event timeline of one task, enriched with current question journals."""
     root = Path(root)
     directory = (root / task_name).resolve()
-    if directory.parent != root.resolve() or not directory.is_dir():
-        return None
+    if not (directory.parent == root.resolve() and directory.is_dir()):
+        from ..archive import ARCHIVE_DIR
+        archived = (root / ARCHIVE_DIR / task_name).resolve()
+        if archived.parent == (root / ARCHIVE_DIR).resolve() and archived.is_dir():
+            directory = archived  # 已交付归档的任务：只读查阅其完整记录
+        else:
+            return None
     items = events.read(directory)
     items += _question_items(directory)
     if (directory / "group.json").exists():

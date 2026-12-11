@@ -46,6 +46,9 @@
   </table>
   {% endif %}
   <div class="ops">
+    {% if record.get("auto_archived") %}
+    <p class="muted">已交付并自动归档：记录只读，更正与返工走人工流程。</p>
+    {% else %}
     {% if record.state not in ("cancelled", "archived") %}
     <form method="post" action="/task/{{ record.name }}/cancel">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -64,8 +67,9 @@
       <button type="submit">恢复整票</button>
     </form>
     {% endif %}
+    {% endif %}
   </div>
-  {% if record.kind == "mail" %}
+  {% if record.kind == "mail" and not record.get("auto_archived") %}
   <details class="danger">
     <summary>永久删除…</summary>
     <p class="muted">二次确认后清除该任务的本地记录、原件副本、产物与票级日志，不留去重标记；

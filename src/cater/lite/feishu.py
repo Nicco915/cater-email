@@ -615,6 +615,9 @@ def intake_tasks(client, start_time, root, *, command="CATER 建单", messages=N
                 or Path(name).suffix.lower() not in (".xlsx", ".xls", ".eml")):
             continue
         directory = Path(root) / message_id
+        from .archive import is_archived
+        if is_archived(root, directory.name):
+            continue  # 旧来件已处理并归档：不重建
         source = directory / "input" / name
         if not source.exists():
             source.parent.mkdir(parents=True, exist_ok=True)

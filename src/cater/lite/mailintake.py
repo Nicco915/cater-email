@@ -222,7 +222,21 @@ def route_supplement(root, parsed, raw):
         if (group.get("message_id") or "") in ids:
             referenced.append(group_dir)
     if not referenced:
-        return False
+        # 活跃区没有：按需查归档索引。已交付归档的组不重建不重开，
+        # 补件记录写回归档目录留档
+        from .archive import find
+        archived = {entry["task"]: entry for message_id in ids
+                    for entry in find(root, source_id=message_id)}
+        if not archived:
+            return False
+        identity = parsed.message_id or hashlib.sha256(raw).hexdigest()
+        base = {"message_id": identity, "from": parsed.sender,
+                "subject": parsed.subject, "received_at": _utc_now()}
+        for entry in archived.values():
+            _record_supplement(Path(root) / entry["location"],
+                               {**base, "status": "ignored_completed",
+                                "note": "任务已交付归档，晚到补件不重开"})
+        return True
     identity = parsed.message_id or hashlib.sha256(raw).hexdigest()
     base = {"message_id": identity, "from": parsed.sender, "subject": parsed.subject,
             "received_at": _utc_now()}
@@ -293,6 +307,9 @@ def stage_message(raw, root, config):
     group_dir = Path(root) / key
     if (group_dir / "group.json").exists():
         return None
+    from .archive import is_archived
+    if is_archived(root, key):
+        return None  # 旧来件已处理并归档：不重建、不重发
     if group_dir.exists():
         shutil.rmtree(group_dir)  # 旧版本留下的半成品，重建
 
@@ -688,11 +705,20 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
             issues.append(delivery_issue)
     receipts = _read_json(group_dir / "delivery.json", {})
     ready = all_ready and "mail" in receipts
-    return {"status": "ready" if ready else "waiting_input",
-            "task": key, "business_identity": key, "tickets": tickets,
-            "issues": issues, "artifacts": artifacts if ready else [],
-            "partially_cancelled": partially_cancelled or None,
-            "delivery": receipts or None}
+    result = {"status": "ready" if ready else "waiting_input",
+              "task": key, "business_identity": key, "tickets": tickets,
+              "issues": issues, "artifacts": artifacts if ready else [],
+              "partially_cancelled": partially_cancelled or None,
+              "delivery": receipts or None}
+    if ready:
+        # 全部有效子票齐备且合并回执确认：整体自动归档，移出活跃区
+        from .archive import archive_locked
+        archive_locked(group_dir.parent, group_dir.name,
+                       {"kind": "mail", "tickets": tickets,
+                        "source_id": group.get("message_id"),
+                        "subject": group.get("subject")})
+        result["auto_archived"] = True
+    return result
 
 
 def run_cycle(config, gateway, client, root, *, complete=None, references=None,
@@ -705,10 +731,12 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
     difference confirmations into each ticket's own files, so parked tickets
     wake from local state instead of re-reading the group.
     """
+    from .archive import resume_interrupted
     from .feishu import distribute_replies, poll_group
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    resume_interrupted(root)  # 上轮中断的归档移动先补完
     commit = None
     if client is not None:
         messages, commit = poll_group(client, root)

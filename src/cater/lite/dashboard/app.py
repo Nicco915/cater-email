@@ -120,6 +120,7 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
         return render(request, "index.html", {
             "records": kept, "state_names": state.STATE_NAMES, "states": counts(records),
             "status": state.daemon_status(root), "overdue_days": days,
+            "archived": state.archived_records(root),
             "filter_state": state_filter, "filter_source": source_filter,
             "filter_q": query, "show_overdue": show_overdue,
             "message": message, "error": error})
@@ -132,11 +133,14 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
         record = next((item for item in state.collect(
             root, request.app.state.overdue_days) if item["name"] == name), None)
         if record is None:
+            record = state.archived_record(root, name)  # 已交付归档任务的只读查阅
+        if record is None:
             raise HTTPException(status_code=404, detail="任务不存在")
         return {"record": record, "timeline": state.timeline(root, name), "name": name,
                 "state_names": state.STATE_NAMES,
                 "overdue_days": request.app.state.overdue_days,
-                "log": state.ticket_log(root, record)}
+                "log": None if record.get("auto_archived")
+                else state.ticket_log(root, record)}
 
     @app.get("/task/{name}", response_class=HTMLResponse)
     def task_detail(request: Request, name: str):

@@ -257,7 +257,8 @@ def test_events_written_at_processing_start_state_change_and_delivery(tmp_path):
     ready_group = make_group(tmp_path, name="mail-ready1")
     from test_lite_phase2 import ready_ticket
     run_group(ready_group, run_ticket=ready_ticket)
-    types = [event["type"] for event in events.read(ready_group)]
+    # 合并回执确认后自动归档：票级日志随档移入归档分区
+    types = [event["type"] for event in events.read(tmp_path / "archive" / ready_group.name)]
     assert "subtask_ready" in types and "delivery_sent" in types
 
 
@@ -364,8 +365,11 @@ def test_operator_action_races_processing_and_lock(tmp_path):
 
     assert run_group(group_dir, run_ticket=run_ticket)["status"] == "ready"
     assert seen == ["ran"]
-    ops.cancel(tmp_path, group_dir.name, "t1")  # 本轮结束后可以操作
-    assert ops.is_cancelled(group_dir / "subtasks" / "t1")
+    # 交付确认即自动归档：任务移出活跃区，操作入口按不存在拒绝，更正走人工
+    assert not group_dir.exists()
+    assert (tmp_path / "archive" / group_dir.name).exists()
+    with pytest.raises(ops.OpRefused):
+        ops.cancel(tmp_path, group_dir.name, "t1")
 
 
 def make_feishu_dir(root, name="om_test1"):

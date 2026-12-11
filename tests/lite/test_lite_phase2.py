@@ -138,6 +138,12 @@ def cycle(mailbox, group, root, *, cfg=None, **kwargs):
     return run_cycle(cfg or config(), mailbox, group, root, **options)
 
 
+def locate(root, task):
+    """A task's directory: delivered tasks auto-archive out of the active area."""
+    archived = Path(root) / "archive" / task
+    return archived if archived.exists() else Path(root) / task
+
+
 # --- 目的国推导 -----------------------------------------------------------------
 
 
@@ -348,7 +354,7 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     reply = mailbox.sent[0]
     assert reply.in_reply_to == "<2a@test>" and reply.recipient == SENDER
     assert len(reply.attachments) == 2  # 两张整机表随原线程回复
-    group_dir = root / results[0]["task"]
+    group_dir = locate(root, results[0]["task"])  # 已交付：自动归档到 archive/
     assert (group_dir / "original.eml").read_bytes() == raw
     staged = json.loads((group_dir / "group.json").read_text(encoding="utf-8"))
     assert staged["mail_destination"]["alpha3"] == "KAZ"
@@ -360,8 +366,8 @@ def test_2a_machine_mail_with_clear_destination_delivers_without_questions(tmp_p
     assert len(group.notices) == 1  # 邮件送达后在群里提示一次
     assert "邮件已发送" in group.notices[0][2] and "2 个出表文件" in group.notices[0][2]
     again = cycle(mailbox, group, root)
-    assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重发
-    assert len(group.notices) == 1  # 重扫不重复提示
+    assert again == [] and len(mailbox.sent) == 1  # 已归档：退出活跃扫描，不重扫不重发
+    assert len(group.notices) == 1  # 不重复提示
 
 
 def test_2a_subject_only_destination_needs_feishu_confirmation(tmp_path):
@@ -387,7 +393,7 @@ def test_2a_subject_only_destination_needs_feishu_confirmation(tmp_path):
     results = cycle(mailbox, group, root)
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1 and len(mailbox.sent[0].attachments) == 2
-    subtask = json.loads((root / results[0]["task"] / "subtasks" / "t1" / "subtask.json")
+    subtask = json.loads((locate(root, results[0]["task"]) / "subtasks" / "t1" / "subtask.json")
                          .read_text(encoding="utf-8"))
     assert subtask["destination"]["alpha3"] == "KAZ"
     assert subtask["destination"]["confirmation_needed"] is True  # 弱证据来源留档
@@ -409,7 +415,7 @@ def test_2a_wrong_candidate_corrected_by_labelled_reply(tmp_path):
     results = cycle(mailbox, group, root)
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1
-    group_dir = root / results[0]["task"]
+    group_dir = locate(root, results[0]["task"])  # 已交付归档
     done = json.loads((group_dir / "subtasks" / "t1" / "done.json")
                       .read_text(encoding="utf-8"))
     assert done["destination"]["alpha3"] == "KAZ"  # 原件候选留档
@@ -446,9 +452,9 @@ def test_2b_missing_destination_asks_per_ticket_and_ignores_answers_txt(tmp_path
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1
     assert mailbox.sent[0].attachments[0].filename == "出口台账表体.xlsx"
-    journal = json.loads(next(root.glob("mail-*/subtasks/t1/output/feishu-answers.json"))
-                         .read_text(encoding="utf-8"))
-    assert journal["entries"][0]["answer"]["answer"] == "ARE 阿联酋"  # 票内答复留档
+    journal = json.loads(next((root / "archive").glob(
+        "mail-*/subtasks/t1/output/feishu-answers.json")).read_text(encoding="utf-8"))
+    assert journal["entries"][0]["answer"]["answer"] == "ARE 阿联酋"  # 票内答复随档留查
 
 
 # --- 2C：一封邮件多票，子票独立，齐备后合并一封回复 ------------------------------
@@ -533,7 +539,8 @@ def test_send_unknown_recovers_from_sent_folder_without_resend(tmp_path):
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)
     assert results[0]["status"] == "ready"
     assert mailbox.send_attempts == 1  # 未盲目补发
-    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    receipts = json.loads(next((root / "archive").glob("mail-*/delivery.json"))
+                          .read_text(encoding="utf-8"))  # 恢复确认后自动归档
     assert receipts["mail"]["recovered"] == "sent-folder"
 
 
@@ -558,6 +565,7 @@ def test_send_unknown_never_auto_resends_and_needs_explicit_resend_ok(tmp_path):
     assert results[0]["status"] == "ready"
     assert mailbox.send_attempts == 2
     assert mailbox.sent[0].message_id == unknown_id  # 同一 Message-ID 补发，可被查重
+    group_dir = locate(root, group_dir.name)  # 补发成功后自动归档
     receipts = json.loads((group_dir / "delivery.json").read_text(encoding="utf-8"))
     assert "mail_unknown" not in receipts and "sending" not in receipts
     assert not (group_dir / "resend.ok").exists()  # 授权一次性使用
@@ -600,7 +608,7 @@ def test_resend_ok_survives_disabled_sending_until_authorized(tmp_path):
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)  # 授权开启后补发
     assert results[0]["status"] == "ready"
     assert mailbox.send_attempts == 2
-    assert not (group_dir / "resend.ok").exists()
+    assert not (locate(root, group_dir.name) / "resend.ok").exists()  # 交付后自动归档
 
 
 def test_unknown_marker_mismatch_stays_pending_instead_of_sending_as_new(tmp_path):
@@ -649,7 +657,8 @@ def test_crash_after_smtp_accept_recovers_from_sent_folder(tmp_path):
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)
     assert results[0]["status"] == "ready"
     assert mailbox.send_attempts == 1  # 查 Sent 命中即恢复，未重复发送
-    receipts = json.loads(next(root.glob("mail-*/delivery.json")).read_text(encoding="utf-8"))
+    receipts = json.loads(next((root / "archive").glob("mail-*/delivery.json"))
+                          .read_text(encoding="utf-8"))  # 确认送达后自动归档
     assert receipts["mail"]["recovered"] == "sent-folder"
     assert "sending" not in receipts
 
@@ -875,8 +884,9 @@ def test_body_supplement_resumes_same_task_and_replies_once_on_thread(tmp_path):
                                      in_reply_to="<2b-missing@test>"))
     results = cycle(mailbox, group, root)
     assert results[0]["status"] == "ready", results
-    assert root / results[0]["task"] == group_dir  # 关联原任务，不另建
-    assert len([d for d in root.glob("mail-*") if d.is_dir()]) == 1
+    assert results[0]["task"] == group_dir.name  # 关联原任务，不另建
+    group_dir = locate(root, group_dir.name)  # 交付后自动归档到 archive/
+    assert not [d for d in root.glob("mail-*") if d.is_dir()]  # 活跃区无第二份任务
     assert (group_dir / "original.eml").read_bytes() == original_bytes  # 原信未替换
     assert len(mailbox.sent) == 1  # 补齐后仍在原线程回一封
     assert mailbox.sent[0].in_reply_to == "<2b-missing@test>"
@@ -887,7 +897,7 @@ def test_body_supplement_resumes_same_task_and_replies_once_on_thread(tmp_path):
     assert len(list((group_dir / "supplements").glob("*.eml"))) == 1  # 补件 MIME 留档
 
     again = cycle(mailbox, group, root)
-    assert again[0]["status"] == "ready" and len(mailbox.sent) == 1  # 重扫不重复
+    assert again == [] and len(mailbox.sent) == 1  # 归档后退出活跃扫描，不重扫不重复
 
 
 def test_same_subject_new_thread_is_not_a_supplement(tmp_path):
@@ -920,6 +930,7 @@ def test_duplicate_supplement_is_applied_once(tmp_path):
     mailbox.messages.append(supplement)  # 重扫/重复取件
     results = cycle(mailbox, group, root)
     assert results[0]["status"] == "ready"
+    group_dir = locate(root, group_dir.name)  # 交付后自动归档
     index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
     assert len(index) == 1  # 按消息身份去重，只应用一次
     assert len(list((group_dir / "supplements").glob("*.html"))) == 1
@@ -972,7 +983,7 @@ def test_multi_subtask_body_supplement_is_shared_and_merges_one_reply(tmp_path):
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1  # 全部齐备后原线程仍只回一封
     assert len(mailbox.sent[0].attachments) == 4
-    group_dir = root / results[0]["task"]
+    group_dir = locate(root, results[0]["task"])  # 交付后自动归档
     index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
     assert index[0]["kind"] == "body" and index[0]["subtask"] is None
 
@@ -1003,6 +1014,7 @@ def test_attachment_supplement_attributed_to_single_subtask(tmp_path):
     results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1
+    group_dir = locate(root, group_dir.name)  # 交付后自动归档
     assert not (group_dir / "subtasks" / "t1" / "blocked.json").exists()  # 同目录恢复
     assert (group_dir / "attachments" / "t.xlsx").read_bytes() == b"data"  # 原件未动
     assert not (group_dir / "attachments" / "extra.xlsx").exists()  # 补件不混入原件
@@ -1057,14 +1069,15 @@ def test_late_supplement_never_reopens_completed_or_send_pending(tmp_path):
     mailbox, group, root = deliver_setup(tmp_path)
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)
     assert results[0]["status"] == "ready"
+    task = results[0]["task"]
     mailbox.messages.append(make_eml("Re: 目的国：阿联酋", message_id="<late@test>",
                                      in_reply_to="<smtp@test>"))
     results = cycle(mailbox, group, root, run_ticket=ready_ticket)
-    assert results[0]["status"] == "ready"
+    assert results == []  # 已交付归档：退出活跃扫描
     assert mailbox.send_attempts == 1  # 已完成任务不重开不重发
-    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    group_dir = locate(root, task)
     index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
-    assert index[0]["status"] == "ignored_completed"
+    assert index[0]["status"] == "ignored_completed"  # 晚到补件写回归档目录留档
     assert not (group_dir / "supplements").exists()
 
     mailbox2, group2, root2 = deliver_setup(tmp_path / "second")
