@@ -862,7 +862,10 @@ def test_feishu_ticket_enumerated_on_later_cycles(tmp_path, monkeypatch):
     group.reply(f"{group.questions[0][0]} KAZ 哈萨克斯坦")
     assert scan() == 0  # 答复入账后唤醒并交付
     assert calls == [["t.xlsx"], ["t.xlsx"]]
-    assert (ticket_dir / "done.json").exists()
+    assert not ticket_dir.exists()  # 已交付：自动归档移出活跃区
+    archived = root / "archive" / ticket_dir.name
+    assert (archived / "done.json").exists()
+    assert (archived / "input" / "t.xlsx").read_bytes() == b"workbook"  # 原件随档
     assert scan() == 0  # 完成后重扫不再运行
     assert len(calls) == 2
 
@@ -909,9 +912,12 @@ def test_blocked_ticket_wakes_on_explicit_correction(tmp_path):
 
     results = run_cycle(config(), mailbox, group, root, run_ticket=ready)
     assert calls["n"] == 2  # 更正唤醒并重跑
-    assert not (subtask / "blocked.json").exists()
+    assert not (root / results[0]["task"]).exists()  # 已交付：自动归档移出活跃区
+    archived = root / "archive" / results[0]["task"]
+    assert not (archived / "subtasks" / "t1" / "blocked.json").exists()
     assert results[0]["status"] == "ready"
-    entry = read_journal(subtask / "output" / "feishu-answers.json")["entries"][0]
+    entry = read_journal(archived / "subtasks" / "t1" / "output"
+                         / "feishu-answers.json")["entries"][0]
     assert entry["answer"]["answer"] == "刚果"  # 旧答复保留
     assert entry["corrections"][0]["answer"] == "COG 刚果（布）"
 
@@ -981,13 +987,17 @@ def test_delivered_group_ignores_corrections(tmp_path):
     results = run_cycle(config(), mailbox, group, root, run_ticket=ready_ticket)
     assert results[0]["status"] == "ready"
     assert len(mailbox.sent) == 1 and calls["n"] == 1
-    subtask = next(root.glob("mail-*/subtasks/t1"))
+    task = results[0]["task"]
+    assert not (root / task).exists()  # 交付确认即移出活跃区
+    archived = root / "archive" / task
 
     group.reply("更正 COG 刚果（布）", parent_id="om_qd")  # 交付后的更正
     results = run_cycle(config(), mailbox, group, root, run_ticket=ready_ticket)
+    assert results == []  # 活跃区已无该任务
     assert calls["n"] == 1  # 不自动重跑
     assert len(mailbox.sent) == 1  # 不重发
-    assert (subtask / "done.json").exists()  # 产物原样保留
-    assert not (subtask / "done.stale.json").exists()
-    entry = read_journal(subtask / "output" / "feishu-answers.json")["entries"][0]
-    assert entry["corrections"][0]["answer"] == "COG 刚果（布）"  # 更正留档待人工
+    assert (archived / "subtasks" / "t1" / "done.json").exists()  # 产物原样保留
+    assert not (archived / "subtasks" / "t1" / "done.stale.json").exists()
+    entry = read_journal(archived / "subtasks" / "t1" / "output"
+                         / "feishu-answers.json")["entries"][0]
+    assert entry["answer"]["answer"] == "刚果"  # 交付后更正不自动入账，留人工处理
