@@ -298,6 +298,41 @@ def _reply_ids(state):
     return ids
 
 
+def _mark_consumed(entry):
+    """Mark the entry's effective answer as handed to the model.
+
+    The display text of a question is not its identity: an answer that has
+    been delivered to the ticket once is never handed back as the reply to a
+    differently worded follow-up — a fresh ask after that is a clarification.
+    """
+    answer = effective_answer(entry)
+    if answer is not None:
+        answer["consumed"] = True
+
+
+def _unconsumed_answer(answered):
+    """The latest entry whose effective answer the model has not seen yet.
+
+    Skips shared sibling entries and answers identical in content to one
+    already handed over, so a repeated insufficient answer is never
+    re-delivered as if it were new.
+    """
+    spent = set()
+    for item in answered:
+        answer = effective_answer(item) or {}
+        # 只有真正交付给模型过的答复才算“已看过”；共享标记从未交付
+        if answer.get("consumed") and not answer.get("shared"):
+            spent.add(_normalized(answer.get("answer")))
+    for entry in reversed(answered):
+        answer = effective_answer(entry)
+        if not answer or answer.get("consumed") or answer.get("shared"):
+            continue
+        if _normalized(answer.get("answer")) in spent:
+            continue
+        return entry
+    return None
+
+
 def apply_replies(state, messages, *, chat_id):
     """Match user replies against the journal's entries; True on any change.
 
@@ -367,7 +402,8 @@ def apply_replies(state, messages, *, chat_id):
         for sibling in entries:
             if (sibling is not target and sibling.get("context") == context
                     and not sibling.get("answer")):
-                sibling["answer"] = dict(answer, shared=True)  # 同一疑问的遗留问法共享答复
+                # 同一疑问的遗留问法共享答复，且不算待交付的新答复
+                sibling["answer"] = dict(answer, shared=True, consumed=True)
     return changed
 
 
@@ -430,7 +466,9 @@ def ask_business_question(client, journal, question, *, context):
             _write_journal(journal, state)
     entry = next((item for item in same if item["question"] == question), None)
     if entry is not None and effective_answer(entry):
-        # 原文重问：有效答复（含更正）直接交给模型判断
+        # 原文重问：有效答复（含更正）直接交给模型判断，并标记已交付
+        _mark_consumed(entry)
+        _write_journal(journal, state)
         return effective_answer(entry)
     parked_on_muted = False
     outstanding = [item for item in same if not item.get("answer")]
@@ -441,6 +479,13 @@ def ask_business_question(client, journal, question, *, context):
             entry = outstanding[-1]
         else:
             answered = [item for item in same if item.get("answer")]
+            fresh = _unconsumed_answer(answered)
+            if fresh is not None:
+                # 答复落盘后的首次接续：换过措辞也把刚到的答复交回模型，
+                # 只交付一次；之后再换措辞才算新一轮澄清
+                _mark_consumed(fresh)
+                _write_journal(journal, state)
+                return effective_answer(fresh)
             latest = answered[-1] if answered else None
             if latest is not None and latest.get("muted"):
                 entry, parked_on_muted = latest, True  # 停在原问题，看板保留待答
