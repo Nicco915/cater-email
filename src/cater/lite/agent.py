@@ -92,8 +92,14 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": "读取本票，提交带原件引用的标准件。"}]
         submissions = 0
-    tools = [{"type": "function", "function": dict(name=name, description=description,
-              parameters=dict(type="object", properties=properties, required=list(properties)))}
+    def tool_schema(name, description, properties):
+        optional = {key for key, spec in properties.items() if spec.pop("optional", False)}
+        return {"type": "function", "function": dict(
+            name=name, description=description,
+            parameters=dict(type="object", properties=properties,
+                            required=[key for key in properties if key not in optional]))}
+
+    tools = [tool_schema(name, description, {key: dict(value) for key, value in properties.items()})
              for name, (description, properties) in schemas.items()]
 
     def persist(waiting=None):
@@ -136,11 +142,17 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
                 return {"status": "waiting_input", **result}
         return None
 
-    # 恢复点：上一条助手消息里结果未落盘的调用先补齐——已确认的工具结果不重复执行，
-    # 等待中的同一个调用按原样接续，这期间不调用模型
-    if messages[-1].get("tool_calls"):
-        answered = {msg.get("tool_call_id") for msg in messages if msg.get("role") == "tool"}
-        for call in messages[-1]["tool_calls"]:
+    # 恢复点：找到最近一批含工具调用的助手消息（挂起时 messages[-1] 可能是
+    # 同批前一个已完成的 tool 结果），把该批结果未落盘的调用按原 ID 依次补齐——
+    # 已确认的工具结果不重复执行，等待中的同一个调用按原样接续，补齐前不调用模型
+    batch_index = next(
+        (index for index in range(len(messages) - 1, -1, -1)
+         if messages[index].get("role") == "assistant" and messages[index].get("tool_calls")),
+        None)
+    if batch_index is not None:
+        answered = {msg.get("tool_call_id") for msg in messages[batch_index + 1:]
+                    if msg.get("role") == "tool"}
+        for call in messages[batch_index]["tool_calls"]:
             if call["id"] in answered:
                 continue
             outcome = execute(call)

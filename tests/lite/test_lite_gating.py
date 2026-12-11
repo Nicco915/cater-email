@@ -123,17 +123,23 @@ def read_journal(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def sync_replies(group, root):
+    """Journal group replies into ticket files, as the unified collector does."""
+    distribute_replies(group, root, list(group.history(0)))
+
+
 # --- 澄清轮次（刚果用例） ---------------------------------------------------------
 
 
 def test_clarification_after_answer_gets_new_linked_question(tmp_path):
     """「刚果」之后模型追问三字码：只新增一条带新编号、关联上一轮的澄清。"""
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
     ask = ticket_ask(group, journal, "a.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask("请确认本票目的国。")
     group.reply(f"{group.questions[0][0]} 刚果")
+    sync_replies(group, tmp_path)
     assert ask("请确认本票目的国。") == "刚果"  # 原文重问复用原编号答复
 
     with pytest.raises(AwaitingAnswer):
@@ -148,6 +154,7 @@ def test_clarification_after_answer_gets_new_linked_question(tmp_path):
     assert second["question_id"] in group.questions[1][2]
 
     group.reply("COG", parent_id=group.questions[1][1])  # 引用澄清答复
+    sync_replies(group, tmp_path)
     assert ask("刚果（布）COG 还是刚果（金）COD？请回复三字代码。") == "COG"
     assert len(group.questions) == 2  # 没有更多新发问题
 
@@ -155,17 +162,19 @@ def test_clarification_after_answer_gets_new_linked_question(tmp_path):
 def test_repeated_same_answer_mutes_and_correction_wakes(tmp_path):
     """反复收到同样不完整的答复：停止群内提醒，看板保留问题；明确更正后唤醒。"""
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
     ask = ticket_ask(group, journal, "a.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask("目的国三字码？")
     group.reply("刚果", parent_id=group.questions[0][1])
+    sync_replies(group, tmp_path)
     assert ask("目的国三字码？") == "刚果"
 
     with pytest.raises(AwaitingAnswer):  # 模型不满意，澄清一轮
         ask("请直接回复 COG 或 COD。")
     assert len(group.questions) == 2
     group.reply("刚果", parent_id=group.questions[1][1])  # 又答同样内容
+    sync_replies(group, tmp_path)
     assert ask("请直接回复 COG 或 COD。") == "刚果"  # 原文重问仍给答复，但已定格
     state = read_journal(journal)
     assert state["entries"][1].get("muted") is True  # 重复答复已定格
@@ -175,6 +184,7 @@ def test_repeated_same_answer_mutes_and_correction_wakes(tmp_path):
 
     # 更正：引用已答复的问题，保留旧答复，唤醒重验
     group.reply("更正 COD 刚果（金）", parent_id=group.questions[1][1])
+    sync_replies(group, tmp_path)
     assert ask("请直接回复 COG 或 COD。") == "COD 刚果（金）"
     state = read_journal(journal)
     entry = state["entries"][1]
@@ -188,24 +198,28 @@ def test_repeated_same_answer_mutes_and_correction_wakes(tmp_path):
 def test_muted_question_relief_answer_wakes_without_correction_prefix(tmp_path):
     """定格问题收到不同内容的新答复：按有效答复解围，自动从原对话继续。"""
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
     ask = ticket_ask(group, journal, "a.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask("目的国三字码？")
     group.reply("刚果", parent_id=group.questions[0][1])
+    sync_replies(group, tmp_path)
     assert ask("目的国三字码？") == "刚果"
     with pytest.raises(AwaitingAnswer):
         ask("请直接回复 COG 或 COD。")
     group.reply("刚果", parent_id=group.questions[1][1])  # 同样内容：定格
+    sync_replies(group, tmp_path)
     assert ask("请直接回复 COG 或 COD。") == "刚果"
     with pytest.raises(AwaitingAnswer):
         ask("请明确回复三字代码，谢谢。")
     assert len(group.questions) == 2
 
     group.reply("刚果", parent_id=group.questions[1][1])  # 重复旧答复：仍不解围
+    sync_replies(group, tmp_path)
     with pytest.raises(AwaitingAnswer):
         ask("请明确回复三字代码，谢谢。")
     group.reply("COD 刚果（金）", parent_id=group.questions[1][1])  # 有效新答复
+    sync_replies(group, tmp_path)
     assert ask("请直接回复 COG 或 COD。") == "COD 刚果（金）"
     entry = read_journal(journal)["entries"][1]
     assert entry["corrections"][0]["answer"] == "COD 刚果（金）"
@@ -218,15 +232,17 @@ def test_muted_ticket_stays_gated_by_question_anchor(tmp_path):
     from cater.lite.feishu import open_question_id
 
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
     ask = ticket_ask(group, journal, "a.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask("目的国三字码？")
     group.reply("刚果", parent_id=group.questions[0][1])
+    sync_replies(group, tmp_path)
     assert ask("目的国三字码？") == "刚果"
     with pytest.raises(AwaitingAnswer):
         ask("请直接回复 COG 或 COD。")
     group.reply("刚果", parent_id=group.questions[1][1])
+    sync_replies(group, tmp_path)
     assert ask("请直接回复 COG 或 COD。") == "刚果"
 
     with pytest.raises(AwaitingAnswer) as parked:
@@ -236,11 +252,10 @@ def test_muted_ticket_stays_gated_by_question_anchor(tmp_path):
     assert open_question_id(journal, "a.xlsx") == muted_qid  # 锚点是定格问题
     assert parked.value.question_id == muted_qid
 
+    (tmp_path / "om_t1").rename(tmp_path / "t1")
     directory = tmp_path / "t1"
     output = directory / "output"
-    output.mkdir(parents=True)
-    (output / "feishu-answers.json").write_text(journal.read_text(encoding="utf-8"),
-                                                encoding="utf-8")
+    assert (output / "feishu-answers.json").is_file()
     (output / "agent-state.json").write_text(json.dumps(
         {"version": 1, "messages": [{"role": "user", "content": "x"}],
          "waiting": {"kind": "business_question", "question_id": muted_qid}}),
@@ -451,7 +466,7 @@ def test_distribute_writes_difference_confirmation(tmp_path):
 def test_question_send_uncertain_reconciles_instead_of_duplicating(tmp_path):
     """发送成功但 message_id 未落盘：先在群侧核对到原消息，不重复发问。"""
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
 
     class FlakyGroup(FakeGroup):
         def send(self, kind, content, *, request_id=None):

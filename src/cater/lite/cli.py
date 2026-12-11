@@ -35,8 +35,10 @@ def input_version(sources, journal=None):
 
     items = []
     for path in sources:
-        stat = Path(path).stat()
-        items.append([Path(path).name, stat.st_size, stat.st_mtime_ns])
+        path = Path(path)
+        # 内容指纹而非 mtime：补件同名替换即使大小/时间戳相同也会使旧产物失效
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        items.append([path.name, digest])
     if journal is not None:
         from .feishu import answers_digest
         items.append(["answers", answers_digest(journal)])
@@ -71,8 +73,8 @@ parts 还需 gross_weight、packages、invoice_total_cell、coverage={first,last
 machine 每条为 {invoice_fields:{mso,model,loader,pin,engine},mail_fields:{mso,invoice_no,order,dealer_code,
 dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，省略 invoice_fields.mso，靠完全相同的序列号关联邮件。invoice_fields.loader 是机器序列号，值应与邮件 SO Serial Number 完全相同。pin 是完整 PIN，engine 是发动机号；邮件表无发票号则省略 mail_fields.invoice_no。重量组 msos 引用邮件 MSO。
 所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
-遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项；答复只解决部分项时，保留已解决项，
-仅就剩余项追问；答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
+遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项（用 fields 标注字段名）；答复只解决部分项时，保留已解决项，
+仅就剩余项追问；同一字段换措辞追问时带上相同 field。答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
 根据校验反馈修正来源，保留原始金额。
 """
 
@@ -131,7 +133,12 @@ def run_scanned_ticket(directory, work, *, source):
         finally:
             marker.unlink(missing_ok=True)
         codes = {str(issue.get("code")) for issue in result.get("issues", [])}
-        if result.get("status") != "error" and not codes & {
+        if lite_wakeup.is_deterministic_failure(result):
+            # 正常返回的确定性核验/数据失败同样定格，不靠异常类型单独覆盖
+            result = lite_wakeup.freeze_result(result)
+            lite_events.record(directory, "ticket_blocked",
+                               codes=sorted(codes), source=source)
+        elif result.get("status") != "error" and not codes & {
                 "RETRY_SCHEDULED", "RETRY_EXHAUSTED"}:
             lite_wakeup.clear_retry(directory)  # 有定论：结束退避
     if result.get("status") == "ready":
@@ -161,7 +168,19 @@ def feishu_task_dirs(root):
             yield directory, sources
 
 
-def terminal_ask(question):
+def _call_ask(ask_fn, question, *, field=None, fields=None):
+    """Pass structured field identity when present, keeping 1-arg ask doubles working."""
+    if not field and not fields:
+        return ask_fn(question)
+    try:
+        return ask_fn(question, field=field, fields=fields)
+    except TypeError as exc:
+        if "unexpected keyword" in str(exc):
+            return ask_fn(question)
+        raise
+
+
+def terminal_ask(question, field=None, fields=None):
     return input(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ")
 
 
@@ -174,24 +193,30 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
     if destination and destination.get("alpha3"):
         derived = f"{destination['alpha3']} {destination.get('name') or ''}".strip()
         if destination.get("confirmation_needed"):
-            # 只有主题/航线等弱证据：先请业务确认候选目的国，再出表
+            # 只有主题/航线等弱证据：仅把首次目的国提问包装成候选确认；
+            # 确认交付后，模型的真实澄清（如刚果 COG/COD）原样透传，跨重启亦然
+            from .feishu import field_consumed
             original_ask = ask
+            confirm_journal = Path(output) / "feishu-answers.json"
 
-            def ask(question, _ask=original_ask, _derived=derived):
-                reply = _ask(f"目的国初步识别为{_derived}（依据主题或正文航线提及，"
-                             "原件内容中未见明确目的国标注）。确认请回复“确认”，"
-                             "否则请回复正确的目的国。")
-                if "确认" in reply:
-                    destination["confirmed_answer"] = _derived
-                    return _derived
-                # 允许“目的国：法国”这类带标注的纠正，剥掉标注只留国名
-                corrected = re.sub(r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination"
-                                   r"(?:\s+country)?)\s*[:：]?\s*", "", reply.strip(), flags=re.I)
-                destination["confirmed_answer"] = corrected or reply
-                return corrected or reply
+            def ask(question, field=None, fields=None, _ask=original_ask,
+                    _derived=derived, _journal=confirm_journal):
+                if not field_consumed(_journal, "destination_confirm"):
+                    reply = _ask(f"目的国初步识别为{_derived}（依据主题或正文航线提及，"
+                                 "原件内容中未见明确目的国标注）。确认请回复“确认”，"
+                                 "否则请回复正确的目的国。", field="destination_confirm")
+                    if "确认" in reply:
+                        destination["confirmed_answer"] = _derived
+                        return _derived
+                    # 允许“目的国：法国”这类带标注的纠正，剥掉标注只留国名
+                    corrected = re.sub(r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination"
+                                       r"(?:\s+country)?)\s*[:：]?\s*", "", reply.strip(), flags=re.I)
+                    destination["confirmed_answer"] = corrected or reply
+                    return corrected or reply
+                return _call_ask(_ask, question, field=field, fields=fields)
         else:
             # 原件内容目的国明确且一致：直接采用并保留来源，不再询问
-            ask = lambda question: derived  # noqa: E731
+            ask = lambda question, **kwargs: derived  # noqa: E731
     sources = list(map(Path, sources))
     if len({path.name for path in sources}) != len(sources):
         raise ValueError("输入文件名须唯一")
@@ -265,9 +290,9 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 if (value := worksheet.cell(row, col).value) is not None}}
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
-        def ask_business(question):
+        def ask_business(question, field=None, fields=None):
             try:
-                answer = ask(question).strip()
+                answer = _call_ask(ask, question, field=field, fields=fields).strip()
             except AwaitingAnswer as waiting:
                 # 挂起在待答的工具调用上：状态落盘后本轮不再消耗模型调用，
                 # 答复落盘重进时从同一个 ask_business 调用接续
@@ -276,11 +301,18 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                     {"kind": "business_question", "question_id": waiting.question_id}
                 ) from waiting
             key = str(len(answers) + 1)
-            code, _, name = answer.partition(" ")
+            # 多字段合并答复中若含目的国字段，提取该字段作为本票目的国
+            dest_match = re.search(r"(?:^|；)\s*destination\s*=\s*([^；]+)",
+                                   answer, flags=re.I)
+            candidate = dest_match.group(1).strip() if dest_match else answer
+            code, _, name = candidate.partition(" ")
             if len(code) == 3 and code.isascii() and code.isalpha():
                 answers[key] = {"alpha3": code.upper(), "name": name.strip()}
             else:
-                answers[key] = {"name": answer}
+                answers[key] = {"name": candidate}
+            if fields:
+                answers[key]["fields"] = dict(
+                    item.split("=", 1) for item in answer.split("；") if "=" in item)
             return {"answer_id": key, "answer": answer}
 
         def submit_standard(document):
@@ -348,7 +380,12 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         schemas = {
             "list_files": ("列出可读的文件和表", {}),
             "read_rows": ("读取表格中的连续行", dict(file=string, sheet=string, first=integer, last=integer)),
-            "ask_business": ("询问操作员，返回答复编号", dict(question=string)),
+            "ask_business": ("询问操作员，返回答复编号", dict(
+                question=string,
+                field={"type": "string", "optional": True,
+                       "description": "本问题对应的业务字段，如 destination / invoice_no"},
+                fields={"type": "array", "items": {"type": "string"}, "optional": True,
+                        "description": "一次询问的多个字段；部分答复只追问剩余字段"})),
             "submit_standard": ("提交标准件以核验和写表", dict(document={"type": "object", "properties": {
                 "version": {"type": "integer", "enum": [1]},
                 "kind": {"type": "string", "enum": ["parts", "machine"]}},
@@ -388,6 +425,8 @@ def main():
     parser.add_argument("--feishu-intake", action="store_true", help="the ticket arrived directly in Feishu")
     parser.add_argument("--scan-feishu-since", type=int, metavar="UNIX_SECONDS",
                         help="scan the test group and process user-submitted attachments")
+    parser.add_argument("--group-since", type=int, metavar="UNIX_SECONDS",
+                        help="fallback seed for the first incremental group read")
     parser.add_argument("--scan-mail", action="store_true",
                         help="poll the monitored test mailbox once (watermark in output dir)")
     parser.add_argument("--scan-local", type=Path, metavar="DIR",
@@ -463,18 +502,19 @@ def main():
     if args.scan_feishu_since is not None:
         from .archive import archive_delivered, resume_interrupted
         from .deliver import deliver
-        from .feishu import distribute_replies, intake_tasks, poll_group
+        from .feishu import intake_tasks, sync_group
         from .wakeup import parked_result, ticket_wakeup
 
         resume_interrupted(args.output)  # 上轮中断的归档先补完
-        updates, commit = poll_group(client, args.output,
-                                     since_fallback=args.scan_feishu_since)
-        distribute_replies(client, args.output, updates)
+        # 统一增量接收：答复/差额确认入账 + 建单落盘后才推进游标
+        _, staged_pairs = sync_group(
+            client, args.output,
+            since_fallback=(args.scan_feishu_since if args.scan_feishu_since is not None
+                            else args.group_since))
         exit_code = 0
         staged = []
         seen = set()
-        for directory, source in intake_tasks(client, args.scan_feishu_since, args.output,
-                                              messages=updates):
+        for directory, source in staged_pairs:
             directory = Path(directory)
             seen.add(directory.name)
             staged.append((directory, [source]))
@@ -522,7 +562,6 @@ def main():
                     (directory / "blocked.json").write_text(
                         json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
-        commit()  # 答复入账、建单落地后才推进群读取位置
         return exit_code
 
     if args.scan_mail:
@@ -536,7 +575,8 @@ def main():
         mail_gateway = CompositeGateway(app_config.mail, CredentialProvider(environment))
         exit_code = 0
         for result in run_cycle(app_config, mail_gateway, client, args.output,
-                                complete=complete, references=refs, from_address=sender):
+                                complete=complete, references=refs, from_address=sender,
+                                group_since=args.group_since):
             if result["status"] not in ("ready", "cancelled", "archived"):
                 exit_code = 1  # 网页操作状态不算扫描失败
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -544,13 +584,12 @@ def main():
 
     if args.scan_local is not None:
         from .archive import archive_delivered, resume_interrupted
-        from .feishu import distribute_replies, poll_group
+        from .feishu import sync_group
         from .localintake import pending_tasks, stage_local
         from .wakeup import parked_result, ticket_wakeup
 
         resume_interrupted(args.output)  # 上轮中断的归档先补完
-        updates, commit = poll_group(client, args.output)
-        distribute_replies(client, args.output, updates)
+        sync_group(client, args.output, since_fallback=args.group_since)
         stage_local(args.scan_local, args.output)
         exit_code = 0
         for directory in sorted(args.output.glob("local-*")):
@@ -584,7 +623,6 @@ def main():
                     (directory / "blocked.json").write_text(
                         json.dumps(result, ensure_ascii=False), encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
-        commit()  # 答复入账后才推进群读取位置
         return exit_code
 
     result = process(args.sources, args.output)

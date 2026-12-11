@@ -21,7 +21,7 @@ from cater.core.api import import_machine_reference
 from cater.lite.cli import run_local
 from cater.lite.destination import derive_destination
 from cater.lite.feishu import (AwaitingAnswer, ask_business_question,
-                               confirm_difference, ticket_ask)
+                               confirm_difference, distribute_replies, ticket_ask)
 from cater.lite.localintake import pending_tasks, stage_local
 from cater.lite.mailintake import run_cycle, stage_message
 
@@ -115,6 +115,11 @@ class FakeGroup:
             body={"content": json.dumps({"text": text}, ensure_ascii=False)}))
 
 
+def sync_replies(group, root):
+    """Journal group replies into ticket files, as the unified collector does."""
+    distribute_replies(group, root, list(group.history(0)))
+
+
 def make_eml(subject, *, html="<p>见附件。</p>", text="见附件。", attachments=(),
              message_id="<m@test>", sender=SENDER, in_reply_to=None):
     message = EmailMessage()
@@ -205,8 +210,8 @@ def test_machine_recipe_direct_output_with_derived_destination(tmp_path):
 
 def test_per_ticket_answers_never_leak_across_tickets(tmp_path):
     group = FakeGroup()
-    ask1 = ticket_ask(group, tmp_path / "t1" / "answers.json", "a.xlsx")
-    ask2 = ticket_ask(group, tmp_path / "t2" / "answers.json", "b.xlsx")
+    ask1 = ticket_ask(group, tmp_path / "t1" / "output" / "feishu-answers.json", "a.xlsx")
+    ask2 = ticket_ask(group, tmp_path / "t2" / "output" / "feishu-answers.json", "b.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask1("请确认本票目的国。")
     with pytest.raises(AwaitingAnswer):
@@ -214,6 +219,7 @@ def test_per_ticket_answers_never_leak_across_tickets(tmp_path):
     assert len(group.questions) == 2  # 每票各发一次问题
     qid1 = group.questions[0][0]
     group.reply(f"{qid1} TZA 坦桑尼亚")
+    sync_replies(group, tmp_path)
     assert ask1("请确认本票目的国。") == "TZA 坦桑尼亚"
     with pytest.raises(AwaitingAnswer):
         ask2("请确认本票目的国。")  # 他票答复不串票
@@ -222,11 +228,12 @@ def test_per_ticket_answers_never_leak_across_tickets(tmp_path):
 
 def test_quoted_reply_and_restart_recovery(tmp_path):
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
     with pytest.raises(AwaitingAnswer):
         ticket_ask(group, journal, "a.xlsx")("请确认本票目的国。")
     _, message_id, _ = group.questions[0]
     group.reply("KAZ 哈萨克斯坦", parent_id=message_id)
+    sync_replies(group, tmp_path)
     # 模拟重启：新进程只凭票内 journal 恢复同一问题
     assert ticket_ask(group, journal, "a.xlsx")("请确认本票目的国。") == "KAZ 哈萨克斯坦"
     assert len(group.questions) == 1
@@ -234,26 +241,29 @@ def test_quoted_reply_and_restart_recovery(tmp_path):
 
 def test_reworded_question_reuses_outstanding_entry(tmp_path):
     group = FakeGroup()
-    ask = ticket_ask(group, tmp_path / "answers.json", "a.xlsx")
+    ask = ticket_ask(group, tmp_path / "om_t1" / "output" / "feishu-answers.json", "a.xlsx")
     with pytest.raises(AwaitingAnswer):
         ask("请确认本票目的国。")
     with pytest.raises(AwaitingAnswer):
         ask("请问本票的目的国是哪个国家？")  # 模型换措辞重问同一疑问
     assert len(group.questions) == 1  # 未答复期间不向群里重复发
     group.reply(f"{group.questions[0][0]} TZA 坦桑尼亚")
+    sync_replies(group, tmp_path)
     assert ask("请问本票的目的国是哪个国家？") == "TZA 坦桑尼亚"
     assert len(group.questions) == 1
 
 
 def test_reply_quoting_any_outstanding_question_resumes_the_ticket(tmp_path):
     group = FakeGroup()
-    journal = tmp_path / "answers.json"
+    journal = tmp_path / "om_t1" / "output" / "feishu-answers.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
     journal.write_text(json.dumps({"entries": [
         {"question": "旧问法", "context": "a.xlsx", "question_id": "QOLD000000",
          "start_time": 1, "message_id": "om_old"},
         {"question": "新问法", "context": "a.xlsx", "question_id": "QNEW000000",
          "start_time": 2, "message_id": "om_new"}]}), encoding="utf-8")
     group.reply("坦桑尼亚", parent_id="om_new")  # 用户引用的是最新那条遗留问题
+    sync_replies(group, tmp_path)
     found = ask_business_question(group, journal, "第三问法", context="a.xlsx")
     assert found["answer"] == "坦桑尼亚"
     assert len(group.questions) == 0  # 等答复期间没有新发问题
@@ -1045,7 +1055,10 @@ def test_attachment_supplement_ambiguous_subtasks_halts_group(tmp_path):
     assert not (group_dir / "supplements").exists()  # 冲突补件不落任务内容
 
 
-def test_attachment_supplement_overwriting_original_halts_group(tmp_path):
+def test_attachment_supplement_same_name_replaces_versioned(tmp_path):
+    """同名补件在唯一归属时按版本替换：原件不动，新表入 supplements/<版本>/，重验后交付。"""
+    from cater.lite.mailintake import subtask_sources
+
     mailbox = FakeMailbox()
     group = FakeGroup()
     root = tmp_path / "intake"
@@ -1058,11 +1071,23 @@ def test_attachment_supplement_overwriting_original_halts_group(tmp_path):
     mailbox.messages.append(make_eml("Re: 缺件票", message_id="<clash-supplement@test>",
                                      in_reply_to="<clash-orig@test>",
                                      attachments=[("t.xlsx", b"other")]))
-    results = cycle(mailbox, group, root, run_ticket=ticket_needs_extra)
-    assert [issue["code"] for issue in results[0]["issues"]] == ["SUPPLEMENT_CONFLICT"]
-    conflict = json.loads((group_dir / "supplement-conflict.json").read_text(encoding="utf-8"))
-    assert "拒绝覆盖" in conflict["reason"]
+    seen = []
+
+    def capturing(sources, output, complete, **kwargs):
+        contents = {Path(source).name: Path(source).read_bytes() for source in sources}
+        seen.append(contents)
+        return ready_ticket(sources, output, complete, **kwargs)
+
+    results = cycle(mailbox, group, root, run_ticket=capturing)
+    assert results[0]["status"] == "ready", results
+    group_dir = locate(root, group_dir.name)
     assert (group_dir / "attachments" / "t.xlsx").read_bytes() == b"data"  # 原件未被覆盖
+    index = json.loads((group_dir / "supplements.json").read_text(encoding="utf-8"))
+    assert index[-1]["kind"] == "replacement" and index[-1]["replaces"] == ["t.xlsx"]
+    replacement = group_dir / "supplements" / index[-1]["eml"].removesuffix(".eml") / "t.xlsx"
+    assert replacement.read_bytes() == b"other"  # 版本化替换留档
+    assert seen and seen[-1]["t.xlsx"] == b"other"  # 制单实际读到替换后的工作簿
+    assert len(mailbox.sent) == 1
 
 
 def test_late_supplement_never_reopens_completed_or_send_pending(tmp_path):

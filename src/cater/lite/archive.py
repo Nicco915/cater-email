@@ -14,6 +14,7 @@ index append is rolled forward by :func:`resume_interrupted` on the next
 scan. Archiving never creates a second active task and never changes a
 delivery outcome.
 """
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,9 @@ from . import ops
 ARCHIVE_DIR = "archive"
 INFLIGHT_DIR = "_inflight"
 INDEX_FILE = "index.jsonl"
+KEYS_DIR = "keys"
+RECENT_FILE = "recent.json"
+RECENT_LIMIT = 50
 
 
 def _utc_now():
@@ -55,18 +59,73 @@ def _read_index(root):
     return entries
 
 
+def _key_path(root, kind, value):
+    digest = hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:32]
+    return Path(root) / ARCHIVE_DIR / KEYS_DIR / kind / f"{digest}.json"
+
+
+def _write_keys(root, entry):
+    """Persist O(1) point-lookup keys for task key, source id and ticket numbers."""
+    pairs = [("task", entry["task"])]
+    if entry.get("source_id"):
+        pairs.append(("source", entry["source_id"]))
+    pairs.extend(("ticket", ticket) for ticket in entry.get("tickets") or [])
+    for kind, value in pairs:
+        _write_json(_key_path(root, kind, value), {"key": value, "entry": entry})
+
+
+def _read_key(root, kind, value):
+    path = _key_path(root, kind, value)
+    if not path.is_file():
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if record.get("key") != str(value):
+        return None  # 哈希撞桶保护：回退全量索引核对
+    return record.get("entry")
+
+
+def _matches(entry, *, task, ticket, source_id):
+    if task and entry.get("task") != task:
+        return False
+    if ticket and ticket not in (entry.get("tickets") or []):
+        return False
+    if source_id and entry.get("source_id") != source_id:
+        return False
+    return True
+
+
 def find(root, *, task=None, ticket=None, source_id=None):
-    """Look up archived tasks by task key, ticket number or source id."""
-    found = []
-    for entry in _read_index(root):
-        if task and entry.get("task") != task:
-            continue
-        if ticket and ticket not in (entry.get("tickets") or []):
-            continue
-        if source_id and entry.get("source_id") != source_id:
-            continue
-        found.append(entry)
-    return found
+    """Look up archived tasks by task key, ticket number or source id.
+
+    Point lookups hit ``archive/keys/<kind>/<sha256>.json`` directly, so scan
+    cost stays O(1) regardless of how many tasks have been archived. Archives
+    written before keyed lookup fall back to the append-only log once.
+    """
+    probes = []
+    if task:
+        probes.append(("task", task))
+    if ticket:
+        probes.append(("ticket", ticket))
+    if source_id:
+        probes.append(("source", source_id))
+    if not probes:
+        return _read_index(root)
+    found = {}
+    needs_log_fallback = False
+    for kind, value in probes:
+        entry = _read_key(root, kind, value)
+        if entry is None:
+            needs_log_fallback = True
+        elif _matches(entry, task=task, ticket=ticket, source_id=source_id):
+            found[entry["task"]] = entry
+    if needs_log_fallback:
+        for entry in _read_index(root):
+            if _matches(entry, task=task, ticket=ticket, source_id=source_id):
+                found[entry["task"]] = entry
+    return list(found.values())
 
 
 def is_archived(root, task_name):
@@ -79,6 +138,32 @@ def _append_index(root, entry):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:  # O_APPEND 单行原子追加
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    _write_keys(root, entry)
+    recent_path = Path(root) / ARCHIVE_DIR / RECENT_FILE
+    items = [item for item in recent(root) if item.get("task") != entry["task"]]
+    items.append(entry)
+    _write_json(recent_path, items[-RECENT_LIMIT:])
+
+
+def recent(root, *, limit=RECENT_LIMIT, query=None):
+    """Bounded recent list for the dashboard home page; full scan only on query."""
+    root = Path(root)
+    if query:
+        needle = query.casefold()
+        return [entry for entry in _read_index(root)
+                if needle in json.dumps(entry, ensure_ascii=False).casefold()]
+    path = root / ARCHIVE_DIR / RECENT_FILE
+    if path.is_file():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))[-limit:]
+        except (OSError, json.JSONDecodeError):
+            pass
+    entries = _read_index(root)[-limit:]
+    if entries:
+        _write_json(path, entries)
+        for entry in entries:
+            _write_keys(root, entry)
+    return entries
 
 
 def _archive_locked(root, task_name, summary):

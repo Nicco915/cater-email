@@ -3,6 +3,7 @@
 Questions, answers, corrections and the invoice-difference confirmation all
 live in the ticket's own directory; the group is only the transport."""
 import json
+import re
 import time
 from pathlib import Path
 from urllib.error import HTTPError
@@ -76,33 +77,126 @@ def _question_paths(root):
     yield from root.glob("mail-*/subtasks/*/output/feishu-question.json")
 
 
-def distribute_replies(client, root, messages):
-    """Write one batch of group messages into per-ticket records.
+def sync_group(client, root, *, since_fallback=None):
+    """Collect one incremental batch and dispatch every purpose before commit.
 
-    Business answers and corrections land in each ticket's own journal,
-    difference confirmations in its confirmation file; intake commands are
-    handled separately from the same batch. Tickets never read the group for
-    each other, and a slow ticket cannot delay another ticket's answer
-    being journaled.
+    Shared by the Feishu, mail and local scan entry points (and the daemon's
+    background collector): whichever entry point reads a message first journals
+    replies/difference confirmations and stages intake attachments before the
+    cursor advances. If staging fails transiently (e.g. get_message timeout),
+    the exception propagates and the cursor stays put so the next cycle retries.
+    When another collector holds the lock, this cycle's collection is skipped.
     """
+    from . import ops
+
+    root = Path(root)
+    try:
+        with ops.task_lock(root, "feishu-group-collect"):
+            messages, commit = poll_group(client, root, since_fallback=since_fallback)
+            distribute_replies(client, root, messages)
+            staged = list(intake_tasks(client, 0, root, messages=messages))
+            commit()
+    except ops.OpRefused:
+        return [], []
+    return messages, staged
+
+
+# A question number is Q + 10 id chars, followed by whitespace/colon (or end).
+_QID_PATTERN = re.compile(r"^(Q[0-9A-Za-z]{10})(?=$|[\s:：])(?:[\s:：]+(.*))?$", re.S)
+
+
+def _explicit_question(text):
+    match = _QID_PATTERN.match(text)
+    if not match:
+        return None, ""
+    return match.group(1), (match.group(2) or "").strip()
+
+
+def _route_index(root, chat_id):
+    """Map bot message ids and question ids to their unique ticket target."""
+    by_mid, by_qid = {}, {}
     for path in _journal_paths(root):
         state = _read_journal(path)
-        if apply_replies(state, messages, chat_id=client.chat_id):
-            _write_journal(path, state)
+        if state.get("chat_id") and state.get("chat_id") != chat_id:
+            continue
+        for entry in state.get("entries", []):
+            if entry.get("message_id"):
+                by_mid.setdefault(entry["message_id"], []).append((path, state, entry))
+            if entry.get("question_id"):
+                by_qid.setdefault(entry["question_id"], []).append((path, state, entry))
     for path in _question_paths(root):
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if state.get("confirmation") or state.get("chat_id") != client.chat_id:
+        if state.get("chat_id") != chat_id or state.get("confirmation"):
             continue
-        event = difference_confirmation(iter(messages), chat_id=client.chat_id,
-                                        question_id=state["question_id"],
-                                        message_id=state.get("message_id"),
-                                        pending=state["pending"])
-        if event:
+        if state.get("message_id"):
+            by_mid.setdefault(state["message_id"], []).append((path, state, None))
+        if state.get("question_id"):
+            by_qid.setdefault(state["question_id"], []).append((path, state, None))
+    return by_mid, by_qid
+
+
+def _unique_target(candidates):
+    """One (path, state, entry) target, or None when missing/ambiguous."""
+    unique = {}
+    for path, state, entry in candidates or ():
+        key = (path, entry.get("question_id") if entry else None)
+        unique[key] = (path, state, entry)
+    return next(iter(unique.values())) if len(unique) == 1 else None
+
+
+def distribute_replies(client, root, messages):
+    """Route one batch of group messages to at most one ticket each.
+
+    Attribution is resolved globally across all active tickets in the batch:
+    a reply quoting ticket A's bot message but starting with ticket B's
+    question number (or matching multiple targets) is conflicting/ambiguous
+    and is rejected rather than written into both journals. Replies from
+    other chats and unreferenced/unnamed chatter are ignored. Intake commands
+    are handled separately from the same batch; no ticket re-reads history.
+    """
+    by_mid, by_qid = _route_index(root, client.chat_id)
+    dirty = {}
+    conflicts = []
+    for message in messages:
+        text = _user_reply(message, client.chat_id)
+        if not text:
+            continue
+        qid, remainder = _explicit_question(text)
+        if qid is None:
+            remainder = text
+        quoted = by_mid.get(message.get("parent_id")) if message.get("parent_id") else None
+        named = by_qid.get(qid) if qid else None
+        quoted_target = _unique_target(quoted)
+        named_target = _unique_target(named)
+        if (quoted and named and (quoted_target is None or named_target is None
+                                  or quoted_target[0] != named_target[0])):
+            conflicts.append(message["message_id"])
+            continue  # 引用与显式编号指向不同票/问题：拒绝，绝不双写
+        target = named_target or quoted_target
+        if target is None:
+            if named:
+                conflicts.append(message["message_id"])  # 编号命中多个条目，归属不明
+            continue
+        path, state, entry = target
+        if entry is None:
+            # 发票差额确认：只接受“引用本消息回复确认”或“<编号> 确认”
+            if remainder != "确认":
+                continue
+            event = dict(state["pending"], type="invoice_difference_confirmed",
+                         channel="feishu", reply_id=message["message_id"])
             state["confirmation"] = event
-            _write_journal(path, state)
+            dirty[path] = state
+            continue
+        if not remainder:
+            continue
+        if _record_reply(state, entry, remainder, message):
+            dirty[path] = state
+    for path, state in dirty.items():
+        _write_journal(path, state)
+    return conflicts
 
 
 class AwaitingAnswer(Exception):
@@ -239,10 +333,10 @@ def question_answer(messages, *, chat_id, question_id, message_id):
         text = _user_reply(message, chat_id)
         if not text:
             continue
-        if message.get("parent_id") == message_id:
-            return dict(answer=text, reply_id=message["message_id"])
-        if text.startswith(question_id) and text[len(question_id):].strip():
-            return dict(answer=text[len(question_id):].strip(),
+        qid, remainder = _explicit_question(text)
+        if (message.get("parent_id") == message_id and not qid) or (
+                qid == question_id and remainder):
+            return dict(answer=remainder or text,
                         reply_id=message["message_id"])
     return None
 
@@ -333,77 +427,148 @@ def _unconsumed_answer(answered):
     return None
 
 
-def apply_replies(state, messages, *, chat_id):
-    """Match user replies against the journal's entries; True on any change.
+_FIELD_LABELS = {
+    "destination": ("目的国", "运抵国", "到达国", "destination", "destination country"),
+    "invoice_no": ("发票号", "invoice_no", "invoice number", "invoice no"),
+    "invoice_total": ("发票总额", "发票金额", "invoice_total", "invoice total"),
+    "gross_weight": ("毛重", "gross_weight", "gross weight"),
+    "packages": ("件数", "packages"),
+}
 
-    - A reply quoting an unanswered entry's message, or text starting with
-      its question number, records the answer (with the answerer). Sibling
-      wordings of the same question share it. An answer repeating an earlier
-      round's answer mutes the entry: the group stops getting reminders
-      while the question stays displayed.
-    - A reply quoting an answered entry (or starting with its number) whose
-      text begins with 更正 records a correction — the old answer is kept —
-      and flags it pending so the ticket re-verifies with the new answer.
-    - Chat without a reference or number, replies from other groups and
-      replies already recorded change nothing.
+
+def _entry_fields(entry):
+    if entry.get("fields"):
+        return list(entry["fields"])
+    return [entry["field"]] if entry.get("field") else []
+
+
+def _same_identity(entry, requested):
+    existing = _entry_fields(entry)
+    if requested or existing:
+        return existing == requested
+    return True
+
+
+def _extract_partial_fields(text, requested):
+    """Extract explicitly labelled field values (``目的国：刚果`` etc.)."""
+    if not requested or len(requested) < 2:
+        return {}
+    found = {}
+    segments = re.split(r"[\n；;]+", text)
+    for segment in segments:
+        match = re.match(r"^\s*([^:：=]{1,30})\s*[:：=]\s*(.+?)\s*$", segment)
+        if not match:
+            continue
+        label, value = match.group(1).strip().casefold(), match.group(2).strip()
+        for name in requested:
+            labels = (name, *_FIELD_LABELS.get(name, ()))
+            if label in tuple(item.casefold() for item in labels):
+                found[name] = value
+    return found
+
+
+def _same_sibling(sibling, target):
+    if sibling.get("context") != target.get("context"):
+        return False
+    sib_fields, target_fields = _entry_fields(sibling), _entry_fields(target)
+    if sib_fields or target_fields:
+        return sib_fields == target_fields
+    return True
+
+
+def _share_siblings(entries, target):
+    for sibling in entries:
+        if (sibling is not target and _same_sibling(sibling, target)
+                and not sibling.get("answer")):
+            # 同一疑问的遗留问法共享答复，且不算待交付的新答复
+            sibling["answer"] = dict(target["answer"], shared=True, consumed=True)
+
+
+def _record_reply(state, target, remainder, message):
+    """Record one resolved reply onto its target entry (and same-field siblings)."""
+    entries = state.get("entries", [])
+    sender = (message.get("sender") or {}).get("id")
+    requested = _entry_fields(target)
+    partial = _extract_partial_fields(remainder, requested)
+    if partial and not target.get("answer"):
+        resolved = {**target.get("resolved", {}), **partial}
+        target["resolved"] = resolved
+        state.setdefault("fields", {}).update({
+            name: {"answer": value, "reply_id": message["message_id"],
+                   "question_id": target["question_id"], "answerer": sender}
+            for name, value in partial.items()})
+        remaining = [name for name in requested if name not in resolved]
+        if remaining:
+            # 部分答复只填已解决项：原问题保持待答，不重复向群里发问
+            return True
+        summary = "；".join(f"{name}={resolved[name]}" for name in requested)
+        target["answer"] = {"answer": summary, "fields": resolved,
+                            "reply_id": message["message_id"], "answerer": sender}
+        _share_siblings(entries, target)
+        return True
+    earlier = [_normalized((item.get("answer") or {}).get("answer"))
+               for item in entries
+               if item is not target and _same_sibling(item, target)
+               and item.get("answer")]
+    if target.get("answer"):
+        # 已答复的问题：明确的“更正”保留旧答复并重新核验；
+        # 已定格问题收到不同内容的新答复，同样按更正解围
+        explicit = remainder.startswith("更正") and remainder.removeprefix("更正").strip()
+        relief = (target.get("muted") and remainder
+                  and _normalized(remainder) not in earlier
+                  and _normalized(remainder)
+                  != _normalized((target.get("answer") or {}).get("answer")))
+        correction = (remainder.removeprefix("更正").strip() if explicit
+                      else remainder if relief else None)
+        if correction:
+            target.setdefault("corrections", []).append(
+                {"answer": correction, "reply_id": message["message_id"],
+                 "answerer": sender, "at": int(time.time())})
+            target["correction_pending"] = True
+            target.pop("muted", None)
+            return True
+        return False
+    answer = {"answer": remainder, "reply_id": message["message_id"],
+              "answerer": sender}
+    if requested:
+        answer["fields"] = {name: remainder for name in requested}
+    target["answer"] = answer
+    if _normalized(remainder) in earlier:
+        target["muted"] = True  # 重复收到同样答复：停止群内重复提醒
+    _share_siblings(entries, target)
+    return True
+
+
+def apply_replies(state, messages, *, chat_id):
+    """Match user replies against one journal's entries (single-ticket helper).
+
+    Batch intake uses :func:`distribute_replies`, which resolves attribution
+    globally across tickets first so a conflicting reply can never land in two
+    tickets. Within one journal, quoted/numbered replies still follow the same
+    correction, sibling-sharing and muting rules.
     """
     changed = False
     entries = state.get("entries", [])
+    by_mid = {e["message_id"]: e for e in entries if e.get("message_id")}
+    by_qid = {e["question_id"]: e for e in entries if e.get("question_id")}
     seen = _reply_ids(state)
     for message in messages:
         text = _user_reply(message, chat_id)
         if not text or message["message_id"] in seen:
             continue
-        target = None
-        remainder = text
-        for entry in entries:
-            if entry.get("message_id") and message.get("parent_id") == entry["message_id"]:
-                target = entry
-                break
-        if target is None:
-            for entry in entries:
-                qid = entry.get("question_id", "")
-                if qid and text.startswith(qid) and text[len(qid):].strip():
-                    target, remainder = entry, text[len(qid):].strip()
-                    break
-        if target is None:
-            continue  # 本群普通聊天、无引用无编号：不推进任何票
-        seen.add(message["message_id"])
-        sender = (message.get("sender") or {}).get("id")
-        context = target.get("context")
-        earlier = [_normalized((item.get("answer") or {}).get("answer"))
-                   for item in entries
-                   if item is not target and item.get("context") == context
-                   and item.get("answer")]
-        if target.get("answer"):
-            # 已答复的问题：明确的“更正”保留旧答复并重新核验；
-            # 已定格问题收到不同内容的新答复，同样按更正解围
-            explicit = remainder.startswith("更正") and remainder.removeprefix("更正").strip()
-            relief = (target.get("muted") and remainder
-                      and _normalized(remainder) not in earlier
-                      and _normalized(remainder)
-                      != _normalized((target.get("answer") or {}).get("answer")))
-            correction = (remainder.removeprefix("更正").strip() if explicit
-                          else remainder if relief else None)
-            if correction:
-                target.setdefault("corrections", []).append(
-                    {"answer": correction, "reply_id": message["message_id"],
-                     "answerer": sender, "at": int(time.time())})
-                target["correction_pending"] = True
-                target.pop("muted", None)
-                changed = True
+        qid, remainder = _explicit_question(text)
+        if qid is None:
+            remainder = text
+        quoted = by_mid.get(message.get("parent_id")) if message.get("parent_id") else None
+        named = by_qid.get(qid) if qid else None
+        if quoted and named and quoted is not named:
+            continue  # 引用与编号冲突：不推进
+        target = named or quoted
+        if target is None or not remainder:
             continue
-        answer = {"answer": remainder, "reply_id": message["message_id"],
-                  "answerer": sender}
-        target["answer"] = answer
-        changed = True
-        if _normalized(remainder) in earlier:
-            target["muted"] = True  # 重复收到同样答复：停止群内重复提醒
-        for sibling in entries:
-            if (sibling is not target and sibling.get("context") == context
-                    and not sibling.get("answer")):
-                # 同一疑问的遗留问法共享答复，且不算待交付的新答复
-                sibling["answer"] = dict(answer, shared=True, consumed=True)
+        seen.add(message["message_id"])
+        if _record_reply(state, target, remainder, message):
+            changed = True
     return changed
 
 
@@ -428,42 +593,53 @@ def _locate_question_message(client, entry):
 
 
 def _ensure_published(client, journal, state, entry):
-    """Send the entry's question once; the journal leads the group message."""
+    """Send the entry's question once; the journal leads the group message.
+
+    Network calls can overlap the daemon's background collector, so the
+    message id is merged into a freshly re-read journal rather than writing
+    back a stale snapshot that could drop a concurrently landed reply.
+    """
     if entry.get("muted") or entry.get("message_id"):
         return
+    question_id = entry["question_id"]
     found = _locate_question_message(client, entry)
-    if found:
-        entry["message_id"] = found
-        _write_journal(journal, state)
-        return
-    entry["message_id"] = client.send(
+    message_id = found or client.send(
         "text", {"text": business_question(entry["question"], entry["context"],
-                                           entry["question_id"],
-                                           previous=entry.get("previous"))},
-        request_id=entry["question_id"])
-    _write_journal(journal, state)
+                                           question_id, previous=entry.get("previous"))},
+        request_id=question_id)
+    fresh = _read_journal(journal)
+    target = next((item for item in fresh.get("entries", [])
+                   if item.get("question_id") == question_id), None)
+    if target is not None and not target.get("message_id"):
+        target["message_id"] = message_id
+        _write_journal(journal, fresh)
+        entry["message_id"] = message_id
 
 
-def ask_business_question(client, journal, question, *, context):
-    """Publish one per-ticket question once and check its answer without waiting.
+def ask_business_question(client, journal, question, *, context, field=None, fields=None):
+    """Publish one per-ticket question once and check its local journal.
 
-    The journal lives inside the ticket's own output directory, so restarts and
-    rescans resume the same question and one ticket's answer can never fill
-    another ticket. Re-asking with the exact text of an answered entry reuses
-    that answer; a differently worded ask after an answer is a clarification —
-    published once with a new number linked to the previous round. A muted
-    context (repeated identical answers) stops publishing and parks on the
-    latest entry until a real correction or restore arrives.
+    Replies arrive via :func:`distribute_replies` (or :func:`sync_group`), so
+    resuming a parked ticket never re-reads group history from the old
+    question's start time. ``field``/``fields`` give the question a stable
+    structured identity: re-asking the same field with different wording
+    reuses the open question or its unconsumed answer, and a labelled partial
+    reply to a multi-field question keeps the already-resolved fields while
+    leaving the same question open for the remainder.
     """
     journal = Path(journal)
     state = _read_journal(journal)
+    requested = list(dict.fromkeys(fields or ([field] if field else [])))
+    if requested:
+        known = {name: state["fields"][name]
+                 for name in requested if name in state.get("fields", {})}
+        if len(known) == len(requested):
+            return {"answer": "；".join(f"{name}={known[name]['answer']}" for name in requested),
+                    "fields": {name: known[name]["answer"] for name in requested},
+                    "reply_id": next(iter(known.values())).get("reply_id")}
     same = [item for item in state["entries"] if item["context"] == context]
-    if same:
-        # 先收集群侧回复：未决问题的答复、已答复问题的明确更正
-        starts = [item.get("start_time", 0) for item in same]
-        if apply_replies(state, list(client.history(min(starts))),
-                         chat_id=client.chat_id):
-            _write_journal(journal, state)
+    if requested:
+        same = [item for item in same if _same_identity(item, requested)]
     entry = next((item for item in same if item["question"] == question), None)
     if entry is not None and effective_answer(entry):
         # 原文重问：有效答复（含更正）直接交给模型判断，并标记已交付
@@ -494,19 +670,30 @@ def ask_business_question(client, journal, question, *, context):
                 entry = dict(question=question, context=context, question_id=question_id,
                              start_time=int(time.time()),
                              round=(latest or {}).get("round", 0) + 1)
+                if requested:
+                    entry["fields"] = requested
+                    if len(requested) == 1:
+                        entry["field"] = requested[0]
+                    known = {name: state["fields"][name]["answer"]
+                             for name in requested if name in state.get("fields", {})}
+                    if known:
+                        entry["question"] = (
+                            f"{question}\n（已收到 "
+                            + "、".join(f"{name}={value}" for name, value in known.items())
+                            + "；本次只需补充其余项。）")
                 if latest is not None:
                     entry["previous"] = latest["question_id"]  # 澄清关联上一轮
+                else:
+                    prior = next((item for item in reversed(state["entries"])
+                                  if item["context"] == context and item.get("answer")), None)
+                    if prior is not None:
+                        entry["previous"] = prior["question_id"]  # 跨字段澄清同样关联上一轮
                 state["entries"].append(entry)
                 same.append(entry)
                 _write_journal(journal, state)  # 先落盘待发问题，再向群里发送
                 created = True
     if not entry.get("muted"):
         _ensure_published(client, journal, state, entry)
-    if created:
-        # 新发的问题补一次即时回复扫描（发送与落盘之间可能已有答复）
-        if apply_replies(state, list(client.history(entry["start_time"])),
-                         chat_id=client.chat_id):
-            _write_journal(journal, state)
     if parked_on_muted and not entry.get("corrections"):
         return None  # 停在原问题：等更正
     return effective_answer(entry)
@@ -561,14 +748,23 @@ def open_question_id(journal, context):
     return None
 
 
+def field_consumed(journal, field):
+    """True when the entry for ``field`` has had its effective answer delivered."""
+    for entry in _read_journal(journal).get("entries", []):
+        if entry.get("field") == field and effective_answer(entry):
+            return bool(effective_answer(entry).get("consumed"))
+    return False
+
+
 def ticket_ask(client, journal, context):
-    """An ``ask(question)`` callable for run_local backed by the ticket journal.
+    """An ``ask(question, field=None, fields=None)`` callable backed by the journal.
 
     Raises AwaitingAnswer while the group reply is outstanding so the caller
     can park this ticket and keep processing the next one.
     """
-    def ask(question):
-        found = ask_business_question(client, journal, question, context=context)
+    def ask(question, field=None, fields=None):
+        found = ask_business_question(client, journal, question, context=context,
+                                      field=field, fields=fields)
         if not found:
             raise AwaitingAnswer(f"等待飞书答复【{context}】：{question}",
                                  question_id=open_question_id(journal, context))
@@ -616,7 +812,7 @@ def confirm_difference(client, pending, journal, *, timeout=180):
         time.sleep(3)
 
 
-def intake_tasks(client, start_time, root, *, command="CATER 建单", messages=None):
+def intake_tasks(client, start_time=0, root=None, *, command="CATER 建单", messages=None):
     """Stage attachments from user messages explicitly submitted to the bot.
 
     ``messages`` is the incremental batch from poll_group when the caller
@@ -648,11 +844,11 @@ def intake_tasks(client, start_time, root, *, command="CATER 建单", messages=N
         if file is None:
             fetch = getattr(client, "get_message", None)
             if fetch is not None:
-                try:
-                    file = fetch(message_id)  # 建单命令引用早于窗口的文件消息：按引用补取
-                except Exception:  # noqa: BLE001 — 取不到下一轮再试
-                    file = None
-        if not file or file.get("msg_type") != "file":
+                # 建单命令引用早于窗口的文件消息：按引用补取；临时失败直接抛出，
+                # 游标不推进，下一轮重试，绝不悄悄吞掉建单命令
+                file = fetch(message_id)
+        if (not file or file.get("msg_type") != "file" or file.get("deleted")
+                or file.get("chat_id") != client.chat_id):
             continue
         content = json.loads(file["body"]["content"])
         name = content.get("file_name", "")

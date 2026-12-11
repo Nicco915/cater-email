@@ -117,10 +117,12 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
         days = request.app.state.overdue_days
         records = state.collect(root, days)
         kept, state_filter, source_filter, query, show_overdue = filtered(request, records)
+        archived_q = request.query_params.get("archived_q", "").strip()
         return render(request, "index.html", {
             "records": kept, "state_names": state.STATE_NAMES, "states": counts(records),
             "status": state.daemon_status(root), "overdue_days": days,
-            "archived": state.archived_records(root),
+            "archived": state.archived_records(root, query=archived_q or None),
+            "archived_q": archived_q,
             "filter_state": state_filter, "filter_source": source_filter,
             "filter_q": query, "show_overdue": show_overdue,
             "message": message, "error": error})

@@ -18,6 +18,32 @@ RETRY_FILE = "retry.json"
 RETRY_DELAYS = (60, 300, 900)  # 逐步拉长：第 1/2/3 次额外重试的间隔（秒）
 RETRY_MAX_EXTRA = 3  # 首次失败之外最多额外自动重试三次
 TECHNICAL_ISSUES = {"RETRY_SCHEDULED"}
+SEND_PENDING_ISSUES = {"SEND_UNKNOWN", "SEND_DISABLED"}
+OPERATOR_ISSUES = {"PARTIALLY_CANCELLED"}
+PARKED_ISSUES = BUSINESS_ISSUES | TECHNICAL_ISSUES | SEND_PENDING_ISSUES | OPERATOR_ISSUES
+
+
+def is_deterministic_failure(result):
+    """True when a normally-returned failure must freeze instead of rerunning.
+
+    Deterministic verification/data failures returned as a result dict (rather
+    than raised as StandardRejected/AgentStalled) must stop the ticket just
+    the same: only business waits, scheduled technical retries and send-pending
+    holds remain active without freezing.
+    """
+    if result.get("status") in ("ready", "cancelled", "archived"):
+        return False
+    codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+    if "RETRY_EXHAUSTED" in codes:
+        return True
+    return bool(codes) and not codes <= PARKED_ISSUES
+
+
+def freeze_result(result):
+    """Normalize a deterministic failure to the frozen ``blocked`` status."""
+    if is_deterministic_failure(result):
+        return {**result, "status": "blocked"}
+    return result
 
 
 def _read_json(path, default):

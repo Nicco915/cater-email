@@ -40,6 +40,7 @@ import logging.handlers
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -399,16 +400,37 @@ def build_scanners(args, root, since):
     mail_note = None
     if config.is_file():
         scanners["mail"] = base + ["--scan-mail", "--config", str(config.resolve()),
-                                   "--output", str(root)]
+                                   "--group-since", str(since), "--output", str(root)]
     else:
         mail_note = f"未找到邮箱配置 {config}，监控邮箱扫描停用"
     local_input = (args.local_input or root / "local-input").resolve()
     local_input.mkdir(parents=True, exist_ok=True)
-    scanners["local"] = base + ["--scan-local", str(local_input), "--output", str(root)]
+    scanners["local"] = base + ["--scan-local", str(local_input),
+                                "--group-since", str(since), "--output", str(root)]
     return scanners, mail_note
 
 
-def run(args, *, run_scan=None, sleep=time.sleep, console=None):
+def default_collect_once(root, since):
+    """Lightweight Feishu-only collector used between/while model scans run.
+
+    Returns None when Feishu credentials are not configured. Each call opens
+    one incremental poll and stages replies + intake commands via sync_group;
+    the cross-process collect lock deduplicates with the scan subprocesses.
+    """
+    from cater.app.config import _mail_environment
+    from cater.lite.feishu import Feishu, sync_group
+
+    environment = _mail_environment()
+    credentials = tuple(environment.get(f"CATER_FEISHU_{key}", "")
+                        for key in ("APP_ID", "APP_SECRET", "RECEIVE_ID"))
+    if not all(credentials):
+        return None
+    client = Feishu(*credentials)
+    messages, staged = sync_group(client, root, since_fallback=since)
+    return len(messages), len(staged)
+
+
+def run(args, *, run_scan=None, sleep=time.sleep, console=None, collect_once=None):
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     state_path = root / "daemon-state.json"
@@ -423,6 +445,13 @@ def run(args, *, run_scan=None, sleep=time.sleep, console=None):
     heartbeat_path = root / "daemon-heartbeat.json"
     tasks_path = root / "daemon-tasks.json"
     scanners, mail_note = build_scanners(args, root, state["since"])
+
+    if collect_once is None:
+        try:
+            collect_once = default_collect_once(root, state["since"])
+        except Exception as exc:  # noqa: BLE001 — 凭据/网络问题不阻止扫描子进程启动
+            logger.warning("group collector disabled: %s", exc)
+            collect_once = None
 
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
 
@@ -443,13 +472,43 @@ def run(args, *, run_scan=None, sleep=time.sleep, console=None):
         "state": "running", "phase": "starting", "exit_reason": None,
         "interval": args.interval, "since": state["since"],
         "cycles": 0, "consecutive_errors": 0, "last_cycle": None,
+        "collector": {"enabled": collect_once is not None, "last_at": None,
+                      "last_result": None},
         "sources": sources,
         "log": {"file": str(log_path), "rotation": "daily", "keep_days": args.log_days},
     }
+    beat_lock = threading.Lock()
 
     def beat():
-        heartbeat["beat_at"] = utc_now()
-        atomic_write_json(heartbeat_path, heartbeat)
+        with beat_lock:
+            heartbeat["beat_at"] = utc_now()
+            atomic_write_json(heartbeat_path, heartbeat)
+
+    stop_collecting = threading.Event()
+    collector_thread = None
+
+    def collect_loop():
+        # 慢票制单期间仍按短间隔收取并落盘其他票的答复与建单命令（A8）
+        interval = max(1, int(getattr(args, "collect_interval", 10)))
+        while not stop_collecting.wait(interval):
+            try:
+                outcome = collect_once()
+            except Exception as exc:  # noqa: BLE001 — 临时网络失败下轮再收，游标未推进
+                logger.warning("group collect failed: %s", exc)
+                heartbeat["collector"].update(last_at=utc_now(),
+                                              last_result=f"error: {exc}")
+            else:
+                if outcome is not None:
+                    seen_count, staged_count = outcome
+                    heartbeat["collector"].update(
+                        last_at=utc_now(),
+                        last_result=f"messages={seen_count} staged={staged_count}")
+            beat()
+
+    if collect_once is not None:
+        collector_thread = threading.Thread(target=collect_loop, name="feishu-collect",
+                                            daemon=True)
+        collector_thread.start()
 
     stream = console if console is not None else sys.stdout
 
@@ -547,6 +606,9 @@ def run(args, *, run_scan=None, sleep=time.sleep, console=None):
     except KeyboardInterrupt:
         reason = "interrupt"
     finally:
+        stop_collecting.set()
+        if collector_thread is not None:
+            collector_thread.join(timeout=5)
         heartbeat["state"] = "exited"
         heartbeat["phase"] = "exited"
         heartbeat["exit_reason"] = reason
@@ -563,6 +625,8 @@ def main():
                         help="intake task root; holds daemon-state.json, daemon.log and task dirs")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--interval", type=int, default=60)
+    parser.add_argument("--collect-interval", type=int, default=10,
+                        help="seconds between background Feishu group collects while scanning")
     parser.add_argument("--once", action="store_true", help="single scan cycle then exit")
     parser.add_argument("--log-days", type=int, default=30,
                         help="days of rotated daemon.log files to keep (default 30)")

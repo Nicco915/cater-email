@@ -99,12 +99,26 @@ def dir_state(directory):
     return record
 
 
+def _artifacts(done, ticket_dir):
+    """Artifact descriptors with paths relocated if the task moved to archive."""
+    items = []
+    for artifact in done.get("artifacts", []):
+        path = Path(artifact.get("path") or "")
+        if not path.is_file():
+            candidate = Path(ticket_dir) / "output" / str(artifact.get("filename") or "")
+            if candidate.is_file():
+                artifact = {**artifact, "path": str(candidate)}
+        items.append(artifact)
+    return items
+
+
 def _subtask_record(group_dir, subtask):
     record = dir_state(subtask)
     record.update(name=subtask.name,
                   workbook=_read(subtask / "subtask.json", {}).get("workbook"))
     done = _read(subtask / "done.json", {})
     record["ticket"] = done.get("business_identity")
+    record["artifacts"] = _artifacts(done, subtask)
     # 已产出的子票被归档仍计入齐备（归档只影响展示）；取消始终阻断
     record["ready_eligible"] = record["state"] != "cancelled" and bool(done)
     question = _read(subtask / "output" / "feishu-question.json", {})
@@ -253,10 +267,10 @@ def _question_items(directory, subtask=None):
     return items
 
 
-def archived_records(root):
-    """Compact index entries of auto-archived (delivered) tasks, newest last."""
-    from ..archive import _read_index
-    return _read_index(root)
+def archived_records(root, *, limit=50, query=None):
+    """Bounded recent auto-archived entries, or a full scan when ``query`` is given."""
+    from ..archive import recent
+    return recent(root, limit=limit, query=query)
 
 
 def archived_record(root, name):
@@ -279,6 +293,7 @@ def archived_record(root, name):
         record["delivery"] = _read(directory / "delivery.json", {}) or None
     else:
         record["delivery"] = _read(directory / "output" / "delivery.json", {}) or None
+        record["artifacts"] = _artifacts(_read(directory / "done.json", {}), directory)
     return record
 
 

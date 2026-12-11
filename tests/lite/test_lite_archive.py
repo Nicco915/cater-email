@@ -242,6 +242,9 @@ def test_interrupted_archive_rolls_forward(tmp_path):
     lines = index.read_text(encoding="utf-8").splitlines()
     index.write_text("\n".join(line for line in lines if task2 not in line) + "\n",
                      encoding="utf-8")
+    for key_file in (root2 / ARCHIVE_DIR / "keys").glob("*/*.json"):
+        if task2 in key_file.read_text(encoding="utf-8"):
+            key_file.unlink()  # 模拟移动完成、按键索引尚未写入即崩溃
     resumed = resume_interrupted(root2)
     assert (task2, "archived") in resumed
     assert len(find(root2, task=task2)) == 1  # 索引不重复

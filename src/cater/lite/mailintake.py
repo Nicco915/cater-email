@@ -149,57 +149,89 @@ def _unfreeze(group_dir, subtask_names):
         (subtask / "retry.json").unlink(missing_ok=True)
 
 
+def _invalidate_subtask(group_dir, subtask_name, reason):
+    """Drop stale reads/verdicts/artifacts after a supplement while keeping answers."""
+    subtask = Path(group_dir) / "subtasks" / subtask_name
+    done = subtask / "done.json"
+    if done.exists():
+        done.rename(subtask / "done.stale.json")
+    for relative in ("output/agent-state.json", "blocked.json", "retry.json"):
+        (subtask / relative).unlink(missing_ok=True)
+    events.record(group_dir, "subtask_invalidated", subtask=subtask_name, reason=reason)
+
+
 def _apply_supplement(group_dir, parsed, raw, base):
-    """Attach a reply's new content to the unfinished group. The original
-    MIME and attachments are never replaced; unfinished subtasks resume in
-    place and still merge into the single original-thread reply."""
+    """Attach a reply's new content to the not-yet-delivered group.
+
+    Original MIME and attachments are never overwritten. A same-name workbook
+    is accepted as a versioned replacement when it uniquely belongs to one
+    subtask (kept under supplements/<skey>/, invalidating that subtask's stale
+    reads and artifacts while retaining its valid answers). Supplements that
+    arrive after every subtask produced tables but before the merged reply is
+    sent still apply and re-verify instead of being ignored.
+    """
     subtasks = sorted(path.name for path in (group_dir / "subtasks").glob("t*"))
-    unfinished = [name for name in subtasks
-                  if not (group_dir / "subtasks" / name / "done.json").exists()]
-    if not unfinished:
-        _record_supplement(group_dir, {**base, "status": "ignored_no_pending",
-                                       "note": "全部子票已出表，补件无需应用"})
-        return
     workbook_parts = [a for a in parsed.attachments
                       if a.filename.lower().endswith(WORKBOOK_SUFFIXES)]
     skey = "s" + hashlib.sha256(base["message_id"].encode("utf-8")).hexdigest()[:12]
     directory = group_dir / "supplements"
     if workbook_parts:
-        existing = {path.name for path in (group_dir / "attachments").iterdir()}
-        existing |= {name for entry in _supplement_index(group_dir)
-                     for name in entry.get("files", [])}
-        if len(subtasks) != 1:
-            _halt_supplement(group_dir, base,
-                             f"补件带工作簿附件，但任务组有 {len(subtasks)} 个子票，"
-                             "无法唯一归属，待人工处理")
-            return
-        clash = sorted({a.filename for a in workbook_parts} & existing)
-        if clash:
-            _halt_supplement(group_dir, base,
-                             f"补件附件与原件同名，拒绝覆盖：{', '.join(clash)}")
-            return
+        owners = {}
+        for name in subtasks:
+            meta = _read_json(Path(group_dir) / "subtasks" / name / "subtask.json", {})
+            owners.setdefault(meta.get("workbook"), []).append(name)
+        replaced, added = {}, []
+        for attachment in workbook_parts:
+            matched = owners.get(attachment.filename, [])
+            if len(matched) > 1:
+                _halt_supplement(group_dir, base,
+                                 f"补件附件 {attachment.filename} 对应多个子票，"
+                                 "无法唯一归属，待人工处理")
+                return
+            if len(matched) == 1:
+                replaced[attachment.filename] = matched[0]
+            elif len(subtasks) == 1:
+                added.append(attachment.filename)
+            else:
+                _halt_supplement(group_dir, base,
+                                 f"补件带工作簿附件，但任务组有 {len(subtasks)} 个子票，"
+                                 "无法唯一归属，待人工处理")
+                return
         directory.mkdir(exist_ok=True)
         (directory / f"{skey}.eml").write_bytes(raw)  # 补件原始 MIME 留档
         files = []
         for attachment in workbook_parts:
-            (directory / attachment.filename).write_bytes(attachment.data)
+            if attachment.filename in replaced:
+                version_dir = directory / skey
+                version_dir.mkdir(exist_ok=True)
+                (version_dir / attachment.filename).write_bytes(attachment.data)
+            else:
+                (directory / attachment.filename).write_bytes(attachment.data)
             files.append(attachment.filename)
-        _record_supplement(group_dir, {**base, "status": "applied", "kind": "attachments",
-                                       "subtask": subtasks[0], "files": files,
-                                       "eml": f"{skey}.eml"})
-        events.record(group_dir, "supplement_applied", kind="attachments",
-                      subtask=subtasks[0], files=files)
-        _unfreeze(group_dir, [subtasks[0]])
+        affected = sorted(set(replaced.values()) | set(subtasks if added else ()))
+        kind = ("replacement" if replaced and not added
+                else "attachments" if added and not replaced else "mixed")
+        _record_supplement(group_dir, {**base, "status": "applied", "kind": kind,
+                                       "subtask": affected[0] if len(affected) == 1 else None,
+                                       "subtasks": affected, "replaces": sorted(replaced),
+                                       "files": files, "eml": f"{skey}.eml"})
+        events.record(group_dir, "supplement_applied", kind=kind,
+                      subtask=affected[0] if len(affected) == 1 else None, files=files)
+        for name in affected:
+            _invalidate_subtask(group_dir, name, "补件替换/追加工作簿")
+        _unfreeze(group_dir, affected)
         return
     # 无附件的正文补件：与原始正文一致全组共享，只取新写内容（引用历史已剔除）
     directory.mkdir(exist_ok=True)
     (directory / f"{skey}.eml").write_bytes(raw)
     (directory / f"{skey}.html").write_text(_supplement_html(parsed), encoding="utf-8")
     _record_supplement(group_dir, {**base, "status": "applied", "kind": "body",
-                                   "subtask": None, "files": [f"{skey}.html"],
-                                   "eml": f"{skey}.eml"})
+                                   "subtask": None, "subtasks": subtasks,
+                                   "files": [f"{skey}.html"], "eml": f"{skey}.eml"})
     events.record(group_dir, "supplement_applied", kind="body", files=[f"{skey}.html"])
-    _unfreeze(group_dir, unfinished)
+    for name in subtasks:
+        _invalidate_subtask(group_dir, name, "正文补件")
+    _unfreeze(group_dir, subtasks)
 
 
 def route_supplement(root, parsed, raw):
@@ -263,21 +295,50 @@ def route_supplement(root, parsed, raw):
     return True
 
 
-def supplement_sources(group_dir, subtask_name):
-    """Applied supplement files feeding one subtask. Body supplements are
-    group-shared like the original body; attachment supplements stay with
-    their attributed subtask only."""
+def _applies_to(entry, subtask_name):
+    affected = entry.get("subtasks")
+    if affected is not None:
+        return subtask_name in affected
+    return entry.get("subtask") in (None, subtask_name)
+
+
+def subtask_sources(group_dir, subtask_name, *, has_body=None):
+    """Effective sources for one subtask: latest replacement wins over the original.
+
+    Original files stay untouched in ``attachments/``; a uniquely attributed
+    same-name replacement in ``supplements/<skey>/`` supersedes it for reads
+    and version checks, while unrelated supplements and shared body HTML stay.
+    """
     group_dir = Path(group_dir)
-    directory = group_dir / "supplements"
-    if not directory.is_dir():
-        return []
-    sources = []
+    subtask = group_dir / "subtasks" / subtask_name
+    meta = _read_json(subtask / "subtask.json", {})
+    workbook_name = str(meta.get("workbook", ""))
+    replacement = None
+    added = []
     for entry in _supplement_index(group_dir):
-        if entry.get("status") != "applied" or entry.get("subtask") not in (None, subtask_name):
+        if entry.get("status") != "applied" or not _applies_to(entry, subtask_name):
             continue
-        sources += [directory / name for name in entry.get("files", [])
-                    if (directory / name).exists()]
-    return sorted(sources)
+        if workbook_name in entry.get("replaces", []):
+            version_dir = entry["eml"].removesuffix(".eml")
+            candidate = group_dir / "supplements" / version_dir / workbook_name
+            if candidate.exists():
+                replacement = candidate
+        for name in entry.get("files", []):
+            if name != workbook_name:
+                path = group_dir / "supplements" / name
+                if path.exists():
+                    added.append(path)
+    if replacement is not None:
+        sources = [replacement]
+    else:
+        workbook = group_dir / "attachments" / workbook_name
+        sources = [workbook] if workbook.exists() else []
+    body_html = group_dir / "body.html"
+    if has_body is None:
+        has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
+    if has_body:
+        sources.append(body_html)
+    return sources + sorted(set(added) - set(sources))
 
 
 def stage_message(raw, root, config):
@@ -528,17 +589,10 @@ def subtask_input_version(group_dir, subtask_name, *, has_body=None):
     """Current input fingerprint of one subtask (sources + effective answers)."""
     from .cli import input_version
 
-    group_dir = Path(group_dir)
-    subtask = group_dir / "subtasks" / subtask_name
-    meta = _read_json(subtask / "subtask.json", {})
-    workbook = group_dir / "attachments" / str(meta.get("workbook", ""))
-    if not workbook.exists():
+    subtask = Path(group_dir) / "subtasks" / subtask_name
+    sources = subtask_sources(group_dir, subtask_name, has_body=has_body)
+    if not sources:
         return None
-    body_html = group_dir / "body.html"
-    if has_body is None:
-        has_body = body_html.exists() and bool(body_html.read_text(encoding="utf-8").strip())
-    sources = [workbook] + ([body_html] if has_body else []) \
-        + supplement_sources(group_dir, subtask_name)
     return input_version(sources, subtask / "output" / "feishu-answers.json")
 
 
@@ -621,9 +675,7 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                                   subtask=subtask.name, reason="correction")
                 output = subtask / "output"
                 subtask_meta = _read_json(subtask / "subtask.json", {})
-                workbook = group_dir / "attachments" / subtask_meta["workbook"]
-                sources = ([workbook] + ([body_html] if has_body else [])
-                           + supplement_sources(group_dir, subtask.name))
+                sources = subtask_sources(group_dir, subtask.name, has_body=has_body)
                 events.record(group_dir, "subtask_processing_started",
                               subtask=subtask.name)
                 marker = subtask / "processing.json"
@@ -632,7 +684,7 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     result = run_ticket(
                         sources, output, complete, references=references,
                         ask=ticket_ask(client, output / "feishu-answers.json",
-                                       workbook.name),
+                                       str(subtask_meta["workbook"])),
                         confirm_difference=lambda pending: confirm_difference(
                             client, pending, output / "feishu-question.json", timeout=0),
                         destination=subtask_meta.get("destination"))
@@ -681,8 +733,7 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     events.record(group_dir, "subtask_waiting",
                                   subtask=subtask.name, codes=sorted(codes))
                     if (result.get("status") != "error"
-                            and not codes <= BUSINESS_ISSUES | wakeup.TECHNICAL_ISSUES
-                            and "RETRY_EXHAUSTED" not in codes):
+                            and wakeup.is_deterministic_failure(result)):
                         _write_json(blocked, result)  # 组不确定或数据问题只停本票
 
         if result.get("business_identity"):
@@ -726,25 +777,23 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
 
 
 def run_cycle(config, gateway, client, root, *, complete=None, references=None,
-              from_address=None, run_ticket=None):
+              from_address=None, run_ticket=None, group_since=None):
     """One monitored-mailbox cycle: group collect, watermark poll, stage,
     advance groups.
 
-    When a Feishu client is present the cycle first pulls the group
-    incrementally (persisted cursor) and journals business replies and
-    difference confirmations into each ticket's own files, so parked tickets
-    wake from local state instead of re-reading the group.
+    When a Feishu client is present the cycle first runs :func:`sync_group`,
+    which journals replies/difference confirmations and stages any Feishu
+    intake commands before advancing the shared cursor — so a file command
+    arriving between scans is never swallowed by the mailbox entry point.
     """
     from .archive import resume_interrupted
-    from .feishu import distribute_replies, poll_group
+    from .feishu import sync_group
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     resume_interrupted(root)  # 上轮中断的归档移动先补完
-    commit = None
     if client is not None:
-        messages, commit = poll_group(client, root)
-        distribute_replies(client, root, messages)
+        sync_group(client, root, since_fallback=group_since)
     account, folder = config.mail.account, config.mail.folder
     state = _read_json(root / STATE_FILE, {})
     cursor = state.get(f"{account}|{folder}")
@@ -757,8 +806,6 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
                                         "uid_validity": scan.uid_validity,
                                         "first_scan_completed": True}
         _write_json(root / STATE_FILE, state)
-        if commit:
-            commit()
         return []
     for raw in scan.messages:
         stage_message(raw, root, config)
@@ -768,8 +815,6 @@ def run_cycle(config, gateway, client, root, *, complete=None, references=None,
     if scan.skipped_oversized:
         state[f"{account}|{folder}"]["skipped_oversized"] = list(scan.skipped_oversized)
     _write_json(root / STATE_FILE, state)
-    if commit:
-        commit()  # 群消息与任务组都入账后才推进读取位置
 
     results = []
     for group_dir in sorted(root.glob("mail-*")):
