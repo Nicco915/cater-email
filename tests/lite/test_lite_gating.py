@@ -795,3 +795,75 @@ def test_slow_ticket_does_not_block_other_tickets_answers(tmp_path):
     results = run_cycle(config(), mailbox, group, root, run_ticket=parking)
     assert results[0]["status"] == "ready"
     assert len(mailbox.sent) == 1  # 齐备后原线程合并一封
+
+
+# --- 审核缺陷修复：飞书票跨周期枚举、定格票更正唤醒、已交付不返工 ---------------------
+
+
+def test_feishu_ticket_enumerated_on_later_cycles(tmp_path, monkeypatch):
+    """游标推进后，既有飞书票目录仍每轮被枚举：答复唤醒、跑完写 done。"""
+    import cater.lite.cli as cli
+    import cater.lite.feishu as feishu_mod
+
+    group = FakeGroup()
+    root = tmp_path / "intake"
+    ticket_dir = root / "om_existing1"
+    (ticket_dir / "input").mkdir(parents=True)
+    (ticket_dir / "input" / "t.xlsx").write_bytes(b"workbook")
+    # 非飞书票的干扰项：邮件组、本地票、监视目录、游标文件
+    decoy_mail = root / "mail-abc123"
+    (decoy_mail / "subtasks").mkdir(parents=True)
+    (decoy_mail / "group.json").write_text("{}", encoding="utf-8")
+    decoy_local = root / "local-ffff"
+    (decoy_local / "input").mkdir(parents=True)
+    (decoy_local / "input" / "x.xlsx").write_bytes(b"x")
+    (root / "local-input").mkdir()
+    (root / "feishu-cursor.json").write_text("{}", encoding="utf-8")
+
+    calls = []
+
+    def double(sources, output, complete, **kwargs):
+        calls.append([Path(source).name for source in sources])
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        try:
+            kwargs["ask"]("请确认本票目的国。")
+        except AwaitingAnswer as waiting:
+            return {"status": "waiting_input", "artifacts": [],
+                    "issues": [{"code": "AWAITING_ANSWER", "message": str(waiting)}]}
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        return {"status": "ready", "issues": [], "business_identity": "SYN-FS",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}]}
+
+    group.send_file = lambda path, *, request_id: "om_f1"
+    monkeypatch.setattr(feishu_mod, "Feishu", lambda *args: group)
+    monkeypatch.setattr(cli, "run_local", double)
+    monkeypatch.setenv("CATER_FEISHU_APP_ID", "a")
+    monkeypatch.setenv("CATER_FEISHU_APP_SECRET", "b")
+    monkeypatch.setenv("CATER_FEISHU_RECEIVE_ID", "oc_test")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    def scan():
+        argv = ["cater-lite", "--feishu", "--feishu-intake",
+                "--scan-feishu-since", "0", "--output", str(root)]
+        monkeypatch.setattr(sys, "argv", argv)
+        return cli.main()
+
+    assert scan() == 1  # 首轮：枚举到既有票，发问后挂起
+    assert calls == [["t.xlsx"]]
+    assert len(group.questions) == 1
+
+    assert scan() == 1  # 次轮：票仍在枚举内，门控拦住不进模型
+    assert calls == [["t.xlsx"]]
+    assert len(group.questions) == 1
+
+    group.reply(f"{group.questions[0][0]} KAZ 哈萨克斯坦")
+    assert scan() == 0  # 答复入账后唤醒并交付
+    assert calls == [["t.xlsx"], ["t.xlsx"]]
+    assert (ticket_dir / "done.json").exists()
+    assert scan() == 0  # 完成后重扫不再运行
+    assert len(calls) == 2
+
+

@@ -133,6 +133,27 @@ def run_scanned_ticket(directory, work, *, source):
     return result
 
 
+def feishu_task_dirs(root):
+    """Existing Feishu intake ticket directories under the task root.
+
+    Feishu tickets are ``om_*`` directories with an ``input/`` holding their
+    staged sources — the same rule ops uses to classify them. Mail groups
+    (``mail-*``), local tickets (``local-*``), the watch folder, cursor and
+    state files are never yielded.
+    """
+    for directory in sorted(Path(root).glob("om_*")):
+        if not directory.is_dir() or directory.suffix == ".part":
+            continue
+        input_dir = directory / "input"
+        if not input_dir.is_dir():
+            continue
+        sources = sorted(path for path in input_dir.iterdir()
+                         if path.is_file()
+                         and path.suffix.lower() in (".xlsx", ".xls", ".eml"))
+        if sources:
+            yield directory, sources
+
+
 def terminal_ask(question):
     return input(f"{question}\n答复（目的国请填中文名，可在前面加 ISO 三位代码）> ")
 
@@ -441,15 +462,22 @@ def main():
                                      since_fallback=args.scan_feishu_since)
         distribute_replies(client, args.output, updates)
         exit_code = 0
+        staged = []
+        seen = set()
         for directory, source in intake_tasks(client, args.scan_feishu_since, args.output,
                                               messages=updates):
             directory = Path(directory)
-            if (directory / "done.json").exists():
-                continue
-            if (directory / "blocked.json").exists():
-                continue  # 核验拒绝已定格，等恢复（ops.restore 清除后再重跑）
+            seen.add(directory.name)
+            staged.append((directory, [source]))
+        # 既有飞书票每轮都在枚举内：答复、更正、退避到期才唤得起；
+        # 只认 om_* 飞书票目录，邮件组、本地票、游标等都不在此列
+        for directory, sources in feishu_task_dirs(args.output):
+            if directory.name not in seen:
+                staged.append((directory, sources))
+        for directory, sources in staged:
             if not ticket_wakeup(directory):
-                # 业务等待（含反复无进展）：不进入模型，只按落盘状态报告
+                # 业务等待（含反复无进展）、定格、退避未到期：不进入模型，
+                # 只按落盘状态报告
                 parked = parked_result(directory)
                 if parked is not None:
                     parked["task"] = directory.name
@@ -457,8 +485,8 @@ def main():
                     print(json.dumps(parked, ensure_ascii=False, indent=2))
                 continue
 
-            def work(directory=directory, source=source):
-                result = process([source], directory / "output", task=directory.name)
+            def work(directory=directory, sources=sources):
+                result = process(sources, directory / "output", task=directory.name)
                 if result.get("status") == "ready":
                     result["delivery"] = deliver(
                         result, directory / "output" / "delivery.json",
