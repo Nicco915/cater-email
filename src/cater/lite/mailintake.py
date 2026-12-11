@@ -713,11 +713,15 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
     if ready:
         # 全部有效子票齐备且合并回执确认：整体自动归档，移出活跃区
         from .archive import archive_locked
-        archive_locked(group_dir.parent, group_dir.name,
-                       {"kind": "mail", "tickets": tickets,
-                        "source_id": group.get("message_id"),
-                        "subject": group.get("subject")})
-        result["auto_archived"] = True
+        try:
+            archive_locked(group_dir.parent, group_dir.name,
+                           {"kind": "mail", "tickets": tickets,
+                            "source_id": group.get("message_id"),
+                            "subject": group.get("subject")})
+            result["auto_archived"] = True
+        except ops.OpRefused as exc:
+            # 归档冲突：交付结果不变，组留在活跃区，标记保留待人工核对
+            events.record(group_dir, "auto_archive_refused", reason=str(exc))
     return result
 
 

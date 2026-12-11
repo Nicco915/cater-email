@@ -553,6 +553,9 @@ def main():
         distribute_replies(client, args.output, updates)
         stage_local(args.scan_local, args.output)
         exit_code = 0
+        for directory in sorted(args.output.glob("local-*")):
+            if directory.is_dir() and (directory / "done.json").exists():
+                archive_delivered(args.output, directory, kind="local")  # 补归档，幂等
         for directory, sources in pending_tasks(args.output):
             if not ticket_wakeup(directory):
                 parked = parked_result(directory)

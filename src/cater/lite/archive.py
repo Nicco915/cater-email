@@ -179,4 +179,10 @@ def archive_delivered(root, directory, *, kind):
         return None
     tickets = [result["business_identity"]] if result.get("business_identity") else []
     summary = {"kind": kind, "tickets": tickets, "source_id": directory.name}
-    return archive_task(root, directory.name, summary)
+    try:
+        return archive_task(root, directory.name, summary)
+    except ops.OpRefused as exc:
+        # 归档冲突（目标已存在等）：票留在活跃区，标记保留待人工核对
+        from . import events
+        events.record(directory, "auto_archive_refused", reason=str(exc))
+        return None
