@@ -586,8 +586,8 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                 events.record(group_dir, "subtask_version_stale", subtask=subtask.name)
                 done.rename(subtask / "done.stale.json")
             blocked = subtask / "blocked.json"
-            if blocked.exists():
-                result = _read_json(blocked, {})
+            if blocked.exists() and not wakeup.ticket_wakeup(subtask):
+                result = _read_json(blocked, {})  # 定格中：普通重扫不重跑
             elif not wakeup.ticket_wakeup(subtask):
                 # 业务等待（含反复无进展）与技术退避：不进入模型，按落盘状态汇总
                 result = wakeup.parked_result(subtask) or {
@@ -595,6 +595,11 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     "business_identity": None,
                     "issues": [{"code": "AWAITING_ANSWER", "message": "等待业务答复"}]}
             else:
+                if blocked.exists():
+                    # 明确更正唤醒定格票：组锁内解除定格，按更正重新核验
+                    blocked.unlink()
+                    events.record(group_dir, "subtask_unblocked",
+                                  subtask=subtask.name, reason="correction")
                 output = subtask / "output"
                 subtask_meta = _read_json(subtask / "subtask.json", {})
                 workbook = group_dir / "attachments" / subtask_meta["workbook"]
@@ -656,8 +661,9 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     codes = {str(issue.get("code")) for issue in result.get("issues", [])}
                     events.record(group_dir, "subtask_waiting",
                                   subtask=subtask.name, codes=sorted(codes))
-                    if (result.get("status") not in ("error", "blocked")
-                            and not codes <= BUSINESS_ISSUES | wakeup.TECHNICAL_ISSUES):
+                    if (result.get("status") != "error"
+                            and not codes <= BUSINESS_ISSUES | wakeup.TECHNICAL_ISSUES
+                            and "RETRY_EXHAUSTED" not in codes):
                         _write_json(blocked, result)  # 组不确定或数据问题只停本票
 
         if result.get("business_identity"):

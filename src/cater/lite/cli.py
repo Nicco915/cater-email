@@ -103,6 +103,13 @@ def run_scanned_ticket(directory, work, *, source):
         if flag:
             lite_events.record(directory, "ticket_skipped", state=flag, source=source)
             return None
+        blocked = directory / "blocked.json"
+        if blocked.exists():
+            # 调用方只放行被唤醒的定格票（目前是明确更正）：锁内解除定格，
+            # 普通重扫在调用方就被 ticket_wakeup 拦下，不会走到这里
+            blocked.unlink()
+            lite_events.record(directory, "ticket_unblocked",
+                               reason="correction", source=source)
         marker = directory / "processing.json"
         marker.write_text(json.dumps(
             {"at": datetime.now(timezone.utc).isoformat(timespec="seconds")}),

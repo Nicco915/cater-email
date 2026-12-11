@@ -867,3 +867,87 @@ def test_feishu_ticket_enumerated_on_later_cycles(tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
+def test_blocked_ticket_wakes_on_explicit_correction(tmp_path):
+    """定格票：普通重扫不重跑；明确更正入账后唤醒，重新核验。"""
+    from cater.lite.standard import StandardRejected
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = stage_group(mailbox, group, tmp_path / "intake",
+                       make_workbook(tmp_path / "t.xlsx"))
+    calls = {"n": 0}
+
+    def rejecting(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "feishu-answers.json").write_text(json.dumps({"entries": [
+            {"question": "目的国？", "context": "t.xlsx", "question_id": "QBLK000001",
+             "start_time": 1, "message_id": "om_qb",
+             "answer": {"answer": "刚果", "reply_id": "om_rb"}}]}), encoding="utf-8")
+        raise StandardRejected("标准件值与原件不符")
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=rejecting)
+    assert [issue["code"] for issue in results[0]["issues"]] == ["STANDARD_REJECTED"]
+    subtask = next(root.glob("mail-*/subtasks/t1"))
+    assert (subtask / "blocked.json").exists()
+
+    run_cycle(config(), mailbox, group, root, run_ticket=rejecting)
+    run_cycle(config(), mailbox, group, root, run_ticket=rejecting)
+    assert calls["n"] == 1  # 普通重复扫描不重跑定格票
+
+    group.reply("更正 COG 刚果（布）", parent_id="om_qb")  # 明确更正
+
+    def ready(sources, output, complete, **kwargs):
+        calls["n"] += 1
+        output = Path(output)
+        artifact = output / "出口台账表体.xlsx"
+        artifact.write_bytes(b"book")
+        return {"status": "ready", "issues": [], "business_identity": "SYN-BLK",
+                "artifacts": [{"path": str(artifact), "filename": artifact.name,
+                               "sha256": "x"}]}
+
+    results = run_cycle(config(), mailbox, group, root, run_ticket=ready)
+    assert calls["n"] == 2  # 更正唤醒并重跑
+    assert not (subtask / "blocked.json").exists()
+    assert results[0]["status"] == "ready"
+    entry = read_journal(subtask / "output" / "feishu-answers.json")["entries"][0]
+    assert entry["answer"]["answer"] == "刚果"  # 旧答复保留
+    assert entry["corrections"][0]["answer"] == "COG 刚果（布）"
+
+
+def test_blocked_feishu_dir_wakes_on_correction_via_scanned_ticket(tmp_path):
+    from cater.lite.cli import run_scanned_ticket
+
+    directory = tmp_path / "om_blk1"
+    (directory / "input").mkdir(parents=True)
+    (directory / "input" / "t.xlsx").write_bytes(b"x")
+    output = directory / "output"
+    output.mkdir()
+    (output / "feishu-answers.json").write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QBLK000002",
+         "start_time": 1, "message_id": "om_qc",
+         "answer": {"answer": "刚果", "reply_id": "om_rc"}}]}), encoding="utf-8")
+    (directory / "blocked.json").write_text(json.dumps(
+        {"status": "blocked", "issues": [{"code": "STANDARD_REJECTED",
+                                          "message": "核验拒绝"}]}), encoding="utf-8")
+
+    called = []
+    assert not ticket_wakeup(directory)  # 无更正：普通重扫不唤醒
+
+    journal = read_journal(output / "feishu-answers.json")
+    journal["entries"][0]["corrections"] = [
+        {"answer": "COG 刚果（布）", "reply_id": "om_rc2"}]
+    journal["entries"][0]["correction_pending"] = True
+    (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+
+    assert ticket_wakeup(directory)  # 更正唤醒
+    result = run_scanned_ticket(
+        directory, lambda: called.append(1) or {"status": "ready", "issues": [],
+                                                "artifacts": []},
+        source="feishu")
+    assert result["status"] == "ready"
+    assert called == [1]
+    assert not (directory / "blocked.json").exists()  # 锁内解除定格
+
+

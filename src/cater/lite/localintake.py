@@ -47,12 +47,14 @@ def stage_local(watch, root):
 
 def pending_tasks(root):
     """Yield (task_dir, sources) for staged local tasks not yet done."""
+    from .wakeup import ticket_wakeup
+
     root = Path(root)
     for directory in sorted(root.glob("local-*")):
         if not directory.is_dir() or (directory / "done.json").exists():
             continue
-        if (directory / "blocked.json").exists():
-            continue  # 核验拒绝已定格，等恢复（ops.restore 清除后再重跑）
+        if (directory / "blocked.json").exists() and not ticket_wakeup(directory):
+            continue  # 核验拒绝已定格；明确更正、补件或恢复（ops.restore）才唤醒
         input_dir = directory / "input"
         if not input_dir.is_dir():
             continue  # 监视目录本身（root/local-input）也匹配 local-*，不是任务

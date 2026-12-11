@@ -92,11 +92,21 @@ def retry_state(directory):
     return _read_json(Path(directory) / RETRY_FILE, None)
 
 
+def _correction_pending(directory):
+    entries = _read_json(Path(directory) / "output" / "feishu-answers.json",
+                         {}).get("entries", [])
+    return any(entry.get("correction_pending") for entry in entries)
+
+
 def ticket_wakeup(directory):
     """True when the ticket may make progress this cycle (local files only)."""
     directory = Path(directory)
-    if (directory / "done.json").exists() or (directory / "blocked.json").exists():
+    if (directory / "done.json").exists():
         return False
+    if (directory / "blocked.json").exists():
+        # 确定性停票：普通重扫不复活；有效补件（解冻时已移走 blocked）、
+        # 人工恢复（ops.restore 清除）与明确更正可以唤醒
+        return _correction_pending(directory)
     if ops.operator_state(directory):
         return False
     retry = _read_json(directory / RETRY_FILE, None)
@@ -132,10 +142,13 @@ def parked_result(directory):
     """The waiting document a gated ticket would report, derived from disk.
 
     Returns None for tickets that are not parked on a business or technical
-    wait (done, blocked, operator-flagged or retry-exhausted — callers
-    report those).
+    wait: done, blocked, operator-flagged (their state files speak for
+    themselves) or retry-exhausted.
     """
     directory = Path(directory)
+    if ((directory / "done.json").exists() or (directory / "blocked.json").exists()
+            or ops.operator_state(directory)):
+        return None
     retry = _read_json(directory / RETRY_FILE, None)
     if retry is not None and int(retry.get("attempts", 0)) <= RETRY_MAX_EXTRA:
         return {"status": "waiting_input", "artifacts": [], "business_identity": None,
