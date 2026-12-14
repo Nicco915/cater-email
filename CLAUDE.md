@@ -42,7 +42,7 @@
 1. **看 daemon.log 的 blocked 行**：已附首条 issue message（截 120 字）。只有 code 没有 message 的行是旧格式，去 `<票>/output/conversation.json`（模型完整对话）和 `<子票>/blocked.json` 看全文。
 2. **网络类**：DeepSeek / IMAP / 飞书 API 的 SSL EOF、timeout（本机网络全天可能抖动）。特征：PROCESS_ERROR、对话文件停在半途（assistant 轮数远小于 24）。处置：**不动作，等下一轮**；持续 30 分钟以上再升级。
 3. **结构类**：缺业务表、公式缓存丢失、值与原件不符。特征：AGENT_STALLED / STANDARD_REJECTED（已定格，不再燃烧）或稳定的 PROCESS_ERROR。处置：补件（原线程回复，见下）或修正数据后 `ops.restore`。
-4. **燃烧类**：mail duration 飙高 + 每轮 PROCESS_ERROR/AGENT_STALLED 交替。处置：先确认定格逻辑是否生效（blocked.json 存在即生效）；不存在说明该异常路径漏了转换，**补 catch 并加测试**，参考 commit `eceaa89`/`4efaac6` 的模式。
+4. **燃烧类**：mail duration 飙高 + 每轮 PROCESS_ERROR/AGENT_STALLED 交替。处置：先确认定格逻辑是否生效（blocked.json 存在即生效）；不存在说明该异常路径漏了转换，**补 catch 并加测试**，参考 commit `eceaa89`/`4efaac6` 的模式。飞书/本地扫描统一在 `cli.run_scanned_ticket` 内用 `wakeup.is_deterministic_failure` / `freeze_result` 判定（替代旧 `cli.freeze_failed_ticket`）：正常返回的非业务等待（非 AWAITING_ANSWER/INVOICE_DIFFERENCE/RETRY_SCHEDULED/SEND_*）失败一律转为 `blocked` 并落盘 `blocked.json`，不再每轮重跑模型（2026-12-08 生产首票实测 cycle 82s→102s 递增，2026-12-14 新架构实机复验通过）。
 5. **守护进程僵死**：`Stop-ScheduledTask`（**不支持 -Confirm 参数**）→ `Start-ScheduledTask`。心跳文件比进程说谎更可靠。
 
 ## 标准操作
