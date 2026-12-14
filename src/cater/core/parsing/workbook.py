@@ -77,6 +77,9 @@ class _XlsSheet:
                 f"工作表 {title!r} 单元格数量超出安全限制，拒绝解析")
         self.max_row = sheet.nrows
         self.max_column = sheet.ncols
+        # xlrd visibility: 0=visible, 1=hidden, 2=veryHidden
+        self.sheet_state = {0: "visible", 1: "hidden", 2: "veryHidden"}.get(
+            getattr(sheet, "visibility", 0), "visible")
 
     def cell(self, row: int, col: int) -> _XlsCell:
         row0, col0 = row - 1, col - 1

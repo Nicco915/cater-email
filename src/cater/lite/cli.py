@@ -75,6 +75,9 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
 遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项（用 fields 标注字段名）；答复只解决部分项时，保留已解决项，
 仅就剩余项追问；同一字段换措辞追问时带上相同 field。答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
+工作簿可能保留隐藏（hidden/veryHidden）的 Sheet：有些是正常的辅助页（如隐藏的第二发票页提供 HS/品名/申报要素），有些则是废弃旧稿。
+list_files 会标注每个 Sheet 的 state。存在同名或近名发票页（如 "CI-For Dealer" 与 "CI-For Dealer (2)"）时，优先以 visible 页为正式发票依据，hidden 页仅作辅助参考；
+若两者明细或总额不一致，以 visible 页为准，仍无法确定时向业务确认，切勿混用两页的行号或金额。
 根据校验反馈修正来源，保留原始金额。
 """
 
@@ -268,8 +271,10 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                                   for row in table.find_all("tr")] for table in soup.find_all("table")]
 
         def list_files():
-            return {"workbooks": {name: [{"sheet": sheet, "rows": book[sheet].max_row}
-                                         for sheet in book.sheetnames] for name, book in books.items()},
+            return {"workbooks": {name: [{"sheet": sheet,
+                                         "rows": book[sheet].max_row,
+                                         "state": getattr(book[sheet], "sheet_state", "visible")}
+                                        for sheet in book.sheetnames] for name, book in books.items()},
                     "mail_tables": {name: [{"sheet": str(index), "rows": len(rows)}
                                            for index, rows in enumerate(value)]
                                     for name, value in tables.items()}}
@@ -393,7 +398,7 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         string = {"type": "string"}
         integer = {"type": "integer"}
         schemas = {
-            "list_files": ("列出可读的文件和表", {}),
+            "list_files": ("列出可读的文件和表（state 标注 visible/hidden/veryHidden）", {}),
             "read_rows": ("读取表格中的连续行", dict(file=string, sheet=string, first=integer, last=integer)),
             "ask_business": ("询问操作员，返回答复编号", dict(
                 question=string,

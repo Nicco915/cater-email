@@ -410,3 +410,55 @@ def test_run_local_difference_suspends_and_recipes_convert_wait(tmp_path, monkey
     assert result["status"] == "ready"
     assert confirmations == [event]  # 用保存的标准件带确认直接复核
     assert model.calls == calls_after_wait
+
+
+def test_hidden_sheets_annotated_in_list_files_and_prompt(tmp_path, monkeypatch):
+    """生产首单回归：list_files 标注 Sheet 可见性，提示词要求同名发票以可见页为准。"""
+    import openpyxl
+    from cater.lite import standard
+    from cater.lite.cli import PROMPT, run_local
+
+    wb = openpyxl.Workbook()
+    hidden = wb.active
+    hidden.title = "CI-For Dealer"
+    hidden["E10"] = "INVOICE NO.: STALE-OLD"
+    hidden.sheet_state = "hidden"
+    visible = wb.create_sheet("CI-For Dealer (2)")
+    visible["E10"] = "INVOICE NO.: LIVE-NEW"
+    source = tmp_path / "mixed.xlsx"
+    wb.save(source)
+
+    steps = iter([
+        call("list_files", {}, "s1"),
+        call("read_rows", {"file": "mixed.xlsx", "sheet": "CI-For Dealer (2)",
+                           "first": 10, "last": 10}, "s2"),
+        call("read_rows", {"file": "mixed.xlsx", "sheet": "CI-For Dealer",
+                           "first": 10, "last": 10}, "s3"),
+        call("submit_standard", {"document": {
+            "version": 1, "kind": "parts",
+            "invoice_no": {"source": {"type": "workbook", "file": "mixed.xlsx",
+                                      "sheet": "CI-For Dealer (2)", "cell": "E10"}},
+            "destination_answer": "1"}}, "s4"),
+    ])
+    results = {}
+
+    class ProbeModel:
+        def __call__(self, messages, tools):
+            last = messages[-1]
+            if last["role"] == "tool":
+                results[last["tool_call_id"]] = json.loads(last["content"])
+            return next(steps)
+
+    def fake_run_standard(path, books, output_dir, **kwargs):
+        return {"status": "ready", "issues": [], "artifacts": [],
+                "business_identity": "SYN-HIDDEN"}
+
+    monkeypatch.setattr(standard, "run_standard", fake_run_standard)
+    result = run_local([source], tmp_path / "out", ProbeModel(), ask=lambda _: "COD 刚果（金）")
+    assert result["status"] == "ready"
+    listed = results["s1"]["workbooks"]["mixed.xlsx"]
+    assert {row["sheet"]: row["state"] for row in listed} == {
+        "CI-For Dealer": "hidden", "CI-For Dealer (2)": "visible"}
+    assert results["s2"][0]["cells"]["E10"] == "INVOICE NO.: LIVE-NEW"
+    assert results["s3"][0]["cells"]["E10"] == "INVOICE NO.: STALE-OLD"  # 正常隐藏辅助页仍可读
+    assert "优先以 visible 页为正式发票依据" in PROMPT
