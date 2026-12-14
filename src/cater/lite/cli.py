@@ -361,20 +361,27 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 if (value := worksheet.cell(row, col).value) is not None}}
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
+        def _current_destination_alpha3():
+            if destination and destination.get("alpha3"):
+                if destination.get("confirmed_answer"):
+                    return _parse_business_answer(destination["confirmed_answer"]).get("alpha3")
+                if not destination.get("confirmation_needed"):
+                    return destination["alpha3"]
+            return None
+
         def ask_business(question, field=None, fields=None):
-            # 已确认的目的国/发票号且无待处理更正时直接复用，避免重跑后重复发群问题
+            # 仅当本轮资料未给出目的国、且 journal 最新同字段答复已明确三位码时才复用；
+            # 本轮有目的国证据或最新答复含糊（如「刚果」）时，一律走现有确认/澄清流程
             prior = None
-            if not fields and field in ("destination", "invoice_no"):
-                for entry, effective in reversed(_journal_answered_entries(
-                        output / "feishu-answers.json")):
-                    if entry.get("field") != field:
-                        continue  # 只认领显式同字段，避免跨字段错配
-                    candidate_answer = effective["answer"].strip()
-                    if (field == "destination"
-                            and not _parse_business_answer(candidate_answer).get("alpha3")):
-                        continue  # 「刚果」等未明确三字码的答复须放行真实澄清
-                    prior = candidate_answer
-                    break
+            if (not fields and field == "destination"
+                    and not (destination and destination.get("alpha3"))):
+                latest = next((effective for entry, effective in reversed(
+                    _journal_answered_entries(output / "feishu-answers.json"))
+                    if entry.get("field") == "destination"), None)
+                if latest is not None:
+                    candidate_answer = latest["answer"].strip()
+                    if _parse_business_answer(candidate_answer).get("alpha3"):
+                        prior = candidate_answer
             if prior is not None:
                 answer = prior.strip()
             else:
@@ -396,7 +403,17 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             return {"answer_id": key, "answer": answer}
 
         def submit_standard(document):
-            from .standard import StandardRejected
+            from .standard import StandardCheckFailed, StandardRejected
+            # 防止模型跳过 ask_business 直接引用旧目的国编号交付
+            current_alpha3 = _current_destination_alpha3()
+            if current_alpha3 and document.get("destination_answer") is not None:
+                chosen = answers.get(str(document["destination_answer"]))
+                if chosen and chosen.get("alpha3") and chosen["alpha3"] != current_alpha3:
+                    raise StandardCheckFailed(
+                        "STALE_DESTINATION_ANSWER", "destination_answer",
+                        f"引用目的国 {chosen['alpha3']} 与本轮资料目的国 {current_alpha3} 不一致，"
+                        "请先调用 ask_business 确认本轮目的国",
+                        observed={"submitted": chosen, "expected_alpha3": current_alpha3})
             path = output / "standard.json"
             path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
             try:
