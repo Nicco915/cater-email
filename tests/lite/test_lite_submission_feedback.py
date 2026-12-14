@@ -185,8 +185,10 @@ def test_restore_reset_conversation_keeps_confirmed_answers_and_previous_records
     (output / "agent-state.json").write_text(json.dumps(old_state), encoding="utf-8")
     (output / "conversation.json").write_text("[]", encoding="utf-8")
     journal = {"entries": [{"question_id": "Q1", "question": "目的国？", "context": "a.xlsx",
-                            "answer": {"answer": "TGO 多哥", "consumed": True}}]}
+                            "answer": {"answer": "TGO 多哥", "consumed": True}},
+                           {"question_id": "Q2", "question": "再确认目的国？", "context": "a.xlsx"}]}
     (output / "feishu-answers.json").write_text(json.dumps(journal), encoding="utf-8")
+    assert wakeup.ticket_wakeup(ticket) is False  # 未答问题 Q2 阻挡门控
 
     # 普通恢复：不重置会话
     ops.restore(root, "om_blocked", reason="普通恢复")
@@ -200,7 +202,10 @@ def test_restore_reset_conversation_keeps_confirmed_answers_and_previous_records
     assert len(runs) == 1
     assert json.loads((runs[0] / "agent-state.json").read_text(encoding="utf-8")) == old_state
     assert (runs[0] / "conversation.json").exists()
-    assert json.loads((output / "feishu-answers.json").read_text(encoding="utf-8")) == journal
+    saved_journal = json.loads((output / "feishu-answers.json").read_text(encoding="utf-8"))
+    assert saved_journal["entries"] == journal["entries"][:1]  # 已确认答复原样保留
+    assert saved_journal["superseded"] == journal["entries"][1:]  # 旧未答问题移出，不再阻挡
+    assert wakeup.ticket_wakeup(ticket) is True
     assert not (ticket / "blocked.json").exists()
     event_types = [json.loads(line)["type"]
                    for line in (ticket / "events.jsonl").read_text(encoding="utf-8").splitlines()]

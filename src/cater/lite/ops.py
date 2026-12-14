@@ -279,8 +279,9 @@ def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation
         was_cancelled = (directory / CANCELLED).exists()
         (directory / CANCELLED).unlink(missing_ok=True)
         (directory / ARCHIVED).unlink(missing_ok=True)
-        if was_cancelled:
-            # 取消后恢复：未决业务问题一律换新编号（含无子票的飞书/本地目录）
+        if was_cancelled or reset_conversation:
+            # 取消恢复或修复后重跑：旧会话遗留的未决问题移入 superseded，
+            # 避免已重置的会话仍被旧未答问题挡在门外
             _supersede_unresolved_questions(directory)
         if reset_conversation:
             output = directory / "output"
