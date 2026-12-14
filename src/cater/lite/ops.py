@@ -250,7 +250,16 @@ def _supersede_unresolved_questions(task_directory):
             question.unlink()
 
 
-def restore(root, task_name, subtask_name=None, *, reason=""):
+def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation=False):
+    """Restore a cancelled/blocked ticket.
+
+    Ordinary restore keeps the persisted conversation and its submission
+    count. ``reset_conversation=True`` is an explicit post-fix rerun: it moves
+    the old loop state and audit log aside (``agent-state.previous.json`` /
+    ``conversation.previous.json``) so the next scan starts a fresh
+    conversation with zero submissions, while keeping confirmed business
+    answers in ``feishu-answers.json`` untouched.
+    """
     group_dir = target_dir(root, task_name)
     with task_lock(root, task_name):
         guard_busy(group_dir, subtask_name)
@@ -261,11 +270,22 @@ def restore(root, task_name, subtask_name=None, *, reason=""):
         if was_cancelled:
             # 取消后恢复：未决业务问题一律换新编号（含无子票的飞书/本地目录）
             _supersede_unresolved_questions(directory)
+        if reset_conversation:
+            output = directory / "output"
+            for name in ("agent-state.json", "conversation.json"):
+                current = output / name
+                if current.exists():
+                    previous = output / name.replace(".json", ".previous.json")
+                    previous.unlink(missing_ok=True)  # Windows rename 不覆盖已有目标
+                    current.rename(previous)
+            events.record(group_dir, "ticket_conversation_reset",
+                          subtask=subtask_name, reason=reason)
         (directory / "blocked.json").unlink(missing_ok=True)  # 恢复后重新核验
         (directory / "retry.json").unlink(missing_ok=True)  # 退避计数一并清零
         (directory / _PROCESSING).unlink(missing_ok=True)  # 崩溃遗留的显示标记一并清掉
         events.record(group_dir, "ticket_restored",
-                      subtask=subtask_name, was_cancelled=was_cancelled, reason=reason)
+                      subtask=subtask_name, was_cancelled=was_cancelled,
+                      reset_conversation=reset_conversation, reason=reason)
 
 
 def delete(root, task_name, *, confirm, subtask_name=None):

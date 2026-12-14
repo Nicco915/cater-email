@@ -14,6 +14,37 @@ class AgentStalled(RuntimeError):
     """
 
 
+MAX_SUBMISSIONS = 4
+BUSINESS_WAIT_CODES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
+
+
+def _failure_summary(result):
+    """Compact field/source/reason summary from a failed submission result."""
+    issues = result.get("issues") or []
+    first = issues[0] if issues else {}
+    code = result.get("code") or first.get("code") or "SUBMISSION_FAILED"
+    message = result.get("error") or first.get("message") or "提交未通过核验"
+    return {
+        "code": str(code),
+        "field": result.get("field") or first.get("field"),
+        "source": result.get("source") or first.get("source"),
+        "message": str(message),
+    }
+
+
+def _limit_blocked(count, summary):
+    """Terminal result once a ticket exhausts its submission budget on failures."""
+    summary = summary or {}
+    reason = summary.get("message") or "提交核验未通过"
+    issue = {"code": "SUBMISSION_LIMIT_EXCEEDED",
+             "message": f"累计 {count} 次提交未通过核验，最后一次失败：{reason}"}
+    if summary.get("field"):
+        issue["field"] = summary["field"]
+    if summary.get("source"):
+        issue["source"] = summary["source"]
+    return {"status": "blocked", "artifacts": [], "issues": [issue]}
+
+
 class ConversationSuspended(Exception):
     """A tool handler parked the ticket on an outside answer.
 
@@ -69,22 +100,24 @@ def load_state(state_path, input_version=None):
 
 
 def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24,
-              state_path=None, facts=None, input_version=None):
+              state_path=None, facts=None, input_version=None, max_submissions=MAX_SUBMISSIONS):
     """Run the tool loop, persisting resumable state at every safe point.
 
     ``state_path`` holds the recovery point (model messages, unresolved tool
-    calls, submission count, confirmed business facts, wait marker, input
-    version); ``history_path`` stays the human-readable audit log. A crash
-    after the model request but before its response lands simply re-asks the
-    model; a crash after a tool result landed never re-executes that tool.
-    ``facts`` is the caller-owned mutable dict of business facts (e.g. parsed
-    answers) snapshotted into the state and restored on resume.
+    calls, submission count, last failure summary, confirmed business facts,
+    wait marker, input version); ``history_path`` stays the human-readable
+    audit log. A crash after the model request but before its response lands
+    simply re-asks the model; a crash after a tool result landed never
+    re-executes that tool. ``facts`` is the caller-owned mutable dict of
+    business facts (e.g. parsed answers) snapshotted into the state and
+    restored on resume.
     """
     history_path = Path(history_path)
     state = load_state(state_path, input_version)
     if state is not None:
         messages = state["messages"]
         submissions = state.get("submissions", 0)
+        last_submission = state.get("last_submission")
         if facts is not None:
             facts.clear()
             facts.update(state.get("facts") or {})
@@ -92,6 +125,7 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": "读取本票，提交带原件引用的标准件。"}]
         submissions = 0
+        last_submission = None
     def tool_schema(name, description, properties):
         optional = {key for key, spec in properties.items() if spec.pop("optional", False)}
         return {"type": "function", "function": dict(
@@ -106,6 +140,7 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
         if state_path is not None:
             record = {"version": 1, "input_version": input_version,
                       "messages": messages, "submissions": submissions,
+                      "last_submission": last_submission,
                       "facts": dict(facts) if facts is not None else {},
                       "waiting": waiting, "updated_at": _utc_now()}
             Path(state_path).parent.mkdir(parents=True, exist_ok=True)
@@ -114,9 +149,15 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
             temporary.replace(state_path)
         history_path.write_text(json.dumps(messages, ensure_ascii=False), encoding="utf-8")
 
+    # 上次执行已在最后一次提交失败后达到上限（如崩溃在写 blocked.json 前）：
+    # 恢复时不再消耗模型调用，直接按已落盘的失败摘要定格
+    if (submissions >= max_submissions and last_submission
+            and last_submission.get("status") == "failed"):
+        return _limit_blocked(submissions, last_submission)
+
     def execute(call):
         """Run one tool call; return a terminal/waiting result or None."""
-        nonlocal submissions
+        nonlocal submissions, last_submission
         function = call["function"]
         name = function["name"]
         try:
@@ -128,19 +169,41 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
             if suspended.business_identity:
                 outcome["business_identity"] = suspended.business_identity
             return outcome
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+        except ValueError as exc:
             result = {"error": str(exc)}
+            for attr in ("code", "field", "source", "observed"):
+                if getattr(exc, attr, None) is not None:
+                    result[attr] = getattr(exc, attr)
+        except (KeyError, IndexError, TypeError) as exc:
+            result = {"error": str(exc)}
+        if name == "submit_standard":
+            # 先更新次数与最后一次提交摘要，再落盘：重启后计数不丢、不多算
+            submissions += 1
+            if result.get("status") == "ready":
+                last_submission = {"status": "ready", "at": _utc_now()}
+            else:
+                last_submission = {"status": "failed", **_failure_summary(result),
+                                   "at": _utc_now()}
         messages.append(dict(role="tool", tool_call_id=call["id"],
                              content=json.dumps(result, ensure_ascii=False, default=str)))
         persist()
         if name == "submit_standard":
-            submissions += 1
             if result.get("status") == "ready":
                 return result
-            if submissions == 4 or any(issue["code"] == "INVOICE_DIFFERENCE"
-                                       for issue in result.get("issues", [])):
+            issue_codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+            if issue_codes & BUSINESS_WAIT_CODES:
+                # 真实业务待答（差额/问答）优先挂起，不计入失败定格
                 return {"status": "waiting_input", **result}
+            if submissions >= max_submissions:
+                return _limit_blocked(submissions, last_submission)
         return None
+
+    def stalled_reason(reason):
+        if last_submission and last_submission.get("status") == "failed":
+            last_msg = last_submission.get("message") or ""
+            if last_msg and last_msg not in reason:
+                return f"{reason}\n\n最后一次核验失败：{last_msg}"
+        return reason
 
     # 恢复点：找到最近一批含工具调用的助手消息（挂起时 messages[-1] 可能是
     # 同批前一个已完成的 tool 结果），把该批结果未落盘的调用按原 ID 依次补齐——
@@ -168,11 +231,11 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
             content = (message.get("content") or "").strip()
             if content:
                 # 模型主动收手（如问答通道死循环给不出所需数据）：同轮数耗尽，
-                # 定格而非当临时错误重试
-                raise AgentStalled(content)
+                # 定格而非当临时错误重试，并附上最后一次核验失败原因
+                raise AgentStalled(stalled_reason(content))
             raise ValueError("模型未提交标准件")
         for call in calls:
             outcome = execute(call)
             if outcome is not None:
                 return outcome
-    raise AgentStalled("模型调用轮数已达上限")
+    raise AgentStalled(stalled_reason("模型调用轮数已达上限"))

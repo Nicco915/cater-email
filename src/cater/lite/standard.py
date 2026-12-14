@@ -16,6 +16,24 @@ class StandardRejected(ValueError):
     ``ValueError`` for backwards compatibility with existing callers.
     """
 
+    def __init__(self, message, *, code=None, field=None, source=None, observed=None):
+        super().__init__(message)
+        self.code = code
+        self.field = field
+        self.source = source
+        self.observed = observed
+
+
+class StandardCheckFailed(ValueError):
+    """Deterministic check failure carrying field, source location and kernel observation."""
+
+    def __init__(self, code, field, message, *, source=None, observed=None):
+        super().__init__(message)
+        self.code = code
+        self.field = field
+        self.source = source
+        self.observed = observed
+
 
 def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
                            coverage, invoice_total_cell, confirmations=()):
@@ -73,7 +91,7 @@ def load_standard(path):
     return document
 
 
-def read_source_value(entry, workbooks, mail_tables=None):
+def read_source_value(entry, workbooks, mail_tables=None, *, field=None):
     """Verify a declared scalar against sources opened by the current task.
 
     Workbook keys and mail keys are task-local names. Mail positions use
@@ -82,31 +100,51 @@ def read_source_value(entry, workbooks, mail_tables=None):
     from cater.core.models import FieldValue, Source
     from cater.core.numbertext import to_decimal
 
-    source = entry["source"]
-    filename = source["file"]
+    source = entry.get("source") if isinstance(entry, dict) else None
+    if not isinstance(source, dict):
+        raise StandardCheckFailed(
+            "SOURCE_LOCATION_INVALID", field, "标准件来源须为含 source 的对象",
+            observed={"received": entry})
+    filename = source.get("file")
     value = entry.get("value")
-    if source["type"] == "workbook":
-        sheet, cell = source["sheet"], source["cell"]
-        row, column = coordinate_to_tuple(cell)
-        actual = workbooks[filename][sheet].cell(row, column).value
-        location = Source(type="workbook", filename=filename, sheet=sheet, cell=cell)
-    elif source["type"] == "mail_html":
-        table, row, column = (int(source[key]) for key in ("table", "row", "column"))
-        if table < 0 or row < 1 or column < 1:
-            raise ValueError("邮件表格位置超出范围")
-        actual = (mail_tables or {})[filename][table][row - 1][column - 1]
-        location = Source(type="mail_html", filename=filename, table_index=table,
-                          row=row, detail=f"column={column}")
-    else:
-        raise ValueError("未知标准件来源类型")
+    try:
+        if source.get("type") == "workbook":
+            sheet, cell = source["sheet"], source["cell"]
+            row, column = coordinate_to_tuple(cell)
+            actual = workbooks[filename][sheet].cell(row, column).value
+            location = Source(type="workbook", filename=filename, sheet=sheet, cell=cell)
+        elif source.get("type") == "mail_html":
+            table, row, column = (int(source[key]) for key in ("table", "row", "column"))
+            if table < 0 or row < 1 or column < 1:
+                raise ValueError("邮件表格位置超出范围")
+            actual = (mail_tables or {})[filename][table][row - 1][column - 1]
+            location = Source(type="mail_html", filename=filename, table_index=table,
+                              row=row, detail=f"column={column}")
+        else:
+            raise ValueError(f"未知标准件来源类型：{source.get('type')!r}")
+    except StandardCheckFailed:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise StandardCheckFailed(
+            "SOURCE_LOCATION_INVALID", field, f"标准件来源位置无效：{exc}",
+            source={"file": filename, "sheet": source.get("sheet"),
+                    "cell": source.get("cell")},
+            observed={"error": str(exc)}) from exc
 
     if isinstance(actual, (int, float)) and not isinstance(actual, bool):
         expected = to_decimal(value)
         matched = expected is not None and expected.is_finite() and expected == to_decimal(actual)
     else:
         matched = isinstance(value, str) and isinstance(actual, str) and value.strip() == actual.strip()
-    if ("value" in entry and not matched) or actual in (None, ""):
-        raise ValueError(f"标准件值与原件不符：{location.to_dict()}")
+    if "value" in entry and not matched:
+        raise StandardCheckFailed(
+            "STANDARD_VALUE_MISMATCH", field,
+            f"标准件值与原件不符：期望 {value!r}，实际读到 {actual!r}",
+            source=location.to_dict(), observed={"expected": value, "actual": actual})
+    if actual in (None, ""):
+        raise StandardCheckFailed(
+            "SOURCE_VALUE_EMPTY", field, f"原件来源为空：{location.to_dict()}",
+            source=location.to_dict(), observed={"actual": actual})
     return FieldValue(actual, actual, location)
 
 
@@ -166,14 +204,20 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
 
     document = load_standard(path)
 
-    def verify(entry):
-        return read_source_value(entry, workbooks, mail_tables)
+    def verify(entry, field=None):
+        return read_source_value(entry, workbooks, mail_tables, field=field)
 
-    header = verify(document["invoice_no"])
+    header = verify(document.get("invoice_no"), "invoice_no")
     lines = [line.strip() for line in str(header.value).splitlines() if line.strip()]
     label, sep, invoice_no = lines[0].partition(":") if lines else ("", "", "")
-    if header.source.type != "workbook" or not sep or label.strip().upper() != "INVOICE NO.":
-        raise ValueError("发票号来源缺少 INVOICE NO. 标记")
+    if header.source.type != "workbook":
+        raise StandardCheckFailed(
+            "INVOICE_NO_FORMAT", "invoice_no", "发票号来源须为工作簿单元格",
+            source=header.source.to_dict())
+    if not sep or label.strip().upper() != "INVOICE NO.":
+        raise StandardCheckFailed(
+            "INVOICE_NO_FORMAT", "invoice_no", "发票号来源缺少 INVOICE NO. 标记",
+            source=header.source.to_dict(), observed={"line_1": lines[0] if lines else ""})
     if not invoice_no.strip():
         # 常见版式："INVOICE NO.:\nCQLUIL260812HCB-BEECS\n\nPRICE EFF DATE: ..."
         # 号码独占下一行；跳过 PRICE EFF DATE 等其他带冒号的元数据行
@@ -182,29 +226,42 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
                 invoice_no = extra
                 break
     if not invoice_no.strip():
-        raise ValueError("发票号来源缺少 INVOICE NO. 标记")
+        raise StandardCheckFailed(
+            "INVOICE_NO_FORMAT", "invoice_no",
+            f"已读到标签 {label.strip()!r}，同一行及后续行未解析出发票号",
+            source=header.source.to_dict(),
+            observed={"line_1_label": label.strip(), "line_1_value": "",
+                      "following_lines": lines[1:]})
     invoice_no = invoice_no.strip()
-    answer_id = document["destination_answer"]
+    answer_id = document.get("destination_answer")
     destination = (answers or {}).get(answer_id)
     if not destination:
-        raise ValueError("缺少目的国答复")
+        raise StandardCheckFailed("MISSING_DESTINATION", "destination_answer",
+                                  "缺少目的国答复", observed={"answer_id": answer_id})
     if document["kind"] == "parts":
         invoice_total_cell = document.get("invoice_total_cell")
         if isinstance(invoice_total_cell, dict):
             # 模型有时会把单元格地址也包成工作簿引用对象；统一取 source.cell
             invoice_total_cell = (invoice_total_cell.get("source") or {}).get("cell")
         if not isinstance(invoice_total_cell, str) or not invoice_total_cell.strip():
-            raise ValueError(f"invoice_total_cell 须为单元格地址字符串：{document.get('invoice_total_cell')!r}")
+            raise StandardCheckFailed(
+                "TOTAL_CELL_INVALID", "invoice_total_cell",
+                f"invoice_total_cell 须为单元格地址字符串：{document.get('invoice_total_cell')!r}",
+                observed={"received": document.get("invoice_total_cell")})
         invoice_total_cell = invoice_total_cell.strip()
-        gross, packages = (verify(document[key]) for key in ("gross_weight", "packages"))
+        gross, packages = (verify(document.get(key), key) for key in ("gross_weight", "packages"))
         parsed = PartsParseResult(invoice_no=invoice_no, invoice_source=header.source,
                                   gross_weight=gross.value, gross_source=gross.source,
                                   packages=packages.value, packages_source=packages.source)
-        for record in document["records"]:
-            fields = {name: verify(entry) for name, entry in record["fields"].items()}
+        for record in document.get("records", []):
+            fields = {name: verify(entry, f"records[{record.get('row')}].{name}")
+                      for name, entry in record.get("fields", {}).items()}
             if any(fields[name].source.filename != header.source.filename
                    for name in ("part_code", "qty", "unit_price")):
-                raise ValueError("配件明细须引用本票发票工作簿")
+                raise StandardCheckFailed(
+                    "SOURCE_WORKBOOK_MISMATCH", "records",
+                    "配件明细须引用本票发票工作簿",
+                    source=header.source.to_dict())
             parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
         workbook = workbooks[header.source.filename]
         check_allocated_kit_price(workbook, invoice_no, parsed, document["coverage"],

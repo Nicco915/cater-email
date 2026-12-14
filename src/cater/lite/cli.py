@@ -125,8 +125,11 @@ def run_scanned_ticket(directory, work, *, source):
         except StandardRejected as rejected:
             # 核验拒绝是确定性的：定格原因，不再每轮重试；
             # 恢复（ops.restore）后重新核验
-            result = {"status": "blocked", "artifacts": [],
-                      "issues": [{"code": "STANDARD_REJECTED", "message": str(rejected)}]}
+            issue = {"code": "STANDARD_REJECTED", "message": str(rejected)}
+            for attr in ("field", "source"):
+                if getattr(rejected, attr, None) is not None:
+                    issue[attr] = getattr(rejected, attr)
+            result = {"status": "blocked", "artifacts": [], "issues": [issue]}
         except AgentStalled as stalled:
             # 模型轮数耗尽：再跑只会重复同一循环，定格等同核验拒绝
             result = {"status": "blocked", "artifacts": [],
@@ -359,6 +362,11 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             except ValueError as exc:
                 # 核验拒绝是确定性的：同票同源重跑必然同样失败，
                 # 必须定格给业务看原因，而不是当临时错误每轮重试
+                from .standard import StandardCheckFailed
+                if isinstance(exc, StandardCheckFailed):
+                    raise StandardRejected(
+                        str(exc), code=exc.code, field=exc.field,
+                        source=exc.source, observed=exc.observed) from exc
                 raise StandardRejected(str(exc)) from exc
             return {k: result[k] for k in ("status", "issues", "artifacts", "business_identity")}
 

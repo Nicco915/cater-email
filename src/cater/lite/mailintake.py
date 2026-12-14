@@ -702,9 +702,11 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                 except StandardRejected as rejected:
                     # 核验拒绝：确定性失败，定格原因停本票（补件/恢复后重跑），
                     # 绝不当临时错误每轮重试
-                    result = {"status": "blocked", "artifacts": [],
-                              "issues": [{"code": "STANDARD_REJECTED",
-                                          "message": str(rejected)}]}
+                    issue = {"code": "STANDARD_REJECTED", "message": str(rejected)}
+                    for attr in ("field", "source"):
+                        if getattr(rejected, attr, None) is not None:
+                            issue[attr] = getattr(rejected, attr)
+                    result = {"status": "blocked", "artifacts": [], "issues": [issue]}
                 except AgentStalled as stalled:
                     # 模型轮数耗尽：重试只会重复同一循环并白烧 API，定格等同核验拒绝
                     result = {"status": "blocked", "artifacts": [],

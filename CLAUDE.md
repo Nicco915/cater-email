@@ -49,7 +49,7 @@
 
 - **答复业务问题**：飞书群里引用原问题消息、带问题编号答复；无编号未引用答复**不推动任何票**（设计如此，勿当 bug）。
 - **补件**：监控邮箱收到**白名单发件人**对原线程（In-Reply-To/References 指向父组原 Message-ID）的回复 → 正文表格组共享、解冻所有 blocked 子票并重跑。正文与附件都补。
-- **恢复**：`ops.restore(root, task_name, subtask_name=None, reason=...)`——清除 blocked.json、未决问题换新编号。**不要手删任务目录里的状态文件**。
+- **恢复**：`ops.restore(root, task_name, subtask_name=None, reason=...)`——清除 blocked.json、未决问题换新编号。**不要手删任务目录里的状态文件**。若内核修复后旧会话仍沿用「校验器有问题」等旧结论拒绝提交，显式使用 `ops.restore(..., reset_conversation=True)`：旧 `agent-state.json`/`conversation.json` 归档为 `.previous.json`，提交计数清零重开对话，已确认业务答复保留。
 - **取消/归档**：`ops.cancel` / `ops.archive`（可带子票）。看板操作与 daemon 持同一把锁（锁文件在任务树外的 `.locks/`，忙碌即拒绝）。
 - **永久删除**：只对父邮件、需正确任务键确认、且空闲；Windows 下整目录删除，`.locks` 残留不阻止重建。
 - **更新代码**：等当前扫描间隙 → 改代码 → `Stop/Start-ScheduledTask` → 盯第一轮三路 `scan done` 确认无回归 → 跑 `python -m pytest tests/lite -q` 全绿才允许离开。
