@@ -1,0 +1,147 @@
+[
+  {
+    "message_index": 11,
+    "tool_call_id": "call_00_DlCn0aGXpz2kWQiaD1g74762",
+    "invoice_no": {
+      "source": {
+        "type": "workbook",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "CI-For Dealer (2)",
+        "cell": "E10"
+      }
+    },
+    "coverage": {
+      "first": 19,
+      "last": 33,
+      "key_column": "B",
+      "amount_column": "J",
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  },
+  {
+    "message_index": 13,
+    "tool_call_id": "call_00_HmN8nYTC36yhtwsnfR6h9332",
+    "invoice_no": {
+      "source": {
+        "cell": "E10",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "CI-For Dealer (2)",
+        "type": "workbook",
+        "text": "INVOICE NO.:  \nCQLUIL260812HCB-BEECS\n\nPRICE EFF DATE: AUG.12, 2026\n"
+      }
+    },
+    "coverage": {
+      "amount_column": "J",
+      "first": 19,
+      "key_column": "B",
+      "last": 33,
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  },
+  {
+    "message_index": 15,
+    "tool_call_id": "call_00_jVqJDyjCfAuZHu6Yydfa8433",
+    "invoice_no": {
+      "source": {
+        "cell": "E10",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "CI-For Dealer (2)",
+        "type": "workbook"
+      }
+    },
+    "coverage": {
+      "amount_column": "J",
+      "first": 19,
+      "key_column": "B",
+      "last": 33,
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  },
+  {
+    "message_index": 23,
+    "tool_call_id": "call_00_cvFt935nozp5x6zz3lCy8800",
+    "invoice_no": {
+      "source": {
+        "cell": "E10",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "CI-For Dealer (2)",
+        "type": "workbook"
+      }
+    },
+    "coverage": {
+      "amount_column": "J",
+      "first": 19,
+      "key_column": "B",
+      "last": 33,
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  },
+  {
+    "message_index": 27,
+    "tool_call_id": "call_00_R6ChnDYITE8iGdLdTYIt1297",
+    "invoice_no": {
+      "source": {
+        "cell": "E10",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "CI-For Dealer (2)",
+        "type": "workbook"
+      }
+    },
+    "coverage": {
+      "amount_column": "J",
+      "first": 19,
+      "key_column": "B",
+      "last": 33,
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  },
+  {
+    "message_index": 33,
+    "tool_call_id": "call_00_drgc6F1Dlmh08igzRIIW7860",
+    "invoice_no": {
+      "source": {
+        "cell": "G10",
+        "file": "1x920_BEECS-6613427.xlsx",
+        "sheet": "Packing List",
+        "type": "workbook"
+      }
+    },
+    "coverage": {
+      "amount_column": "J",
+      "first": 19,
+      "key_column": "B",
+      "last": 33,
+      "total_cell": "J34"
+    },
+    "invoice_total_cell": "J34",
+    "records_count": 15,
+    "tool_result": {
+      "error": "发票号来源缺少 INVOICE NO. 标记"
+    }
+  }
+]
