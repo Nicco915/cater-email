@@ -1,199 +1,38 @@
-# CATER Lite 票级诊断与模型受控自愈设计
+# CATER Lite 票级核验失败处理与恢复设计
 
-## 1. 背景与目标
+本文是一期开发与 Windows 验收依据。目标是让模型能依据核验反馈纠正本票的提交，遇到持续失败时及时停票，让运维修复后能接着处理。
 
-### 1.1 生产实测暴露的问题
+## 修改依据
 
-2026-12-14 新架构上线后，前两单生产飞书票暴露了模型与核验器协作的三类缺口：
+生产第二单在 4 次扫描中提交了 6 次。前 5 次引用发票页 E10，第 6 次换成装箱单 G10，得到的都是“发票号来源缺少 INVOICE NO. 标记”。原件里标签和号码分在两行，旧解析器无法识别，后来由 `903c4ff` 修复。模型最后没有再调用工具，票以 `AGENT_STALLED` 停住。解除定格后，旧对话里的失败结论又影响了恢复；现场保留业务答复、重新开始执行后才完成交付。[第二单取证记录](../../docs/forensics/om_x100b7ecca53358a0cf3dc1366e8ed85/README.md)
 
-| 票号 | 现象 | 根因 | 已有修复 |
-|---|---|---|---|
-| `CQLTRA261104HCB-BGVTG` | 误读隐藏旧稿发票页，总额行错位 | `list_files` 未标注 Sheet 可见性 | `800dcf3` |
-| `CQLTRA261104HCB-BGVTG` | 提交报 `slice(None, 0, None)`，模型盲目重试 | 模型把 `invoice_total_cell` 包成 `{"source": {...}}`，且工具 Schema 未约束 `document` 结构 | `62b88a1` |
-| `CQLUIL260812HCB-BEECS` | 6 次提交同一错误后 `AGENT_STALLED`；恢复后旧会话仍拒绝提交 | 内核只认首行 `INVOICE NO.:`；模型只看到单行错误文本，看不到内核解析视图；相同失败无熔断 | `903c4ff` |
+现有执行器先保存工具结果，再增加提交次数。进程恢复时读到的次数可能少一次。达到上限时，只有错误文本的失败结果还可能被返回为等待输入。两处都需要修正，才能让现有 4 次上限跨扫描生效。生产记录本身不足以将每次重跑都归因于计数问题。
 
-### 1.2 目标
+## 原方案取舍及原因
 
-1. **错误可观测**：内核核验失败时，不仅返回错误码与文本，还记录「内核实际读到了什么、在哪一步失败」，供模型按需读取。
-2. **预检与提交分离**：提供只读预检工具 `verify_standard`，让模型在正式出表前低成本迭代修正标准件，不消耗正式提交配额、不触发飞书外发。
-3. **相同失败熔断**：同一输入版本下相同标准件撞同一错误时逐级升级提示，避免跨周期盲目重试燃烧 token。
-4. **守住核验底线**：原件只读、内核规则不可被票内模型修改；所有模型/业务修正均带溯源，最终裁决权留在确定性内核。
+| 原设计 | 一期决定 | 修改原因 |
+|---|---|---|
+| P1 完整标准件 Schema | 暂缓，沿用现有字段兼容和内核核验。 | 包装形式的合计单元格已有兼容修复。完整描述整机、配件的所有字段增加维护成本，也可能误拒现有合法输入。 |
+| P2 诊断日志、P3 诊断查询工具 | 合并为提交时直接返回的失败摘要，停票时写入现有票状态。 | 模型下一步只需要知道哪个字段、哪个来源、为什么没通过；运维接手需要看到同一原因。单独建日志、保存快照、再让模型调用工具查询增加了一次往返。 |
+| P4 只读预检 | 暂缓，沿用一个正式提交入口。 | 预检不能解决内核不支持的版式，还会新增一套调用预算和副作用隔离要求。 |
+| P5 相同失败熔断 | 复用每票当前执行的 4 次提交上限，持久化计数，达到上限直接定格。 | 第二单换过单元格，按整份文档摘要计数可能重新起算。统一上限实现较小，也能约束改写无关字段后的重试。代价是同一错误可能试满 4 次。 |
+| P6 业务字段提议、模型自行创建工具 | 暂缓。业务信息缺失或有真实差额时沿用飞书问答，版式解析缺陷交运维修复。 | 第二单的号码已在原件里。再次询问业务或新增读表工具，都无法让最终核验器支持该版式。 |
+| 恢复旧对话 | 为现有恢复操作增加显式的“修复后重跑”选项。 | 现场曾出现内核修好后，模型仍沿用旧结论结束执行。重新执行时需要保留已确认的业务事实，避免重复问答。 |
 
-### 1.3 非目标与安全边界
+## 开发任务与边界
 
-- **不提供全局日志或任意文件读取工具**：防止跨票数据泄露（违反 A1 隔离）及恶意单元格提示词注入窃取 `.env` 凭据。
-- **不允许票内模型修改原始附件或核验代码**：防止模型为通过核验而篡改证据或放宽规则。
-- 不替代运维 Agent 修改内核代码：遇到内核版式缺陷时，目标是**快速诊断、精准停票、留档给运维 Agent 修复**。
+1. **提交反馈。** 在现有 `submit_standard` 失败结果里给出失败字段、可定位的来源（工作表及单元格等）和核验器实际观察到的原因。例如“发票号，发票页 E10，已读到标签，同一行未解析出号码”。仅使用本票已有证据，未知位置或原因不猜测。把反馈交给模型，并在停票时让运维通过现有票状态读到最后一次失败摘要。
+2. **提交计数与停票。** 在现有票级执行状态中一致地保存已完成的提交结果和次数，恢复时沿用计数。同一票、同一输入、同一轮执行中，第 4 次提交成功仍正常交付；第 4 次核验失败且没有真实待答事项时，立即定格，阻止后续工具调用和扫描重跑。若模型提前结束，既未交付也无待答事项，沿用现有停票路径并附最后一次核验原因。真实业务待答继续走原有挂起、答复和续跑流程，等待期间模型调用为零。
+3. **修复后重跑。** 运维修复并部署后，显式选择该选项才开启新一轮执行，提交次数归零。保留本票原件、已确认业务答复及可追溯的旧执行记录，以已确认事实开始新对话。普通重扫、进程重启、业务答复和普通恢复均不触发该重置。
 
----
+一期沿用现有票间隔离、只读原件、确定性内核核验及飞书问答。无需新增模型工具、完整诊断日志、文档指纹、预检流程或看板页面。
 
-## 2. 现状分析（代码触点）
+## 验收标准
 
-- `src/cater/lite/agent.py`（`execute()`，约 117–143 行）：
-  - 捕获 `(ValueError, KeyError, IndexError, TypeError)` 后仅返回 `{"error": str(exc)}`，异常堆栈与内核中间状态全部丢失。
-  - `persist()` 仅保存 `messages`、`submissions`、`facts`、`waiting`、`input_version`，无失败摘要历史。
-- `src/cater/lite/cli.py`：
-  - `schemas` 中 `submit_standard` 的 `document` 仅声明 `version` 和 `kind`（约 409 行），其余字段仅靠提示词约束，模型易产生结构偏差。
-  - `submit_standard`（约 332–357 行）将「写 `standard.json` + 核验 + 写产物工作簿 + 差额发问」耦合在一起，格式错误也计入 `submissions`（上限 4 次）。
-- `src/cater/lite/standard.py`：
-  - `verify()` 回读单元格后直接进入解析与合计校验；发生异常时缺少结构化的上下文快照。
-
----
-
-## 3. 总体架构与分工
-
-```text
-┌──────────────────────────── 票内目录 (<ticket>/) ───────────────────────────┐
-│  input/ (原件，只读)    output/diagnostics.jsonl (本票诊断日志，追加写)        │
-│       ▲                          ▲                    ▲                     │
-│       │ 只读回读                  │ 记录失败快照         │ 仅按 diag_id 读取    │
-│  ┌────┴──────────────────────────┴────────────────────┴──────────────────┐  │
-│  │ 确定性内核 standard.py / core                                         │  │
-│  │  - verify_standard (dry_run=True，临时目录，不外发、不计入提交上限)     │  │
-│  │  - submit_standard (正式核验 + 写产物 + 差额确认)                       │  │
-│  │  - Failure Circuit-Breaker (input_version + doc_digest + code)        │  │
-│  └─────────────────────────────────▲─────────────────────────────────────┘  │
-└────────────────────────────────────┼─────────────────────────────────────────┘
-                                     │ 工具调用 / 结构化结果
-                          ┌──────────┴───────────┐
-                          │   票内模型 (DeepSeek)  │
-                          │ 读表 → 组单 → 预检    │
-                          │  ↗ inspect_error 看诊断 │
-                          │  ↘ ask_business 问业务  │
-                          └──────────────────────┘
-```
-
-**分工原则**：模型负责整理、组单、看诊断、迭代修正；内核负责只读原件、执行硬性校验与出表；运维 Agent 依据票级诊断包修复内核缺陷。
-
----
-
-## 4. 详细设计
-
-### 4.1 P1：标准件 JSON Schema 强约束
-
-在 `src/cater/lite/cli.py`（或新增 `src/cater/lite/schemas.py`）定义完整的 `PARTS_DOCUMENT_SCHEMA` 与 `MACHINE_DOCUMENT_SCHEMA`：
-
-- `submit_standard` 与 `verify_standard` 的 `document` 参数使用 `oneOf: [PARTS_DOCUMENT_SCHEMA, MACHINE_DOCUMENT_SCHEMA]`。
-- 明确字段类型：
-  - `invoice_total_cell`：`{"type": "string", "pattern": "^[A-Z]+[0-9]+$"}`（内核仍保留对 `{"source": {"cell": ...}}` 的兼容，以兼容旧会话恢复）。
-  - `coverage`：必填 `first`、`last`、`key_column`、`amount_column`、`total_cell`。
-  - `records`：按 `kind` 约束必填子字段（配件 8 项、整机 `invoice_fields`/`mail_fields`）。
-- `agent.py` 在调用 handler 前先用 `jsonschema`（或现有轻量校验器，避免新增重依赖时手写关键字段检查）做参数校验；Schema 不通过直接返回 `{"error": "SCHEMA_INVALID", "details": ...}`，不进入内核、不计入提交次数。
-
-### 4.2 P2：票级诊断日志 `output/diagnostics.jsonl`
-
-每次核验失败或异常时，在当前票 `output/` 下追加一条 JSON 记录（文件随票归档，单票上限保留最近 50 条，防止无限增长）：
-
-```json
-{
-  "id": "diag_9f2c1a8b3e4d",
-  "at": "2026-12-14T06:33:10+00:00",
-  "input_version": "06e892d187434503",
-  "document_digest": "sha256:7c3f...",
-  "stage": "source_read | parse | reconcile | render",
-  "code": "INVOICE_NO_FORMAT",
-  "message": "发票号来源缺少 INVOICE NO. 标记",
-  "exception_type": "ValueError",
-  "kernel_trace": [
-    {"step": "read_source_value", "cell": "CI-For Dealer (2)!E10",
-     "raw_preview": "INVOICE NO.:  \\nCQLUIL260812HCB-BEECS\\n\\nPRICE EFF DATE: ..."},
-    {"step": "parse_invoice_header", "line_1_label": "INVOICE NO.",
-     "line_1_value": "", "rejected_reason": "same_line_value_empty"}
-  ],
-  "kernel_view": {
-    "sheet_states": {"CI-For Dealer": "hidden", "CI-For Dealer (2)": "visible"},
-    "detail_sum": "1139.41",
-    "total_cell_value": "1168.41"
-  },
-  "document_snapshot": {"invoice_no": {}, "coverage": {}},
-  "sanitized_stack": "cater/lite/standard.py:173 in run_standard -> ..."
-}
-```
-
-**采集点与脱敏规则**：
-1. `standard.py`：在发票号解析、合计单元格读取、费用分摊核对、明细合计比对处填充 `kernel_trace` 与 `kernel_view`。
-2. `agent.py:execute()`：捕获异常时生成 `diag_id`，记录脱敏堆栈（仅保留 `cater.*` 模块的调用帧与行号，剔除环境变量、用户目录、凭据及无关绝对路径），并把 `diag_id` 附在工具返回中：`{"error": "...", "diag_id": "diag_..."}`。
-3. `document_snapshot` 仅记录结构与来源引用，长文本截断至 200 字符；完整标准件仍以 `output/standard.json` 为准。
-
-### 4.3 P3：`inspect_error` 本票诊断工具
-
-- **工具签名**：`inspect_error(diag_id?: string)`。省略时返回当前 `input_version` 下最近一次诊断。
-- **隔离保证**：
-  - 工具闭包在 `run_local` 内创建，只能读取**当前票** `output/diagnostics.jsonl`。
-  - 不接受任何文件路径、任务名或票号参数，从机制上杜绝跨票读取与目录穿越。
-- **返回内容**：诊断记录全文 + 派生字段：
-  - `same_failure_count`：同一 `(input_version, document_digest, code)` 已出现的次数。
-  - `suggested_action`：
-    - `fix_document`：参数/选表/格式问题，修正后调 `verify_standard` 预检。
-    - `ask_business`：缺少业务信息或存在真实数据差额，需向业务确认。
-    - `stop_retrying`：相同提交已多次失败，禁止原样重试。
-
-### 4.4 P4：`verify_standard` 只读预检工具
-
-- **行为**：接收与 `submit_standard` 相同的 `document`，调用内核同一套 `run_standard` 逻辑，但：
-  1. 产物写入临时目录（`TemporaryDirectory`），完成后丢弃，不污染 `output/`。
-  2. 不写 `output/standard.json`，不触发飞书差额问题发送（遇到差额返回 `{"ok": false, "code": "INVOICE_DIFFERENCE", "pending": {...}}`）。
-  3. 不增加 `submissions` 计数（正式提交仍保留 4 次上限保护）。
-- **预算保护**：每次模型执行（单次 `run_agent` 调用）最多允许 12 次 `verify_standard` 调用，防止模型在预检工具里无限空转。
-- **返回**：`{"ok": true, "business_identity": "...", "warnings": []}` 或 `{"ok": false, "issues": [...], "diag_id": "..."}`。
-
-### 4.5 P5：相同失败熔断（Circuit-Breaker）
-
-- **摘要计算**：对规范化（键排序、紧凑分隔符）后的 `document` 计算 SHA-256，得到 `document_digest`。
-- **计数存储**：从当前票 `output/diagnostics.jsonl` 统计相同 `(input_version, document_digest, code)` 的历史次数，跨进程重启依然有效。
-- **升级策略**：
-  1. **第 1 次失败**：正常返回错误 + `diag_id`，提示可用 `inspect_error` 查看内核视图。
-  2. **第 2 次相同失败**：返回中附带 `"deterministic": true, "same_failure_count": 2` 及明确指令：`"相同提交已返回相同错误，禁止原样重试；请调用 inspect_error 检查内核视图，修正文档或向业务确认"`。
-  3. **第 3 次相同失败**：判定为确定性死循环，直接返回终态 `{"status": "blocked", "issues": [{"code": "DETERMINISTIC_VERIFICATION_LOOP", ...}]}` 并写入 `blocked.json` 定格，不再消耗后续模型步数。
-
-### 4.6 P6：业务字段提议与修正（第二阶段可选扩展）
-
-- 新增 `propose_field_value(field, value, reason)` 工具，用于模型在发现原件格式歧义时提出规范化取值（如目的国三字码、日期格式）。
-- 修正记录写入票内 journal，标记来源为 `model_proposal`；涉及目的国、数量、单价、总额等关键字段时，须经 `ask_business` 获得业务确认后才作为 `Source(type="user_input")` 参与内核核验。
-- 内核仍执行算术与跨字段一致性校验，模型提议不能绕过差额或缺件检查。
-
----
-
-## 5. 典型场景时序
-
-### 场景 A：模型组单格式错误（如 `invoice_total_cell` 包成对象）
-
-1. 模型调用 `verify_standard(document)` → Schema 或内核返回 `SCHEMA_INVALID` / `diag_1`。
-2. 模型调用 `inspect_error(diag_1)` → 看到期望类型为 `string`、实际收到 `object`。
-3. 模型改为 `"I43"` 再次 `verify_standard` → `{"ok": true}`。
-4. 模型调用 `submit_standard` → 一次通过并交付。
-
-### 场景 B：内核版式限制（如多行 `INVOICE NO.:`）
-
-1. 模型提交 `E10` → 返回「发票号来源缺少 INVOICE NO. 标记」+ `diag_1`。
-2. 模型调 `inspect_error(diag_1)` → 看到 `line_1_value=""`、`other_lines` 含号码，判断可能是换行版式或内核限制。
-3. 模型修正文档后再次提交（摘要未变或仍失败）→ 第 2 次返回 `deterministic: true`，提示禁止原样重试。
-4. 模型向业务发一条精准问题（确认是否换行版式），或直接以清晰原因定格；诊断包完整保留给运维 Agent 修复内核（如 `903c4ff`）。
-
----
-
-## 6. 测试计划（`tests/lite`）
-
-| 测试项 | 断言要点 |
+| 场景 | 操作与通过条件 |
 |---|---|
-| Schema 强校验 | `invoice_total_cell` 传对象时在进入内核前被拦截，返回 `SCHEMA_INVALID` |
-| `inspect_error` 隔离 | 票 A 无法读取票 B 的 `diag_id`；无路径穿越入口；堆栈不含环境变量与凭据 |
-| `verify_standard` 无副作用 | 不写 `standard.json`、不生成正式产物、不增加 `submissions`、不发送飞书差额问题 |
-| 预检预算上限 | 单次执行超过 12 次预检后被拒绝并提示提交或收手 |
-| 同错熔断跨重启 | 相同 `document` 失败 2 次带 `deterministic=true`；模拟进程重启后第 3 次直接定格 `blocked.json` |
-| 生产三单回归回放 | 隐藏 Sheet 标注、包装 `invoice_total_cell`、多行 `INVOICE NO.:` 场景均按预期诊断或通过 |
-| 全量回归 | `pytest -q tests/lite tests/golden`（排除已知 WinError 1314 symlink 环境用例）全绿 |
+| 能纠正 | 首次提交引用错误单元格。返回信息能定位字段、来源和原因；改用正确来源后，同一票通过核验并交付。 |
+| 能停住 | 使用当前内核确实无法解析的测试样例，第 2 次提交失败后重启并继续处理。累计最多提交 4 次，最后一次失败后票定格，现有票状态可读到核验原因。定格后连续重扫，新增模型调用和飞书发问均为 0。另覆盖模型在上限前主动结束的路径，确认停票原因得到保留。 |
+| 能恢复 | 选用已有业务答复的停票。使测试版本支持该版式后，在 Windows 显式执行“修复后重跑”。同一票完成交付，先前确认的问题没有重复发送，旧执行记录仍可查。 |
 
----
-
-## 7. 任务拆分与实施顺序
-
-| 任务 | 交付物 | 涉及文件 | 估算 |
-|---|---|---|---|
-| T1 Schema 与预检工具 | 完整标准件 Schema、`verify_standard` dry-run | `cli.py`、`standard.py`、`schemas.py`（可选） | 0.5 人日 |
-| T2 票级诊断与读取工具 | `diagnostics.jsonl` 采集、`inspect_error` 工具、堆栈脱敏 | `agent.py`、`standard.py`、`diagnostics.py` | 1 人日 |
-| T3 相同失败熔断 | 文档摘要计数、二级提示、三级定格 | `agent.py`、`cli.py`、`wakeup.py` | 0.5 人日 |
-| T4 回归测试与实机验证 | 新增单测、全量回归、生产观察 | `tests/lite/test_lite_diagnostics.py` 等 | 0.5 人日 |
-| T5（可选二期）字段提议修正 | `propose_field_value` + 业务确认溯源 | `cli.py`、`feishu.py`、`standard.py` | 1 人日 |
-
-合计首阶段（T1–T4）约 **2.5 人日**。完成后生产守护无需重启即可在下一轮扫描子进程自动生效（`src/` 改动），观察 1–2 张真实票验证诊断与自愈效果。
+验收使用测试票和脱敏样例。已修复的多行发票号应作为成功回归用例，停票测试另选稳定失败的样例。工程量预计为开发与本地回归 **1–2 人日**，另安排一次 Windows 实机验收，验证停票、重启和恢复。
