@@ -1308,13 +1308,15 @@ def test_run_agent_giving_up_without_tool_call_is_agent_stalled(tmp_path):
         run_agent(gives_up, "prompt", {}, {}, tmp_path / "conversation.json")
 
 
-def test_run_agent_empty_reply_stays_transient_valueerror(tmp_path):
+def test_run_agent_empty_reply_freezes_without_tool_calls(tmp_path):
+    # 审核第 5 项：无工具调用的空回复属于模型异常结束，直接定格而非消耗技术重试；
+    # 网络异常（URLError/SSLError 等）仍由扫描层走技术重试
     from cater.lite.agent import AgentStalled, run_agent
 
     def empty_reply(messages, tools):
         return {"role": "assistant", "content": None}
 
-    with pytest.raises(ValueError, match="模型未提交标准件"):
+    with pytest.raises(AgentStalled, match="空回复"):
         run_agent(empty_reply, "prompt", {}, {}, tmp_path / "conversation.json")
 
 

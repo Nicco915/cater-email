@@ -125,11 +125,15 @@ def read_source_value(entry, workbooks, mail_tables=None, *, field=None):
     except StandardCheckFailed:
         raise
     except (KeyError, IndexError, TypeError, ValueError) as exc:
+        location_info = {"file": filename}
+        if source.get("type") == "mail_html":
+            location_info.update(type="mail_html", table=source.get("table"),
+                                 row=source.get("row"), column=source.get("column"))
+        else:
+            location_info.update(sheet=source.get("sheet"), cell=source.get("cell"))
         raise StandardCheckFailed(
             "SOURCE_LOCATION_INVALID", field, f"标准件来源位置无效：{exc}",
-            source={"file": filename, "sheet": source.get("sheet"),
-                    "cell": source.get("cell")},
-            observed={"error": str(exc)}) from exc
+            source=location_info, observed={"error": str(exc)}) from exc
 
     if isinstance(actual, (int, float)) and not isinstance(actual, bool):
         expected = to_decimal(value)
@@ -193,6 +197,43 @@ def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_to
             return
 
 
+def _validated_records(document):
+    """Validate record containers before field access; report the exact index."""
+    records = document.get("records")
+    if not isinstance(records, list) or not records:
+        raise StandardCheckFailed(
+            "DOCUMENT_STRUCTURE_INVALID", "records", "标准件 records 须为非空数组",
+            observed={"received_type": type(records).__name__})
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise StandardCheckFailed(
+                "DOCUMENT_STRUCTURE_INVALID", f"records[{index}]",
+                f"第 {index} 条明细须为对象，实际为 {type(record).__name__}",
+                observed={"record_index": index, "received_type": type(record).__name__})
+        row = record.get("row")
+        if document.get("kind") == "parts" and (
+                not isinstance(row, int) or isinstance(row, bool) or row < 1):
+            raise StandardCheckFailed(
+                "DOCUMENT_STRUCTURE_INVALID", f"records[{index}].row",
+                f"第 {index} 条明细 row 须为正整数",
+                observed={"record_index": index, "row": row})
+        if document.get("kind") == "machine":
+            row = record.get("row", index)  # 整机配方明细可无 row 字段，用序号定位
+        if document.get("kind") == "parts" and not isinstance(record.get("fields"), dict):
+            raise StandardCheckFailed(
+                "DOCUMENT_STRUCTURE_INVALID", f"records[{index}].fields",
+                f"第 {index} 条明细 fields 须为对象",
+                observed={"record_index": index})
+        if document.get("kind") == "machine":
+            for key in ("invoice_fields", "mail_fields"):
+                if not isinstance(record.get(key), dict):
+                    raise StandardCheckFailed(
+                        "DOCUMENT_STRUCTURE_INVALID", f"records[{index}].{key}",
+                        f"第 {index} 条明细 {key} 须为对象",
+                        observed={"record_index": index})
+    return records
+
+
 def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=None,
                  answers=None, confirmations=()):
     """Resolve a JSON ticket against task-local sources and write via the core."""
@@ -253,9 +294,9 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
         parsed = PartsParseResult(invoice_no=invoice_no, invoice_source=header.source,
                                   gross_weight=gross.value, gross_source=gross.source,
                                   packages=packages.value, packages_source=packages.source)
-        for record in document.get("records", []):
-            fields = {name: verify(entry, f"records[{record.get('row')}].{name}")
-                      for name, entry in record.get("fields", {}).items()}
+        for record in _validated_records(document):
+            fields = {name: verify(entry, f"records[{record['row']}].{name}")
+                      for name, entry in record["fields"].items()}
             if any(fields[name].source.filename != header.source.filename
                    for name in ("part_code", "qty", "unit_price")):
                 raise StandardCheckFailed(
@@ -264,19 +305,28 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
                     source=header.source.to_dict())
             parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
         workbook = workbooks[header.source.filename]
-        check_allocated_kit_price(workbook, invoice_no, parsed, document["coverage"],
+        coverage = document.get("coverage")
+        if not isinstance(coverage, dict) or any(
+                key not in coverage for key in ("first", "last", "key_column", "amount_column", "total_cell")):
+            raise StandardCheckFailed(
+                "COVERAGE_INVALID", "coverage", "配件 coverage 缺少必要字段",
+                observed={"coverage": coverage})
+        check_allocated_kit_price(workbook, invoice_no, parsed, coverage,
                                   invoice_total_cell)
         return process_parts_standard(
             invoice_no, parsed, destination, output_dir,
             invoice=workbook[header.source.sheet],
-            coverage=document["coverage"], invoice_total_cell=invoice_total_cell,
+            coverage=coverage, invoice_total_cell=invoice_total_cell,
             confirmations=confirmations)
 
     parsed = MachineWorkbookResult(invoice_no=invoice_no, invoice_source=header.source)
     mail_rows = []
-    for record in document["records"]:
-        cells = {name: verify(entry) for name, entry in record["invoice_fields"].items()}
-        mail = {name: verify(entry) for name, entry in record["mail_fields"].items()}
+    for index, record in enumerate(_validated_records(document)):
+        label = record.get("row", index)
+        cells = {name: verify(entry, f"records[{label}].invoice_fields.{name}")
+                 for name, entry in record["invoice_fields"].items()}
+        mail = {name: verify(entry, f"records[{label}].mail_fields.{name}")
+                for name, entry in record["mail_fields"].items()}
         if any(f.source.type != "mail_html" for f in mail.values()) or len({
                 (f.source.filename, f.source.table_index, f.source.row) for f in mail.values()}) != 1:
             raise ValueError("整机邮件字段须来自同一行")
@@ -295,9 +345,18 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
             cells.get("mso", cells["loader"]).source))
         mail_rows.append(MailRow({name: field.value for name, field in mail.items()},
                                  mail["mso"].source))
-    for group in document["weight_groups"]:
-        qty, net, gross = (verify(group[key]) for key in ("qty", "net", "gross"))
-        msos = [verify(entry).value for entry in group["msos"]]
+    weight_groups = document.get("weight_groups")
+    if not isinstance(weight_groups, list):
+        raise StandardCheckFailed(
+            "DOCUMENT_STRUCTURE_INVALID", "weight_groups", "整机 weight_groups 须为数组")
+    for group_index, group in enumerate(weight_groups):
+        if not isinstance(group, dict) or not isinstance(group.get("msos"), list):
+            raise StandardCheckFailed(
+                "DOCUMENT_STRUCTURE_INVALID", f"weight_groups[{group_index}]",
+                "重量组须为对象且含 msos 数组", observed={"group_index": group_index})
+        qty, net, gross = (verify(group.get(key), f"weight_groups[{group_index}].{key}")
+                           for key in ("qty", "net", "gross"))
+        msos = [verify(entry, f"weight_groups[{group_index}].msos").value for entry in group["msos"]]
         count = to_decimal(qty.value)
         if not count or count != len(set(msos)) or len(msos) != len(set(msos)):
             raise ValueError("重量组数量与 MSO 清单不一致")

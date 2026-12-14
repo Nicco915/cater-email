@@ -709,9 +709,11 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
                     result = {"status": "blocked", "artifacts": [], "issues": [issue]}
                 except AgentStalled as stalled:
                     # 模型轮数耗尽：重试只会重复同一循环并白烧 API，定格等同核验拒绝
-                    result = {"status": "blocked", "artifacts": [],
-                              "issues": [{"code": "AGENT_STALLED",
-                                          "message": str(stalled)}]}
+                    issue = {"code": "AGENT_STALLED", "message": str(stalled)}
+                    for attr in ("field", "source"):
+                        if getattr(stalled, attr, None) is not None:
+                            issue[attr] = getattr(stalled, attr)
+                    result = {"status": "blocked", "artifacts": [], "issues": [issue]}
                 except Exception as exc:  # noqa: BLE001 — 临时错误下一轮重试，不定格
                     result = {"status": "error", "artifacts": [],
                               "issues": [{"code": "PROCESS_ERROR",

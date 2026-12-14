@@ -191,13 +191,15 @@ def test_restore_reset_conversation_keeps_confirmed_answers_and_previous_records
     # 普通恢复：不重置会话
     ops.restore(root, "om_blocked", reason="普通恢复")
     assert (output / "agent-state.json").exists()
-    assert not (output / "agent-state.previous.json").exists()
+    assert not (output / "history").exists()
 
-    # 显式修复后重跑：旧执行记录留档，业务答复原样保留
+    # 显式修复后重跑：旧执行记录按轮次留档，业务答复原样保留
     ops.restore(root, "om_blocked", reason="内核修复后重跑", reset_conversation=True)
     assert not (output / "agent-state.json").exists()
-    assert json.loads((output / "agent-state.previous.json").read_text(encoding="utf-8")) == old_state
-    assert (output / "conversation.previous.json").exists()
+    runs = list((output / "history").iterdir())
+    assert len(runs) == 1
+    assert json.loads((runs[0] / "agent-state.json").read_text(encoding="utf-8")) == old_state
+    assert (runs[0] / "conversation.json").exists()
     assert json.loads((output / "feishu-answers.json").read_text(encoding="utf-8")) == journal
     assert not (ticket / "blocked.json").exists()
     event_types = [json.loads(line)["type"]
@@ -216,3 +218,233 @@ def test_restore_reset_conversation_keeps_confirmed_answers_and_previous_records
     assert result["status"] == "ready"
     fresh = json.loads(state_path.read_text(encoding="utf-8"))
     assert fresh["submissions"] == 1
+
+
+def test_reset_rerun_reuses_confirmed_facts_without_reasking_group(tmp_path):
+    """审核 1：真实 run_local + 内核 + 模拟飞书：显式重跑后复用已确认事实与编号，群发次数为 0。"""
+    from cater.lite.feishu import AwaitingAnswer, distribute_replies, ticket_ask
+
+    class FakeGroup:
+        chat_id = "oc_test"
+
+        def __init__(self):
+            self.sent = []
+            self.replies = []
+
+        def send(self, kind, content, *, request_id=None):
+            self.sent.append((kind, content))
+            return f"om_q{len(self.sent)}"
+
+        def history(self, start_time):
+            return iter(self.replies)
+
+    source = make_workbook(tmp_path / "sample.xlsx")
+    ticket = tmp_path / "om_rerun"
+    (ticket / "input").mkdir(parents=True)
+    output = ticket / "output"
+    group = FakeGroup()
+    journal = output / "feishu-answers.json"
+
+    # 首轮：业务确认 TGO 多哥，模型提交错误单元格后收手定格
+    def first_model(messages, tools):
+        if messages[-1]["role"] == "user":
+            return call("ask_business", {"question": "目的国？", "field": "destination"}, "a1")
+        if messages[-1]["tool_call_id"] == "a1":
+            return call("submit_standard", {"document": parts_doc(source, "E10")}, "s1")
+        return {"role": "assistant", "content": "无法继续"}
+
+    first = run_local([source], output, first_model,
+                      ask=ticket_ask(group, journal, source.name))
+    assert len(group.sent) == 1
+    reply = {"chat_id": "oc_test", "msg_type": "text", "deleted": False,
+             "message_id": "om_r1", "parent_id": "om_q1", "create_time": "1797200000000",
+             "sender": {"sender_type": "user", "id": "ou_biz"},
+             "body": {"content": json.dumps({"text": "TGO 多哥"})}}
+    group.replies.append(reply)
+    distribute_replies(group, tmp_path, [reply])
+    resumed = run_scanned_ticket(
+        ticket, lambda: run_local([source], output, first_model,
+                                  ask=ticket_ask(group, journal, source.name)),
+        source="feishu")
+    assert resumed["status"] == "blocked"
+
+    # 内核修复后显式重跑：模型换措辞问目的国并直接用 answer_id=1 提交
+    ops.restore(tmp_path, "om_rerun", reason="修复后重跑", reset_conversation=True)
+    sent_after_reset = len(group.sent)
+
+    def second_model(messages, tools):
+        if messages[-1]["role"] == "user":
+            return call("ask_business", {"question": "请再次确认目的国。", "field": "destination"}, "a2")
+        if messages[-1]["tool_call_id"] == "a2":
+            return call("submit_standard", {"document": parts_doc(source, "E11")}, "s2")
+        return {"role": "assistant", "content": "done"}
+
+    delivered = run_local([source], output, second_model,
+                          ask=ticket_ask(group, journal, source.name))
+    assert delivered["status"] == "ready", delivered["issues"]
+    assert len(group.sent) == sent_after_reset  # 未向群里重复发问
+
+
+def test_invalid_record_structure_counts_submission_and_never_retries(tmp_path):
+    """审核 2：records=[null] 等结构错误计入提交次数并返回定位，不进入技术重试。"""
+    source = make_workbook(tmp_path / "sample.xlsx")
+    ticket = tmp_path / "om_badrec"
+    (ticket / "input").mkdir(parents=True)
+    bad = parts_doc(source, "E11")
+    bad["records"] = [None]
+    script = iter([
+        call("ask_business", {"question": "目的国？", "field": "destination"}, "ask1"),
+        call("submit_standard", {"document": bad}, "s1"),
+        call("submit_standard", {"document": bad}, "s2"),
+        {"role": "assistant", "content": "格式仍不对"},
+    ])
+    frozen = run_scanned_ticket(
+        ticket, lambda: run_local([source], ticket / "output", lambda m, t: next(script),
+                                  ask=lambda _: "TGO 多哥"), source="feishu")
+    assert frozen["status"] == "blocked"
+    assert not (ticket / "retry.json").exists()
+    state = json.loads((ticket / "output/agent-state.json").read_text(encoding="utf-8"))
+    assert state["submissions"] == 2
+    tool_msgs = [m for m in state["messages"]
+                 if m["role"] == "tool" and m["tool_call_id"] != "ask1"]
+    first_result = json.loads(tool_msgs[0]["content"])
+    assert first_result["code"] == "DOCUMENT_STRUCTURE_INVALID"
+    assert first_result["field"] == "records[0]"
+
+
+def test_fourth_business_wait_resumes_after_confirmation_without_false_freeze(tmp_path):
+    """审核 3：第 4 次以结果字典返回差额待答，重启等待零调用，确认后可继续交付。"""
+    state_path = tmp_path / "om_diff/output/agent-state.json"
+    schemas = {"submit_standard": ("提交", {"document": {"type": "object"}})}
+    confirmed = {"ok": False}
+    script = iter([
+        call("submit_standard", {"document": {"v": i}}, f"f{i}") for i in range(1, 4)
+    ] + [call("submit_standard", {"document": {"v": 4}}, "d4")])
+
+    def handler(document):
+        if document["v"] == 4 and confirmed["ok"]:
+            return {"status": "ready", "issues": [], "artifacts": []}
+        if document["v"] == 4:
+            return {"status": "waiting_input", "artifacts": [],
+                    "issues": [{"code": "INVOICE_DIFFERENCE", "message": "差额 0.05"}]}
+        return {"error": "bad cell"}
+
+    first = run_agent(lambda m, t: next(script), "p", {"submit_standard": handler},
+                      schemas, tmp_path / "om_diff/output/conversation.json", state_path=state_path)
+    assert first["status"] == "waiting_input"
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["submissions"] == 3  # 业务待答不计入失败次数
+    assert saved["last_submission"]["status"] == "waiting"
+
+    # 守护门控：差额未确认时 ticket_wakeup=False，不进入 run_agent，模型调用为 0
+    ticket_dir = tmp_path / "om_diff"
+    out_dir = ticket_dir / "output"
+    (out_dir / "feishu-question.json").write_text(json.dumps(
+        {"pending": {"ticket": "T-1", "difference": "0.05"}, "question_id": "QDIFF1"}),
+        encoding="utf-8")
+    assert wakeup.ticket_wakeup(ticket_dir) is False
+
+    confirmed["ok"] = True
+    (out_dir / "feishu-question.json").write_text(json.dumps(
+        {"pending": {"ticket": "T-1", "difference": "0.05"}, "question_id": "QDIFF1",
+         "confirmation": {"reply_id": "om_r1"}}), encoding="utf-8")
+    assert wakeup.ticket_wakeup(ticket_dir) is True
+    done = run_agent(lambda m, t: call("submit_standard", {"document": {"v": 4}}, "d4r"),
+                     "p", {"submit_standard": handler}, schemas,
+                     out_dir / "conversation.json", state_path=state_path)
+    assert done["status"] == "ready"
+
+
+def test_two_consecutive_resets_keep_both_history_runs(tmp_path):
+    """审核 4：连续两次显式重跑，两轮旧执行记录均独立保留。"""
+    root = tmp_path / "intake"
+    ticket = root / "om_twice"
+    (ticket / "input").mkdir(parents=True)
+    output = ticket / "output"
+    output.mkdir()
+    for round_no in (1, 2):
+        (output / "agent-state.json").write_text(json.dumps({"round": round_no}), encoding="utf-8")
+        (output / "conversation.json").write_text(json.dumps([round_no]), encoding="utf-8")
+        ops.restore(root, "om_twice", reason=f"第 {round_no} 次修复", reset_conversation=True)
+    runs = sorted((output / "history").iterdir())
+    assert len(runs) == 2
+    rounds = [json.loads((run / "agent-state.json").read_text(encoding="utf-8"))["round"]
+              for run in runs]
+    assert rounds == [1, 2]
+
+
+def test_early_exit_and_empty_reply_freeze_with_location_no_technical_retry(tmp_path):
+    """审核 5：有正文与空正文的提前结束均定格并保留 field/source；仅网络异常走技术重试。"""
+    from urllib.error import URLError
+
+    ticket = tmp_path / "om_empty"
+    (ticket / "input").mkdir(parents=True)
+    from cater.lite.standard import StandardCheckFailed
+    handlers = {"submit_standard": lambda document: (_ for _ in ()).throw(
+        StandardCheckFailed("INVOICE_NO_FORMAT", "invoice_no", "发票号来源缺少 INVOICE NO. 标记",
+                            source={"sheet": "Invoice", "cell": "E10"}))}
+    schemas = {"submit_standard": ("提交", {"document": {"type": "object"}})}
+
+    for label, ending in (("text", {"role": "assistant", "content": "放弃"}),
+                          ("empty", {"role": "assistant", "content": None})):
+        sub = tmp_path / label
+        sub.mkdir()
+        script = iter([call("submit_standard", {"document": {"v": 1}}, "s1"), ending])
+        with pytest.raises(AgentStalled) as exc_info:
+            run_agent(lambda m, t: next(script), "p", handlers, schemas,
+                      sub / "conversation.json", state_path=sub / "agent-state.json")
+        assert exc_info.value.field is not None or label == "text"
+        scanned = run_scanned_ticket(sub, lambda: (_ for _ in ()).throw(exc_info.value), source="feishu")
+        assert scanned["status"] == "blocked"
+        assert not (sub / "retry.json").exists()
+
+    # 网络异常仍走技术重试
+    def offline(messages, tools):
+        raise URLError("connection reset")
+    net_ticket = tmp_path / "om_net"
+    net_ticket.mkdir()
+    net_result = run_scanned_ticket(
+        net_ticket, lambda: run_agent(offline, "p", handlers, schemas,
+                                      net_ticket / "conversation.json",
+                                      state_path=net_ticket / "agent-state.json"),
+        source="feishu")
+    assert net_result["issues"][0]["code"] == "RETRY_SCHEDULED"
+
+
+def test_machine_mail_coordinate_error_keeps_table_row_column(tmp_path):
+    """审核 6：整机邮件来源坐标错误时，反馈保留字段名及 table/row/column。"""
+    import openpyxl
+    from cater.lite.standard import run_standard
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Invoice"
+    ws["E6"] = "INVOICE NO.: CQLMIT-9"
+    ws["C19"] = "S5515191"
+    src = tmp_path / "machine.xlsx"
+    wb.save(src)
+    from cater.core.parsing.workbook import load_workbook_pair
+    loaded, _ = load_workbook_pair(str(src))
+    doc = {
+        "version": 1, "kind": "machine",
+        "invoice_no": {"source": {"type": "workbook", "file": src.name, "sheet": "Invoice", "cell": "E6"}},
+        "destination_answer": "1",
+        "records": [{
+            "row": 19,
+            "invoice_fields": {"loader": {"source": {"type": "workbook", "file": src.name,
+                                                     "sheet": "Invoice", "cell": "C19"}}},
+            "mail_fields": {"mso": {"source": {"type": "mail_html", "file": "body.html",
+                                               "table": 0, "row": 2, "column": 99}}},
+        }],
+        "weight_groups": [],
+    }
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        run_standard(path, {src.name: loaded}, str(tmp_path / "out"),
+                     mail_tables={"body.html": [[["A", "B"], ["x", "y"]]]},
+                     answers={"1": {"alpha3": "KAZ", "name": "哈萨克斯坦"}})
+    exc = exc_info.value
+    assert exc.field == "records[19].mail_fields.mso"
+    assert exc.source == {"file": "body.html", "type": "mail_html",
+                          "table": 0, "row": 2, "column": 99}

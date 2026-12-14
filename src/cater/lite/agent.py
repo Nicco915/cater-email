@@ -13,6 +13,11 @@ class AgentStalled(RuntimeError):
     rejection until an operator restores the ticket or a supplement lands.
     """
 
+    def __init__(self, message, *, field=None, source=None):
+        super().__init__(message)
+        self.field = field
+        self.source = source
+
 
 MAX_SUBMISSIONS = 4
 BUSINESS_WAIT_CODES = {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}
@@ -177,33 +182,45 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
         except (KeyError, IndexError, TypeError) as exc:
             result = {"error": str(exc)}
         if name == "submit_standard":
-            # 先更新次数与最后一次提交摘要，再落盘：重启后计数不丢、不多算
-            submissions += 1
-            if result.get("status") == "ready":
-                last_submission = {"status": "ready", "at": _utc_now()}
+            issue_codes = {str(issue.get("code")) for issue in result.get("issues", [])}
+            is_business_wait = result.get("status") != "ready" and bool(
+                issue_codes & BUSINESS_WAIT_CODES)
+            if is_business_wait:
+                # 真实业务待答不算失败提交，并写入 waiting 标记供扫描门控识别
+                last_submission = {"status": "waiting", "at": _utc_now()}
             else:
-                last_submission = {"status": "failed", **_failure_summary(result),
-                                   "at": _utc_now()}
+                # 先更新次数与最后一次提交摘要，再落盘：重启后计数不丢、不多算
+                submissions += 1
+                if result.get("status") == "ready":
+                    last_submission = {"status": "ready", "at": _utc_now()}
+                else:
+                    last_submission = {"status": "failed", **_failure_summary(result),
+                                       "at": _utc_now()}
         messages.append(dict(role="tool", tool_call_id=call["id"],
                              content=json.dumps(result, ensure_ascii=False, default=str)))
-        persist()
+        if name == "submit_standard" and last_submission and last_submission.get("status") == "waiting":
+            kind = ("invoice_difference" if "INVOICE_DIFFERENCE" in issue_codes
+                    else "business_question")
+            persist(waiting={"kind": kind})
+        else:
+            persist()
         if name == "submit_standard":
             if result.get("status") == "ready":
                 return result
-            issue_codes = {str(issue.get("code")) for issue in result.get("issues", [])}
-            if issue_codes & BUSINESS_WAIT_CODES:
-                # 真实业务待答（差额/问答）优先挂起，不计入失败定格
+            if last_submission and last_submission.get("status") == "waiting":
                 return {"status": "waiting_input", **result}
             if submissions >= max_submissions:
                 return _limit_blocked(submissions, last_submission)
         return None
 
-    def stalled_reason(reason):
+    def stalled_error(reason):
         if last_submission and last_submission.get("status") == "failed":
             last_msg = last_submission.get("message") or ""
             if last_msg and last_msg not in reason:
-                return f"{reason}\n\n最后一次核验失败：{last_msg}"
-        return reason
+                reason = f"{reason}\n\n最后一次核验失败：{last_msg}"
+            return AgentStalled(reason, field=last_submission.get("field"),
+                                source=last_submission.get("source"))
+        return AgentStalled(reason)
 
     # 恢复点：找到最近一批含工具调用的助手消息（挂起时 messages[-1] 可能是
     # 同批前一个已完成的 tool 结果），把该批结果未落盘的调用按原 ID 依次补齐——
@@ -232,10 +249,11 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
             if content:
                 # 模型主动收手（如问答通道死循环给不出所需数据）：同轮数耗尽，
                 # 定格而非当临时错误重试，并附上最后一次核验失败原因
-                raise AgentStalled(stalled_reason(content))
-            raise ValueError("模型未提交标准件")
+                raise stalled_error(content)
+            # 无工具调用的空回复不是网络故障：直接定格，避免无效技术重试
+            raise stalled_error("模型未调用工具即结束（空回复）")
         for call in calls:
             outcome = execute(call)
             if outcome is not None:
                 return outcome
-    raise AgentStalled(stalled_reason("模型调用轮数已达上限"))
+    raise stalled_error("模型调用轮数已达上限")

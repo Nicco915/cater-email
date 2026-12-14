@@ -82,6 +82,65 @@ list_files 会标注每个 Sheet 的 state。存在同名或近名发票页（�
 """
 
 
+def _parse_business_answer(answer):
+    """Normalize one business answer into the facts dict used by the kernel."""
+    dest_match = re.search(r"(?:^|；)\s*destination\s*=\s*([^；]+)", answer, flags=re.I)
+    candidate = (dest_match.group(1) if dest_match else answer).strip()
+    candidate = re.sub(r"^\s*更正\s*[:：]?\s*", "", candidate)
+    candidate = re.sub(r"^[\s:：,，;；]+", "", candidate)
+    candidate = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:为|是|[:：])\s*",
+                       "", candidate, flags=re.I)
+    from cater.core.references import CountryIndex
+    countries = CountryIndex()
+    code, _, name = candidate.partition(" ")
+    code = code.upper() if (len(code) == 3 and code.isascii()
+                            and code.isalpha()) else None
+    if code is None:
+        embedded = re.search(r"(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])", candidate)
+        if embedded and countries.resolve(embedded.group(1).upper()):
+            code = embedded.group(1).upper()
+    resolved = countries.resolve(code) if code else countries.resolve(candidate)
+    if resolved:
+        return {"alpha3": resolved, "name": countries.name_of(resolved) or candidate}
+    return {"name": candidate}
+
+
+def _journal_answered_entries(journal_path):
+    """Answered journal entries with no pending correction, in original order."""
+    from .feishu import effective_answer
+
+    path = Path(journal_path)
+    if not path.exists():
+        return []
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if any(entry.get("correction_pending") for entry in state.get("entries", [])):
+        return []
+    answered = []
+    for entry in state.get("entries", []):
+        effective = effective_answer(entry)
+        if effective and effective.get("answer"):
+            answered.append((entry, effective))
+    return answered
+
+
+def _seed_answers_from_journal(journal_path):
+    """Rebuild confirmed answer facts when starting a fresh conversation."""
+    seeded = {}
+    for _, effective in _journal_answered_entries(journal_path):
+        raw = effective["answer"].strip()
+        if raw == "确认" and "destination=" not in raw.lower():
+            # 单独的「确认」是对弱候选的确认，由弱候选包装器展开为标准国名
+            continue
+        key = str(len(seeded) + 1)
+        seeded[key] = _parse_business_answer(raw)
+        if effective.get("fields"):
+            seeded[key]["fields"] = dict(effective["fields"])
+    return seeded
+
+
 def run_scanned_ticket(directory, work, *, source):
     """Honor operator flags and the task lock around one scanned ticket.
 
@@ -132,8 +191,11 @@ def run_scanned_ticket(directory, work, *, source):
             result = {"status": "blocked", "artifacts": [], "issues": [issue]}
         except AgentStalled as stalled:
             # 模型轮数耗尽：再跑只会重复同一循环，定格等同核验拒绝
-            result = {"status": "blocked", "artifacts": [],
-                      "issues": [{"code": "AGENT_STALLED", "message": str(stalled)}]}
+            issue = {"code": "AGENT_STALLED", "message": str(stalled)}
+            for attr in ("field", "source"):
+                if getattr(stalled, attr, None) is not None:
+                    issue[attr] = getattr(stalled, attr)
+            result = {"status": "blocked", "artifacts": [], "issues": [issue]}
         except Exception as exc:  # noqa: BLE001 — 临时错误：退避重试，耗尽定格需人工
             result = lite_wakeup.note_failure(directory, f"{type(exc).__name__}: {exc}")
         finally:
@@ -233,7 +295,8 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         # 未交付前收到明确更正：旧答复与更正记录都保留在票内 journal，
         # 旧对话失效，按更正后的有效答复重新读取并核验
         (output / "agent-state.json").unlink(missing_ok=True)
-    books, tables, answers = {}, {}, {}
+    books, tables, answers = {}, {}, _seed_answers_from_journal(
+        output / "feishu-answers.json")
     with ExitStack() as stack:
         def add_workbook(name, content):
             if name in books:
@@ -299,40 +362,29 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
         def ask_business(question, field=None, fields=None):
-            try:
-                answer = _call_ask(ask, question, field=field, fields=fields).strip()
-            except AwaitingAnswer as waiting:
-                # 挂起在待答的工具调用上：状态落盘后本轮不再消耗模型调用，
-                # 答复落盘重进时从同一个 ask_business 调用接续
-                raise ConversationSuspended(
-                    "AWAITING_ANSWER", str(waiting),
-                    {"kind": "business_question", "question_id": waiting.question_id}
-                ) from waiting
+            # 已确认的目的国/发票号且无待处理更正时直接复用，避免重跑后重复发群问题
+            prior = None
+            if not fields and field in ("destination", "invoice_no"):
+                for entry, effective in reversed(_journal_answered_entries(
+                        output / "feishu-answers.json")):
+                    if entry.get("field") in (None, field):
+                        prior = effective["answer"]
+                        break
+            if prior is not None:
+                answer = prior.strip()
+            else:
+                try:
+                    answer = _call_ask(ask, question, field=field, fields=fields).strip()
+                except AwaitingAnswer as waiting:
+                    # 挂起在待答的工具调用上：状态落盘后本轮不再消耗模型调用，
+                    # 答复落盘重进时从同一个 ask_business 调用接续
+                    raise ConversationSuspended(
+                        "AWAITING_ANSWER", str(waiting),
+                        {"kind": "business_question", "question_id": waiting.question_id}
+                    ) from waiting
             key = str(len(answers) + 1)
             # 多字段合并答复中若含目的国字段，提取该字段作为本票目的国
-            dest_match = re.search(r"(?:^|；)\s*destination\s*=\s*([^；]+)",
-                                   answer, flags=re.I)
-            candidate = (dest_match.group(1) if dest_match else answer).strip()
-            # 更正等自由文本可能带前导冒号或「目的国为」标签，先清理再映射国家
-            candidate = re.sub(r"^\s*更正\s*[:：]?\s*", "", candidate)
-            candidate = re.sub(r"^[\s:：,，;；]+", "", candidate)
-            candidate = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:为|是|[:：])\s*",
-                               "", candidate, flags=re.I)
-            from cater.core.references import CountryIndex
-            countries = CountryIndex()
-            code, _, name = candidate.partition(" ")
-            code = code.upper() if (len(code) == 3 and code.isascii()
-                                    and code.isalpha()) else None
-            if code is None:
-                embedded = re.search(r"(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])", candidate)
-                if embedded and countries.resolve(embedded.group(1).upper()):
-                    code = embedded.group(1).upper()
-            resolved = countries.resolve(code) if code else countries.resolve(candidate)
-            if resolved:
-                answers[key] = {"alpha3": resolved,
-                                "name": countries.name_of(resolved) or candidate}
-            else:
-                answers[key] = {"name": candidate}
+            answers[key] = _parse_business_answer(answer)
             if fields:
                 answers[key]["fields"] = dict(
                     item.split("=", 1) for item in answer.split("；") if "=" in item)

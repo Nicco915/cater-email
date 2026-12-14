@@ -256,10 +256,10 @@ def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation
 
     Ordinary restore keeps the persisted conversation and its submission
     count. ``reset_conversation=True`` is an explicit post-fix rerun: it moves
-    the old loop state and audit log aside (``agent-state.previous.json`` /
-    ``conversation.previous.json``) so the next scan starts a fresh
-    conversation with zero submissions, while keeping confirmed business
-    answers in ``feishu-answers.json`` untouched.
+    the old loop state and audit log into a fresh per-reset directory
+    (``output/history/<utc-timestamp>/``) so every rerun stays traceable, and
+    the next scan starts a fresh conversation with zero submissions while
+    keeping confirmed business answers in ``feishu-answers.json`` untouched.
     """
     group_dir = target_dir(root, task_name)
     with task_lock(root, task_name):
@@ -273,14 +273,23 @@ def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation
             _supersede_unresolved_questions(directory)
         if reset_conversation:
             output = directory / "output"
-            for name in ("agent-state.json", "conversation.json"):
-                current = output / name
-                if current.exists():
-                    previous = output / name.replace(".json", ".previous.json")
-                    previous.unlink(missing_ok=True)  # Windows rename 不覆盖已有目标
-                    current.rename(previous)
-            events.record(group_dir, "ticket_conversation_reset",
-                          subtask=subtask_name, reason=reason)
+            if any((output / name).exists()
+                   for name in ("agent-state.json", "conversation.json")):
+                history = output / "history"
+                stamp = events.utc_now().replace(":", "").replace("+00:00", "Z")
+                target = history / stamp
+                counter = 1
+                while target.exists():
+                    counter += 1
+                    target = history / f"{stamp}-{counter}"
+                target.mkdir(parents=True)
+                for name in ("agent-state.json", "conversation.json"):
+                    current = output / name
+                    if current.exists():
+                        current.rename(target / name)
+                events.record(group_dir, "ticket_conversation_reset",
+                              subtask=subtask_name, reason=reason,
+                              history=str(target.relative_to(directory)))
         (directory / "blocked.json").unlink(missing_ok=True)  # 恢复后重新核验
         (directory / "retry.json").unlink(missing_ok=True)  # 退避计数一并清零
         (directory / _PROCESSING).unlink(missing_ok=True)  # 崩溃遗留的显示标记一并清掉
