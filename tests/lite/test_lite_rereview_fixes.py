@@ -184,7 +184,7 @@ def test_unarchive_index_failure_is_idempotently_recoverable(tmp_path, monkeypat
 
     monkeypatch.setattr(archive, "_remove_from_index", real_remove)
     settled = archive.resume_interrupted(root)  # 重启/下轮扫描自动补完
-    assert ("om_idx1", "unarchive_index_settled") in settled
+    assert ("om_idx1", "unarchived") in settled
     assert archive.find(root, task="om_idx1") == []
     assert active.is_dir()
 
@@ -241,3 +241,183 @@ def test_concurrent_archive_and_unarchive_keep_index_consistent(tmp_path):
         assert f"om_cc{i}" in indexed
         assert archive.find(root, task=f"om_cc{i}")
     assert indexed <= recent_tasks
+
+
+def test_model_path_ignores_stale_journal_when_current_destination_is_fra(tmp_path):
+    """复审 1：模型路径下本轮资料明确 FRA，ask_business 返回本轮 FRA；直接引用旧 TGO 编号会被拦截。"""
+    from cater.lite.standard import StandardRejected
+
+    src = make_parts_workbook(tmp_path / "model.xlsx")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "feishu-answers.json").write_text(json.dumps({"entries": [{
+        "question_id": "QOLD", "question": "目的国？", "field": "destination",
+        "context": "old.xlsx", "answer": {"answer": "TGO 多哥", "consumed": True}}]}),
+        encoding="utf-8")
+    doc_fra = parts_doc(src)
+    doc_fra["destination_answer"] = "2"  # 本轮确认后返回的编号
+    stale_doc = parts_doc(src)  # 仍引用旧编号 1 (TGO)
+
+    # 1) 模型跳过 ask_business 直接引用旧编号 1：被确定性拒绝，不出表
+    stale_out = tmp_path / "out_stale"
+    stale_out.mkdir()
+    (stale_out / "feishu-answers.json").write_bytes((out / "feishu-answers.json").read_bytes())
+    stale_script = iter([
+        {"role": "assistant", "tool_calls": [{
+            "id": "s0", "type": "function",
+            "function": {"name": "submit_standard", "arguments": json.dumps({"document": stale_doc})}}]},
+        {"role": "assistant", "content": "停止"},
+    ])
+    from cater.lite.agent import AgentStalled
+    with pytest.raises(AgentStalled, match="与本轮资料目的国 FRA 不一致"):
+        run_local([src], stale_out, lambda m, t: next(stale_script),
+                  ask=lambda _: "FRA 法国", destination={"alpha3": "FRA", "name": "法国"})
+    assert not list(stale_out.glob("*.xlsx"))
+
+    # 2) 正常模型路径：ask_business 走本轮 FRA 处理函数，返回编号 2，出表 FRA
+    script = iter([
+        {"role": "assistant", "tool_calls": [{
+            "id": "a1", "type": "function",
+            "function": {"name": "ask_business", "arguments": json.dumps(
+                {"question": "目的国？", "field": "destination"})}}]},
+        {"role": "assistant", "tool_calls": [{
+            "id": "s1", "type": "function",
+            "function": {"name": "submit_standard", "arguments": json.dumps({"document": doc_fra})}}]},
+    ])
+    result = run_local([src], out, lambda m, t: next(script),
+                       ask=lambda _: "FRA 法国", destination={"alpha3": "FRA", "name": "法国"})
+    assert result["status"] == "ready"
+    wb = openpyxl.load_workbook(out / "出口台账表体.xlsx", data_only=True)
+    assert wb.active["N6"].value == "FRA"
+
+
+def test_latest_ambiguous_answer_stops_backward_search_and_invoice_no_not_reused(tmp_path):
+    """复审 2：历史依次答过 TGO、刚果时，模型追问返回最新一条并触发新澄清，不回退到 TGO。"""
+    class FakeGroup:
+        chat_id = "oc_test"
+
+        def __init__(self):
+            self.sent = []
+            self.replies = []
+
+        def send(self, kind, content, *, request_id=None):
+            self.sent.append(content["text"])
+            return f"om_q{len(self.sent)}"
+
+        def history(self, start_time):
+            return iter(self.replies)
+
+    src = make_parts_workbook(tmp_path / "congo2.xlsx")
+    journal = tmp_path / "om_c2/output/feishu-answers.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({"entries": [
+        {"question_id": "Q1", "question": "目的国？", "field": "destination",
+         "context": src.name, "answer": {"answer": "TGO 多哥", "consumed": True}},
+        {"question_id": "Q2", "question": "目的国？", "field": "destination",
+         "context": src.name, "answer": {"answer": "刚果", "consumed": True}},
+        {"question_id": "Q3", "question": "发票号？", "field": "invoice_no",
+         "context": src.name, "answer": {"answer": "待核实", "consumed": True}},
+    ]}), encoding="utf-8")
+    group = FakeGroup()
+    for field, question in (("destination", "请确认 COG 还是 COD？"),
+                            ("invoice_no", "请提供完整发票号。")):
+        case_journal = tmp_path / f"om_{field}/output/feishu-answers.json"
+        case_journal.parent.mkdir(parents=True)
+        case_journal.write_bytes(journal.read_bytes())
+
+        def model(messages, tools):
+            if messages[-1]["role"] == "user":
+                return {"role": "assistant", "tool_calls": [{
+                    "id": "a1", "type": "function",
+                    "function": {"name": "ask_business", "arguments": json.dumps(
+                        {"question": question, "field": field})}}]}
+            return {"role": "assistant", "content": "done"}
+
+        before = len(group.sent)
+        result = run_local([src], case_journal.parent, model,
+                           ask=ticket_ask(group, case_journal, src.name))
+        assert result["status"] == "waiting_input"
+        assert len(group.sent) == before + 1  # 均发出一条新澄清，未复用旧答复
+
+
+def _archived_ticket(root, task, ticket):
+    archived = root / "archive" / task
+    (archived / "input").mkdir(parents=True)
+    (archived / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": ticket, "artifacts": []}), encoding="utf-8")
+    archive.archive_task(root, task, {"kind": "feishu", "tickets": [ticket], "source_id": task})
+
+
+@pytest.mark.parametrize("stage", ["index", "recent", "key"])
+def test_unarchive_mid_index_failure_recovers_all_lookups(tmp_path, monkeypatch, stage):
+    """复审 3：在主索引、最近列表、独立键各阶段注入失败，重启恢复后所有查询一致。"""
+    root = tmp_path / "intake"
+    _archived_ticket(root, "om_mid1", "SYN-MID1")
+    real_write_json = archive._write_json
+    real_write_text = Path.write_text
+    real_unlink = Path.unlink
+    state = {"failed": False}
+
+    def flaky_write_text(self, data, *args, **kwargs):
+        if stage == "index" and not state["failed"] and self.name == "index.tmp":
+            state["failed"] = True
+            raise PermissionError("index write failed")
+        return real_write_text(self, data, *args, **kwargs)
+
+    def flaky_write_json(path, data):
+        if not state["failed"] and stage == "recent" and Path(path).name == "recent.json":
+            state["failed"] = True
+            raise PermissionError("recent write failed")
+        return real_write_json(path, data)
+
+    def flaky_unlink(self, *args, **kwargs):
+        if stage == "key" and not state["failed"] and self.parent.name == "task":
+            state["failed"] = True
+            raise PermissionError("key unlink failed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", flaky_write_text)
+    monkeypatch.setattr(archive, "_write_json", flaky_write_json)
+    monkeypatch.setattr(Path, "unlink", flaky_unlink)
+    with pytest.raises(PermissionError):
+        archive.unarchive(root, "om_mid1")
+    assert state["failed"]
+
+    monkeypatch.setattr(Path, "write_text", real_write_text)
+    monkeypatch.setattr(archive, "_write_json", real_write_json)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    archive.resume_interrupted(root)
+    assert archive.find(root, task="om_mid1") == []
+    assert archive.find(root, ticket="SYN-MID1") == []
+    assert archive.recent(root) == []
+    assert (root / "om_mid1").is_dir()
+    archive.resume_interrupted(root)  # 幂等
+
+
+def test_batch_delete_index_failure_retry_and_idle_resume_reads_no_full_index(tmp_path, monkeypatch):
+    """复审 4、5：归档票已删目录但索引失败后可重试收尾；无待办时 resume_interrupted 不读全量索引。"""
+    root = tmp_path / "intake"
+    _archived_ticket(root, "om_bidx", "SYN-BIDX")
+    real_remove = archive._remove_from_index
+    calls = {"n": 0}
+
+    def fail_once(root_path, entry):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError("index busy")
+        return real_remove(root_path, entry)
+
+    monkeypatch.setattr(archive, "_remove_from_index", fail_once)
+    with pytest.raises(ops.BatchDeleteError, match="文件已删、索引待清理"):
+        ops.batch_delete(root, ["om_bidx"])
+    assert not (root / "archive/om_bidx").exists()
+    assert archive.find(root, task="om_bidx")
+
+    # 人工重试同一删除（目录已不存在）也能完成索引清理
+    ops.batch_delete(root, ["om_bidx"])
+    assert archive.find(root, task="om_bidx") == []
+
+    # 无待完成记录时，空闲恢复不读取全量索引
+    monkeypatch.setattr(archive, "_read_index",
+                        lambda *_: pytest.fail("空闲恢复不应读取全量索引"))
+    assert archive.resume_interrupted(root) == []

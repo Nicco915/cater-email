@@ -319,10 +319,13 @@ def _delete_target_dir(root, task_name):
                 or task_name.endswith(".part")):
             raise OpRefused(f"非法任务名：{task_name}")
         archived = Path(root).resolve() / lite_archive.ARCHIVE_DIR / task_name
-        if not archived.is_dir() or _is_link(archived):
-            raise
-        _classify(archived, task_name)
-        return archived
+        if archived.is_dir() and not _is_link(archived):
+            _classify(archived, task_name)
+            return archived
+        marker = lite_archive._load_marker(root, task_name)
+        if marker and marker.get("op") == "delete":
+            return archived  # 上次已删目录但索引待清理：允许重试收尾
+        raise OpRefused(f"任务不存在：{task_name}")
 
 
 def batch_delete(root, task_names, *, confirm="DELETE"):
@@ -331,7 +334,8 @@ def batch_delete(root, task_names, *, confirm="DELETE"):
     Requires ``confirm == "DELETE"``. Acquires all task locks in sorted order
     and checks every task is idle before deleting anything: if any task is
     busy or invalid, the whole batch is refused without partial deletion.
-    Archive index entries are removed alongside auto-archived directories.
+    Auto-archived tasks journal their index entry before deletion; partial
+    failures distinguish locked files from pending index cleanup.
     """
     from contextlib import ExitStack
     from . import archive as lite_archive
@@ -348,17 +352,27 @@ def batch_delete(root, task_names, *, confirm="DELETE"):
                 raise OpRefused("永久删除仅限整个任务，子票不支持删除")
             stack.enter_context(task_lock(root, name))
             directory = _delete_target_dir(root, name)
-            guard_busy(directory)
+            if directory.is_dir():
+                guard_busy(directory)
             targets.append((name, directory))
         deleted, pending = [], {}
         for name, directory in targets:
-            try:
-                shutil.rmtree(directory)
-                if directory.parent.name == lite_archive.ARCHIVE_DIR:
-                    lite_archive._remove_from_index(root, name)
-                deleted.append(name)
-            except OSError as exc:
-                pending[name] = str(exc)
+            archived = directory.parent.name == lite_archive.ARCHIVE_DIR
+            entry = (lite_archive.begin_index_removal(root, name, op="delete")
+                     if archived else None)
+            if directory.is_dir():
+                try:
+                    shutil.rmtree(directory)
+                except OSError as exc:
+                    pending[name] = f"文件未删完（{exc}）"
+                    continue
+            if archived:
+                try:
+                    lite_archive.finish_index_removal(root, name, entry)
+                except OSError as exc:
+                    pending[name] = f"文件已删、索引待清理（{exc}）"
+                    continue
+            deleted.append(name)
         if pending:
             raise BatchDeleteError(deleted, pending)
     return deleted
@@ -370,21 +384,24 @@ def delete(root, task_name, *, confirm, subtask_name=None):
     Only local files are removed; no dedup marker survives, so the original
     source mail or Feishu message can stage a fresh task when scanned again.
     Requires ``confirm == "DELETE"`` for non-mail or auto-archived tasks, and
-    the task key (or ``DELETE``) for a single active mail group. The lock
-    lives outside the deleted tree (``<root>/.locks/``) and is held until the
-    removal finishes, so concurrent operations are excluded without keeping an
-    open handle inside the directory being removed.
+    the task key (or ``DELETE``) for a single active mail group. Auto-archived
+    tasks journal their index entry first so a failed index cleanup can be
+    retried or settled by ``resume_interrupted``.
     """
     if subtask_name:
         raise OpRefused("永久删除仅限整个任务，子票不支持删除")
     group_dir = _delete_target_dir(root, task_name)
     with task_lock(root, task_name):
-        guard_busy(group_dir)
+        if group_dir.is_dir():
+            guard_busy(group_dir)
         key = _read_json(group_dir / "group.json", {}).get("key") or task_name
         if confirm not in (key, "DELETE"):
             raise OpRefused("永久删除需要二次确认：请输入任务键或 DELETE")
         from . import archive as lite_archive
         archived = group_dir.parent.name == lite_archive.ARCHIVE_DIR
-        shutil.rmtree(group_dir)
+        entry = (lite_archive.begin_index_removal(root, task_name, op="delete")
+                 if archived else None)
+        if group_dir.is_dir():
+            shutil.rmtree(group_dir)
         if archived:
-            lite_archive._remove_from_index(root, task_name)
+            lite_archive.finish_index_removal(root, task_name, entry)

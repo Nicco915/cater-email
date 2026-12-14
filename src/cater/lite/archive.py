@@ -235,25 +235,55 @@ def archive_locked(root, task_name, summary):
     return _archive_locked(Path(root), task_name, summary)
 
 
+def _marker_path(root, task_name):
+    return Path(root) / ARCHIVE_DIR / INFLIGHT_DIR / f"{task_name}.json"
+
+
+def _load_marker(root, task_name):
+    path = _marker_path(root, task_name)
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def begin_index_removal(root, task_name, *, op):
+    """Persist the index entry BEFORE moving/deleting an archived directory.
+
+    Caller must hold ``ops.task_lock(root, task_name)``. Returns the saved
+    entry so index cleanup can finish even if the main index row was already
+    removed by an interrupted earlier attempt.
+    """
+    existing = _load_marker(root, task_name)
+    if existing and existing.get("entry"):
+        return existing["entry"]
+    found = find(root, task=task_name)
+    entry = found[0] if found else {"task": task_name, "kind": None,
+                                    "tickets": [], "source_id": None}
+    marker = {"op": op, "task": task_name, "entry": entry, "created_at": _utc_now()}
+    _write_json(_marker_path(root, task_name), marker)
+    return entry
+
+
+def finish_index_removal(root, task_name, entry):
+    """Clean all index structures from the saved entry, then clear the marker."""
+    _remove_from_index(root, entry)
+    _marker_path(root, task_name).unlink(missing_ok=True)
+
+
 def resume_interrupted(root):
-    """Roll forward interrupted archive moves and stale unarchive index entries."""
+    """Roll forward pending archive/unarchive/delete markers only.
+
+    Reads ``archive/_inflight/*.json`` without scanning the full archive
+    index when there is nothing pending.
+    """
     root = Path(root)
-    resumed = []
-    # 取消归档移动已完成但清索引失败的收尾：活跃区已有手动归档票，索引仍留旧条目
-    for entry in list(find(root)):
-        task_name = entry.get("task")
-        active = root / task_name
-        if (task_name and active.is_dir() and ops.is_archived(active)
-                and not (root / ARCHIVE_DIR / task_name).exists()):
-            try:
-                with ops.task_lock(root, task_name):
-                    _remove_from_index(root, task_name)
-                resumed.append((task_name, "unarchive_index_settled"))
-            except ops.OpRefused:
-                resumed.append((task_name, "conflict"))
     inflight = root / ARCHIVE_DIR / INFLIGHT_DIR
     if not inflight.is_dir():
-        return resumed
+        return []
+    resumed = []
     for marker_path in sorted(inflight.glob("*.json")):
         try:
             marker = json.loads(marker_path.read_text(encoding="utf-8"))
@@ -262,73 +292,102 @@ def resume_interrupted(root):
         task_name = marker.get("task")
         if not task_name:
             continue
+        op = marker.get("op", "archive")
         try:
             with ops.task_lock(root, task_name):
-                _archive_locked(root, task_name, marker)
-            resumed.append((task_name, "archived"))
+                if op == "archive":
+                    _archive_locked(root, task_name, marker)
+                    resumed.append((task_name, "archived"))
+                elif op == "unarchive":
+                    _unarchive_locked(root, task_name, marker)
+                    resumed.append((task_name, "unarchived"))
+                elif op == "delete":
+                    target = root / ARCHIVE_DIR / task_name
+                    if target.is_dir():
+                        import shutil
+                        shutil.rmtree(target)
+                    finish_index_removal(root, task_name, marker["entry"])
+                    resumed.append((task_name, "deleted"))
         except ops.OpRefused:
             resumed.append((task_name, "conflict"))  # 保留标记，人工核对
     return resumed
 
 
-def _remove_from_index(root, task_name):
-    """Remove one task from index.jsonl, recent.json and keys/; return removed entry."""
+def _remove_from_index(root, entry):
+    """Remove a saved index entry from index.jsonl, recent.json and keys/.
+
+    Key files are only unlinked when they still belong to this task, so a
+    newer ticket reusing a source/ticket id is never unindexed.
+    """
+    task_name = entry["task"]
     with _index_lock(root):
         root = Path(root)
         entries = _read_index(root)
-        removed = next((entry for entry in entries if entry.get("task") == task_name), None)
-        kept = [entry for entry in entries if entry.get("task") != task_name]
+        kept = [item for item in entries if item.get("task") != task_name]
         index_path = root / ARCHIVE_DIR / INDEX_FILE
-        if removed is not None or index_path.exists():
+        if len(kept) != len(entries) or index_path.exists():
             temporary = index_path.with_suffix(".tmp")
             temporary.write_text(
-                "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in kept),
+                "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in kept),
                 encoding="utf-8")
             temporary.replace(index_path)
         recent_path = root / ARCHIVE_DIR / RECENT_FILE
         if recent_path.is_file():
             _write_json(recent_path, [item for item in _recent_unlocked(root)
                                       if item.get("task") != task_name])
-        if removed is not None:
-            pairs = [("task", removed["task"])]
-            if removed.get("source_id"):
-                pairs.append(("source", removed["source_id"]))
-            pairs.extend(("ticket", ticket) for ticket in removed.get("tickets") or [])
-            for kind, value in pairs:
+        pairs = [("task", task_name)]
+        if entry.get("source_id"):
+            pairs.append(("source", entry["source_id"]))
+        pairs.extend(("ticket", ticket) for ticket in entry.get("tickets") or [])
+        for kind, value in pairs:
+            key_entry = _read_key(root, kind, value)
+            if key_entry is not None and key_entry.get("task") == task_name:
                 _key_path(root, kind, value).unlink(missing_ok=True)
-        return removed
+
+
+def _unarchive_locked(root, task_name, marker):
+    from . import events
+
+    root = Path(root)
+    source = root / ARCHIVE_DIR / task_name
+    target = root / task_name
+    if source.exists():
+        if target.exists():
+            raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
+        _write_json(source / ops.ARCHIVED, {"by": "ops",
+                                            "reason": marker.get("reason") or "取消自动归档",
+                                            "at": _utc_now()})
+        source.rename(target)
+    if not target.is_dir() or not ops.is_archived(target):
+        raise ops.OpRefused(f"取消归档目标状态异常：{task_name}，待人工核对")
+    finish_index_removal(root, task_name, marker["entry"])
+    events.record(target, "task_unarchived",
+                  from_location=f"{ARCHIVE_DIR}/{task_name}")
+    return target
 
 
 def unarchive(root, task_name, *, reason="取消自动归档"):
     """Move an auto-archived task back to the active area as manually archived.
 
-    Keeps ``done.json`` and delivery receipts intact (never resends), writes
-    the manual ``archived.json`` flag so the next scan does not immediately
-    auto-archive it again, and removes the archive index entry. If an earlier
-    attempt moved the directory but failed to clean the index, a retry (or
-    ``resume_interrupted``) finishes the index cleanup idempotently.
+    Journals a pending ``unarchive`` record (including the index entry)
+    before moving anything, so a failure in any index stage is completed by
+    a retry or by ``resume_interrupted``.
     """
-    from . import events
-
     root = Path(root)
     with ops.task_lock(root, task_name):
-        source = root / ARCHIVE_DIR / task_name
-        target = root / task_name
-        if target.exists():
-            if (ops.is_archived(target) and not source.exists()
-                    and find(root, task=task_name)):
-                _remove_from_index(root, task_name)  # 补完上次失败的索引清理
-                return target
-            raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
-        if not source.is_dir() or source.is_symlink() or _is_archive_conflict(source):
-            raise ops.OpRefused(f"未找到已归档任务：{task_name}")
-        _write_json(source / ops.ARCHIVED, {"by": "ops", "reason": reason,
-                                            "at": _utc_now()})
-        source.rename(target)
-        _remove_from_index(root, task_name)
-        events.record(target, "task_unarchived",
-                      from_location=f"{ARCHIVE_DIR}/{task_name}", reason=reason)
-        return target
+        marker = _load_marker(root, task_name)
+        if marker is None:
+            if (root / task_name).exists():
+                raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
+            if not (root / ARCHIVE_DIR / task_name).is_dir():
+                raise ops.OpRefused(f"未找到已归档任务：{task_name}")
+            entry = begin_index_removal(root, task_name, op="unarchive")
+            marker = {"op": "unarchive", "task": task_name, "entry": entry,
+                      "reason": reason}
+            _write_json(_marker_path(root, task_name), marker)
+        elif marker.get("op") != "unarchive":
+            raise ops.OpRefused(f"该任务存在未完成的 {marker.get('op')} 操作，请先恢复收尾")
+        return _unarchive_locked(root, task_name, marker)
 
 
 def _is_archive_conflict(source):
