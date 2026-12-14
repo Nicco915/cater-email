@@ -358,20 +358,20 @@ def batch_delete(root, task_names, *, confirm="DELETE"):
         deleted, pending = [], {}
         for name, directory in targets:
             archived = directory.parent.name == lite_archive.ARCHIVE_DIR
-            entry = (lite_archive.begin_index_removal(root, name, op="delete")
-                     if archived else None)
-            if directory.is_dir():
-                try:
+            try:
+                if archived:
+                    entry = lite_archive.begin_index_removal(root, name, op="delete")
+                    lite_archive._delete_locked(root, name, {
+                        "op": "delete", "task": name, "entry": entry,
+                        "identity": lite_archive._task_identity(directory)})
+                elif directory.is_dir():
                     shutil.rmtree(directory)
-                except OSError as exc:
-                    pending[name] = f"文件未删完（{exc}）"
-                    continue
-            if archived:
-                try:
-                    lite_archive.finish_index_removal(root, name, entry)
-                except OSError as exc:
+            except OSError as exc:
+                if archived and not directory.is_dir():
                     pending[name] = f"文件已删、索引待清理（{exc}）"
-                    continue
+                else:
+                    pending[name] = f"文件未删完（{exc}）"
+                continue
             deleted.append(name)
         if pending:
             raise BatchDeleteError(deleted, pending)
@@ -398,10 +398,10 @@ def delete(root, task_name, *, confirm, subtask_name=None):
         if confirm not in (key, "DELETE"):
             raise OpRefused("永久删除需要二次确认：请输入任务键或 DELETE")
         from . import archive as lite_archive
-        archived = group_dir.parent.name == lite_archive.ARCHIVE_DIR
-        entry = (lite_archive.begin_index_removal(root, task_name, op="delete")
-                 if archived else None)
-        if group_dir.is_dir():
+        if group_dir.parent.name == lite_archive.ARCHIVE_DIR:
+            entry = lite_archive.begin_index_removal(root, task_name, op="delete")
+            lite_archive._delete_locked(root, task_name, {
+                "op": "delete", "task": task_name, "entry": entry,
+                "identity": lite_archive._task_identity(group_dir)})
+        elif group_dir.is_dir():
             shutil.rmtree(group_dir)
-        if archived:
-            lite_archive.finish_index_removal(root, task_name, entry)

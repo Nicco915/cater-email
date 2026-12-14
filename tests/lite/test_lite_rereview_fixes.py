@@ -269,7 +269,7 @@ def test_model_path_ignores_stale_journal_when_current_destination_is_fra(tmp_pa
         {"role": "assistant", "content": "停止"},
     ])
     from cater.lite.agent import AgentStalled
-    with pytest.raises(AgentStalled, match="与本轮资料目的国 FRA 不一致"):
+    with pytest.raises(AgentStalled, match="与当前有效目的国 FRA 不一致"):
         run_local([src], stale_out, lambda m, t: next(stale_script),
                   ask=lambda _: "FRA 法国", destination={"alpha3": "FRA", "name": "法国"})
     assert not list(stale_out.glob("*.xlsx"))
@@ -421,3 +421,134 @@ def test_batch_delete_index_failure_retry_and_idle_resume_reads_no_full_index(tm
     monkeypatch.setattr(archive, "_read_index",
                         lambda *_: pytest.fail("空闲恢复不应读取全量索引"))
     assert archive.resume_interrupted(root) == []
+
+
+def test_submit_without_source_country_uses_latest_answer_and_requires_weak_confirm(tmp_path):
+    """复审 1a/1b：无原件国家时拒绝旧 TGO 用最新 COD；弱候选 FRA 未确认时拒绝直接提交。"""
+    from cater.lite.agent import AgentStalled
+
+    # (a) 历史依次 TGO -> COD，无明确原件国家：直接引用旧编号 1 被拒，改用 2 (COD) 交付
+    src_a = make_parts_workbook(tmp_path / "a.xlsx")
+    out_a = tmp_path / "oa"
+    out_a.mkdir()
+    (out_a / "feishu-answers.json").write_text(json.dumps({"entries": [
+        {"question_id": "Q1", "question": "目的国？", "field": "destination",
+         "context": src_a.name, "answer": {"answer": "TGO 多哥", "consumed": True}},
+        {"question_id": "Q2", "question": "目的国？", "field": "destination",
+         "context": src_a.name, "answer": {"answer": "COD 刚果（金）", "consumed": True}},
+    ]}), encoding="utf-8")
+    stale = parts_doc(src_a)
+    stale_script = iter([
+        {"role": "assistant", "tool_calls": [{
+            "id": "s0", "type": "function",
+            "function": {"name": "submit_standard", "arguments": json.dumps({"document": stale})}}]},
+        {"role": "assistant", "content": "stop"},
+    ])
+    with pytest.raises(AgentStalled, match="与当前有效目的国 COD 不一致"):
+        run_local([src_a], out_a, lambda m, t: next(stale_script), ask=lambda _: "COD 刚果（金）")
+    assert not list(out_a.glob("*.xlsx"))
+
+    # (b) 弱候选 FRA 未确认：直接引用旧 TGO 编号被拒，先确认后交付 FRA
+    src_b = make_parts_workbook(tmp_path / "b.xlsx")
+    out_b = tmp_path / "ob"
+    out_b.mkdir()
+    (out_b / "feishu-answers.json").write_bytes((out_a / "feishu-answers.json").read_bytes())
+    weak_script = iter([
+        {"role": "assistant", "tool_calls": [{
+            "id": "s0", "type": "function",
+            "function": {"name": "submit_standard", "arguments": json.dumps({"document": stale})}}]},
+        {"role": "assistant", "content": "stop"},
+    ])
+    with pytest.raises(AgentStalled, match="尚待业务确认"):
+        run_local([src_b], out_b, lambda m, t: next(weak_script), ask=lambda _: "FRA 法国",
+                  destination={"alpha3": "FRA", "name": "法国", "confirmation_needed": True})
+    assert not list(out_b.glob("*.xlsx"))
+
+
+def test_resume_delete_toctou_preserves_same_name_new_ticket(tmp_path, monkeypatch):
+    """复审 2：恢复读标记与取锁之间旧票已删且同名新票入档，锁内重读保护新票不被误删。"""
+    root = tmp_path / "intake"
+    _archived_ticket(root, "om_toctou", "SYN-OLD")
+    ops.batch_delete(root, ["om_toctou"])  # 正常删除后，模拟恢复线程已缓存旧标记
+    stale_marker = {"op": "delete", "task": "om_toctou",
+                    "entry": {"task": "om_toctou", "source_id": "om_toctou", "tickets": ["SYN-OLD"]},
+                    "identity": "ticket:SYN-OLD"}
+    archive._write_json(root / "archive/_inflight/om_toctou.json", stale_marker)
+
+    real_lock = ops.task_lock
+    injected = {"done": False}
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def racing_lock(root_path, task_name, *, blocking=False):
+        if task_name == "om_toctou" and not injected["done"]:
+            injected["done"] = True
+            # 另一调用已完成旧票删除并清理标记，随后同名新票正常入档
+            (root / "archive/_inflight/om_toctou.json").unlink(missing_ok=True)
+            _archived_ticket(root, "om_toctou", "SYN-NEW")
+        with real_lock(root_path, task_name, blocking=blocking):
+            yield
+
+    monkeypatch.setattr(ops, "task_lock", racing_lock)
+    archive.resume_interrupted(root)
+    new_dir = root / "archive/om_toctou"
+    assert new_dir.is_dir()
+    assert json.loads((new_dir / "done.json").read_text(encoding="utf-8"))["business_identity"] == "SYN-NEW"
+    assert archive.find(root, ticket="SYN-NEW")
+
+
+def test_persistent_lock_on_one_item_does_not_block_other_items(tmp_path, monkeypatch):
+    """复审 3：A 票持续文件占用跨两轮恢复均不中断循环，B 票正常收尾，释放后 A 自动完成。"""
+    root = tmp_path / "intake"
+    _archived_ticket(root, "om_err_a", "SYN-EA")
+    _archived_ticket(root, "om_err_b", "SYN-EB")
+    archive.begin_index_removal(root, "om_err_a", op="delete")
+    archive.begin_index_removal(root, "om_err_b", op="delete")
+    real_rmtree = archive.shutil.rmtree if hasattr(archive, "shutil") else __import__("shutil").rmtree
+    import shutil
+
+    def locked_a(path, *args, **kwargs):
+        if Path(path).name == "om_err_a":
+            raise PermissionError("held by another process")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", locked_a)
+    first_result = None
+    for _ in range(2):
+        result = dict(archive.resume_interrupted(root))
+        if first_result is None:
+            first_result = result
+        assert result.get("om_err_a", "").startswith("retry_later")
+    assert first_result.get("om_err_b") == "deleted"
+    assert (root / "archive/om_err_a").is_dir()
+    assert not (root / "archive/om_err_b").exists()
+
+    monkeypatch.setattr(shutil, "rmtree", real_rmtree)
+    assert dict(archive.resume_interrupted(root)).get("om_err_a") == "deleted"
+    assert not (root / "archive/om_err_a").exists()
+
+
+def test_source_key_read_failure_keeps_pending_marker(tmp_path, monkeypatch):
+    """复审 4：清理时读取来源键抛 PermissionError，待办保留；恢复后任务/来源/票号键均清理干净。"""
+    root = tmp_path / "intake"
+    _archived_ticket(root, "om_keyread", "SYN-KR")
+    real_read_text = Path.read_text
+    failed = {"done": False}
+
+    def flaky_read(self, *args, **kwargs):
+        if not failed["done"] and self.parent.name == "source":
+            failed["done"] = True
+            raise PermissionError("source key locked")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read)
+    with pytest.raises(PermissionError):
+        archive.unarchive(root, "om_keyread")
+    assert (root / "archive/_inflight/om_keyread.json").exists()
+
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    archive.resume_interrupted(root)
+    assert archive.find(root, task="om_keyread") == []
+    assert archive.find(root, source_id="om_keyread") == []
+    assert archive.find(root, ticket="SYN-KR") == []

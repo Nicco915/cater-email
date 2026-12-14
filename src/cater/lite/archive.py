@@ -87,6 +87,20 @@ def _read_key(root, kind, value):
     return record.get("entry")
 
 
+def _key_owner_for_cleanup(root, kind, value):
+    """Strict ownership lookup for index cleanup: raises OSError on read failure."""
+    path = _key_path(root, kind, value)
+    if not path.is_file():
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    if record.get("key") != str(value):
+        return None
+    return (record.get("entry") or {}).get("task")
+
+
 def _matches(entry, *, task, ticket, source_id):
     if task and entry.get("task") != task:
         return False
@@ -249,6 +263,27 @@ def _load_marker(root, task_name):
         return None
 
 
+def _task_identity(directory):
+    """Stable identity of an archived directory for safe delete verification."""
+    directory = Path(directory)
+    done = directory / "done.json"
+    if done.is_file():
+        try:
+            identity = json.loads(done.read_text(encoding="utf-8")).get("business_identity")
+            if identity:
+                return f"ticket:{identity}"
+        except (OSError, json.JSONDecodeError):
+            pass
+    group = directory / "group.json"
+    if group.is_file():
+        try:
+            data = json.loads(group.read_text(encoding="utf-8"))
+            return f"mail:{data.get('message_id') or data.get('key')}"
+        except (OSError, json.JSONDecodeError):
+            pass
+    return None
+
+
 def begin_index_removal(root, task_name, *, op):
     """Persist the index entry BEFORE moving/deleting an archived directory.
 
@@ -262,7 +297,9 @@ def begin_index_removal(root, task_name, *, op):
     found = find(root, task=task_name)
     entry = found[0] if found else {"task": task_name, "kind": None,
                                     "tickets": [], "source_id": None}
-    marker = {"op": op, "task": task_name, "entry": entry, "created_at": _utc_now()}
+    marker = {"op": op, "task": task_name, "entry": entry,
+              "identity": _task_identity(Path(root) / ARCHIVE_DIR / task_name),
+              "created_at": _utc_now()}
     _write_json(_marker_path(root, task_name), marker)
     return entry
 
@@ -273,11 +310,27 @@ def finish_index_removal(root, task_name, entry):
     _marker_path(root, task_name).unlink(missing_ok=True)
 
 
+def _delete_locked(root, task_name, marker):
+    """Delete an archived directory only when its identity matches the marker."""
+    import shutil
+
+    target = Path(root) / ARCHIVE_DIR / task_name
+    if target.is_dir():
+        expected = marker.get("identity")
+        current = _task_identity(target)
+        if expected and current and expected != current:
+            raise ops.OpRefused(f"同名新任务已入档（{current}），保留现场不删除")
+        shutil.rmtree(target)
+    finish_index_removal(root, task_name, marker["entry"])
+
+
 def resume_interrupted(root):
     """Roll forward pending archive/unarchive/delete markers only.
 
-    Reads ``archive/_inflight/*.json`` without scanning the full archive
-    index when there is nothing pending.
+    Lists marker names outside the lock and re-reads each marker inside the
+    task lock, so a completed operation followed by a same-name new task is
+    never deleted from a stale marker. Retryable OSErrors on one item keep
+    its marker and never block remaining items or intake scans.
     """
     root = Path(root)
     inflight = root / ARCHIVE_DIR / INFLIGHT_DIR
@@ -285,16 +338,13 @@ def resume_interrupted(root):
         return []
     resumed = []
     for marker_path in sorted(inflight.glob("*.json")):
-        try:
-            marker = json.loads(marker_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        task_name = marker.get("task")
-        if not task_name:
-            continue
-        op = marker.get("op", "archive")
+        task_name = marker_path.stem
         try:
             with ops.task_lock(root, task_name):
+                marker = _load_marker(root, task_name)  # 锁内重读，已完成则跳过
+                if not marker or marker.get("task") != task_name:
+                    continue
+                op = marker.get("op", "archive")
                 if op == "archive":
                     _archive_locked(root, task_name, marker)
                     resumed.append((task_name, "archived"))
@@ -302,14 +352,13 @@ def resume_interrupted(root):
                     _unarchive_locked(root, task_name, marker)
                     resumed.append((task_name, "unarchived"))
                 elif op == "delete":
-                    target = root / ARCHIVE_DIR / task_name
-                    if target.is_dir():
-                        import shutil
-                        shutil.rmtree(target)
-                    finish_index_removal(root, task_name, marker["entry"])
+                    _delete_locked(root, task_name, marker)
                     resumed.append((task_name, "deleted"))
         except ops.OpRefused:
             resumed.append((task_name, "conflict"))  # 保留标记，人工核对
+        except OSError as exc:
+            # 单票文件占用/读写失败：保留待办，不阻断后续待办与正常扫描
+            resumed.append((task_name, f"retry_later: {exc}"))
     return resumed
 
 
@@ -340,8 +389,8 @@ def _remove_from_index(root, entry):
             pairs.append(("source", entry["source_id"]))
         pairs.extend(("ticket", ticket) for ticket in entry.get("tickets") or [])
         for kind, value in pairs:
-            key_entry = _read_key(root, kind, value)
-            if key_entry is not None and key_entry.get("task") == task_name:
+            owner = _key_owner_for_cleanup(root, kind, value)
+            if owner == task_name:
                 _key_path(root, kind, value).unlink(missing_ok=True)
 
 
