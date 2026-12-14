@@ -812,12 +812,30 @@ def confirm_difference(client, pending, journal, *, timeout=180):
         time.sleep(3)
 
 
-def intake_tasks(client, start_time=0, root=None, *, command="CATER 建单", messages=None):
+def _parse_intake_command(text, command="建单"):
+    """Match a leading 建单 command (CATER 建单 kept as alias) and return its note."""
+    import re
+
+    compact = "".join(command.split())
+    if not compact:
+        return None
+    prefix = r"(?:CATER\s*)?" if compact == "建单" else ""
+    pattern = (r"^\s*" + prefix + r"\s*".join(re.escape(ch) for ch in compact)
+               + r"(?:\s+|$)")
+    match = re.match(pattern, text, flags=re.I)
+    if not match:
+        return None
+    return text[match.end():].strip()
+
+
+def intake_tasks(client, start_time=0, root=None, *, command="建单", messages=None):
     """Stage attachments from user messages explicitly submitted to the bot.
 
     ``messages`` is the incremental batch from poll_group when the caller
     collects once per cycle; a quoted file message older than the batch is
-    fetched on demand by message id.
+    fetched on demand by message id. A leading ``建单`` command (``CATER 建单``
+    also accepted) may be followed by an optional note (e.g. ``目的国:美国``)
+    saved as ``intake-note.txt`` in the ticket directory.
     """
     import re
 
@@ -835,7 +853,8 @@ def intake_tasks(client, start_time=0, root=None, *, command="CATER 建单", mes
         mentions = {item.get("key") for item in reply.get("mentions", [])}
         while words and words[0] in mentions:
             words.pop(0)
-        if "".join(words) != "".join(command.split()):
+        note = _parse_intake_command(" ".join(words), command)
+        if note is None:
             continue
         message_id = reply.get("parent_id")
         if not message_id or not re.fullmatch(r"om_[A-Za-z0-9_]+", message_id):
@@ -859,6 +878,9 @@ def intake_tasks(client, start_time=0, root=None, *, command="CATER 建单", mes
         from .archive import is_archived
         if is_archived(root, directory.name):
             continue  # 旧来件已处理并归档：不重建
+        directory.mkdir(parents=True, exist_ok=True)
+        if note:
+            (directory / "intake-note.txt").write_text(note, encoding="utf-8")
         source = directory / "input" / name
         if not source.exists():
             source.parent.mkdir(parents=True, exist_ok=True)

@@ -547,9 +547,11 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         }
         handlers = dict(list_files=list_files, read_rows=read_rows, ask_business=ask_business,
                         submit_standard=submit_standard)
+        note_path = output.parent / "intake-note.txt"
+        intake_note = note_path.read_text(encoding="utf-8").strip() if note_path.is_file() else None
         result = run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json",
                            state_path=output / "agent-state.json", facts=answers,
-                           input_version=source_version)
+                           input_version=source_version, note=intake_note)
         return versioned(result)
 
 

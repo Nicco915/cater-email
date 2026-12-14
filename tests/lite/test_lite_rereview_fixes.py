@@ -563,3 +563,54 @@ def test_destination_label_without_separator_still_resolves_fra(reply):
     parsed = _parse_business_answer(reply)
     assert parsed.get("alpha3") == "FRA", parsed
     assert parsed.get("name") == "法国"
+
+
+def test_intake_command_with_note_stages_ticket_and_passes_note_to_model(tmp_path):
+    """生产运维实测：引用文件发送「CATER建单\\n目的国:美国」应建单并把备注传入模型。"""
+    import json as _json
+    from cater.lite.agent import run_agent
+    from cater.lite.feishu import _parse_intake_command, intake_tasks
+
+    assert _parse_intake_command("建单\n目的国:美国") == "目的国:美国"
+    assert _parse_intake_command("建单") == ""
+    assert _parse_intake_command("建单 目的国:美国") == "目的国:美国"
+    assert _parse_intake_command("CATER 建单\n目的国:美国") == "目的国:美国"
+    assert _parse_intake_command("CATER 建单") == ""
+    assert _parse_intake_command("CATER建单\n目的国:美国") == "目的国:美国"
+    assert _parse_intake_command("建单测试") is None
+    assert _parse_intake_command("请帮忙建单") is None
+
+    class FakeClient:
+        chat_id = "oc_test"
+
+        def download_attachment(self, mid, key):
+            return b"book"
+
+    root = tmp_path / "intake"
+    messages = [
+        {"message_id": "om_file1", "msg_type": "file", "chat_id": "oc_test",
+         "sender": {"sender_type": "user"},
+         "body": {"content": _json.dumps({"file_name": "t.xlsx", "file_key": "fk1"})}},
+        {"message_id": "om_cmd1", "msg_type": "text", "chat_id": "oc_test", "parent_id": "om_file1",
+         "sender": {"sender_type": "user"}, "mentions": [],
+         "body": {"content": _json.dumps({"text": "建单\n目的国:美国"})}},
+    ]
+    staged = list(intake_tasks(FakeClient(), 0, root, messages=messages))
+    assert len(staged) == 1
+    directory, source = staged[0]
+    assert source.read_bytes() == b"book"
+    assert (directory / "intake-note.txt").read_text(encoding="utf-8") == "目的国:美国"
+
+    seen = {}
+
+    def probe(messages, tools):
+        if not seen:
+            seen["user"] = messages[1]["content"]
+            return {"role": "assistant", "content": "ok"}
+        return {"role": "assistant", "content": "ok"}
+
+    with pytest.raises(Exception):
+        run_agent(probe, "p", {}, {}, directory / "output/conversation.json",
+                  state_path=directory / "output/agent-state.json",
+                  note=(directory / "intake-note.txt").read_text(encoding="utf-8"))
+    assert "目的国:美国" in seen["user"]

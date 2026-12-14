@@ -105,7 +105,8 @@ def load_state(state_path, input_version=None):
 
 
 def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24,
-              state_path=None, facts=None, input_version=None, max_submissions=MAX_SUBMISSIONS):
+              state_path=None, facts=None, input_version=None, max_submissions=MAX_SUBMISSIONS,
+              note=None):
     """Run the tool loop, persisting resumable state at every safe point.
 
     ``state_path`` holds the recovery point (model messages, unresolved tool
@@ -127,8 +128,11 @@ def run_agent(complete, prompt, handlers, schemas, history_path, *, max_steps=24
             facts.clear()
             facts.update(state.get("facts") or {})
     else:
+        user_content = "读取本票，提交带原件引用的标准件。"
+        if note:
+            user_content += f"\n\n建单备注（业务随建单命令提供，供本票参考）：\n{note}"
         messages = [{"role": "system", "content": prompt},
-                    {"role": "user", "content": "读取本票，提交带原件引用的标准件。"}]
+                    {"role": "user", "content": user_content}]
         submissions = 0
         last_submission = None
     def tool_schema(name, description, properties):
