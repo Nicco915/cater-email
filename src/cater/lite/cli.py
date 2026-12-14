@@ -404,14 +404,29 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
 
         def submit_standard(document):
             from .standard import StandardCheckFailed, StandardRejected
-            # 防止模型跳过 ask_business 直接引用旧目的国编号交付
+            # 统一校验三种目的国来源状态，防止模型跳过 ask_business 直接引用旧编号交付
+            if (destination and destination.get("alpha3")
+                    and destination.get("confirmation_needed")
+                    and not destination.get("confirmed_answer")):
+                raise StandardCheckFailed(
+                    "DESTINATION_CONFIRMATION_REQUIRED", "destination_answer",
+                    f"本轮资料目的国候选 {destination['alpha3']} 尚待业务确认，"
+                    "请先调用 ask_business 取得确认或更正",
+                    observed={"candidate": destination["alpha3"]})
             current_alpha3 = _current_destination_alpha3()
+            if not current_alpha3 and document.get("destination_answer") is not None:
+                # 无明确原件国家时，以 journal 最新一条显式目的国答复为当前有效事实
+                latest = next((effective for entry, effective in reversed(
+                    _journal_answered_entries(output / "feishu-answers.json"))
+                    if entry.get("field") == "destination"), None)
+                if latest is not None:
+                    current_alpha3 = _parse_business_answer(latest["answer"]).get("alpha3")
             if current_alpha3 and document.get("destination_answer") is not None:
                 chosen = answers.get(str(document["destination_answer"]))
                 if chosen and chosen.get("alpha3") and chosen["alpha3"] != current_alpha3:
                     raise StandardCheckFailed(
                         "STALE_DESTINATION_ANSWER", "destination_answer",
-                        f"引用目的国 {chosen['alpha3']} 与本轮资料目的国 {current_alpha3} 不一致，"
+                        f"引用目的国 {chosen['alpha3']} 与当前有效目的国 {current_alpha3} 不一致，"
                         "请先调用 ask_business 确认本轮目的国",
                         observed={"submitted": chosen, "expected_alpha3": current_alpha3})
             path = output / "standard.json"
