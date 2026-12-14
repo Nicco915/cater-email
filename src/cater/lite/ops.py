@@ -311,21 +311,25 @@ def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation
 
 def _delete_target_dir(root, task_name):
     """Resolve an active or auto-archived Lite task directory for deletion."""
+    from . import archive as lite_archive
+
+    archived = Path(root).resolve() / lite_archive.ARCHIVE_DIR / task_name
+    marker = lite_archive._load_marker(root, task_name)
+    if marker is not None:
+        if marker.get("op", "archive") != "delete" or marker.get("task") != task_name:
+            raise OpRefused(f"该任务存在其他未完成操作：{task_name}")
+        # A retry may only complete the archived operation, even if a new
+        # active task has since appeared under the same name.
+        return archived
+    if lite_archive._marker_path(root, task_name).exists():
+        raise OpRefused(f"无法读取任务操作记录：{task_name}")
     try:
         return target_dir(root, task_name)
     except OpRefused:
-        from . import archive as lite_archive
-        if (not task_name or "/" in task_name or "\\" in task_name
-                or task_name.endswith(".part")):
-            raise OpRefused(f"非法任务名：{task_name}")
-        archived = Path(root).resolve() / lite_archive.ARCHIVE_DIR / task_name
-        if archived.is_dir() and not _is_link(archived):
+        if not task_name.endswith(".part") and archived.is_dir() and not _is_link(archived):
             _classify(archived, task_name)
             return archived
-        marker = lite_archive._load_marker(root, task_name)
-        if marker and marker.get("op") == "delete":
-            return archived  # 上次已删目录但索引待清理：允许重试收尾
-        raise OpRefused(f"任务不存在：{task_name}")
+        raise
 
 
 def batch_delete(root, task_names, *, confirm="DELETE"):
@@ -360,12 +364,13 @@ def batch_delete(root, task_names, *, confirm="DELETE"):
             archived = directory.parent.name == lite_archive.ARCHIVE_DIR
             try:
                 if archived:
-                    entry = lite_archive.begin_index_removal(root, name, op="delete")
-                    lite_archive._delete_locked(root, name, {
-                        "op": "delete", "task": name, "entry": entry,
-                        "identity": lite_archive._task_identity(directory)})
+                    marker = lite_archive.begin_index_removal(root, name, op="delete")
+                    lite_archive._delete_locked(root, name, marker)
                 elif directory.is_dir():
                     shutil.rmtree(directory)
+            except OpRefused as exc:
+                pending[name] = str(exc)
+                continue
             except OSError as exc:
                 if archived and not directory.is_dir():
                     pending[name] = f"文件已删、索引待清理（{exc}）"
@@ -390,8 +395,8 @@ def delete(root, task_name, *, confirm, subtask_name=None):
     """
     if subtask_name:
         raise OpRefused("永久删除仅限整个任务，子票不支持删除")
-    group_dir = _delete_target_dir(root, task_name)
     with task_lock(root, task_name):
+        group_dir = _delete_target_dir(root, task_name)
         if group_dir.is_dir():
             guard_busy(group_dir)
         key = _read_json(group_dir / "group.json", {}).get("key") or task_name
@@ -399,9 +404,7 @@ def delete(root, task_name, *, confirm, subtask_name=None):
             raise OpRefused("永久删除需要二次确认：请输入任务键或 DELETE")
         from . import archive as lite_archive
         if group_dir.parent.name == lite_archive.ARCHIVE_DIR:
-            entry = lite_archive.begin_index_removal(root, task_name, op="delete")
-            lite_archive._delete_locked(root, task_name, {
-                "op": "delete", "task": task_name, "entry": entry,
-                "identity": lite_archive._task_identity(group_dir)})
+            marker = lite_archive.begin_index_removal(root, task_name, op="delete")
+            lite_archive._delete_locked(root, task_name, marker)
         elif group_dir.is_dir():
             shutil.rmtree(group_dir)

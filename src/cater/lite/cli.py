@@ -256,35 +256,6 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
               recipe=None, destination=None):
     from .standard import run_standard
 
-    if ask is None:
-        ask = terminal_ask
-    if destination and destination.get("alpha3"):
-        derived = f"{destination['alpha3']} {destination.get('name') or ''}".strip()
-        if destination.get("confirmation_needed"):
-            # 只有主题/航线等弱证据：仅把首次目的国提问包装成候选确认；
-            # 确认交付后，模型的真实澄清（如刚果 COG/COD）原样透传，跨重启亦然
-            from .feishu import field_consumed
-            original_ask = ask
-            confirm_journal = Path(output) / "feishu-answers.json"
-
-            def ask(question, field=None, fields=None, _ask=original_ask,
-                    _derived=derived, _journal=confirm_journal):
-                if not field_consumed(_journal, "destination_confirm"):
-                    reply = _ask(f"目的国初步识别为{_derived}（依据主题或正文航线提及，"
-                                 "原件内容中未见明确目的国标注）。确认请回复“确认”，"
-                                 "否则请回复正确的目的国。", field="destination_confirm")
-                    if "确认" in reply:
-                        destination["confirmed_answer"] = _derived
-                        return _derived
-                    # 允许“目的国：法国”这类带标注的纠正，剥掉标注只留国名
-                    corrected = re.sub(r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination"
-                                       r"(?:\s+country)?)\s*[:：]?\s*", "", reply.strip(), flags=re.I)
-                    destination["confirmed_answer"] = corrected or reply
-                    return corrected or reply
-                return _call_ask(_ask, question, field=field, fields=fields)
-        else:
-            # 原件内容目的国明确且一致：直接采用并保留来源，不再询问
-            ask = lambda question, **kwargs: derived  # noqa: E731
     sources = list(map(Path, sources))
     if len({path.name for path in sources}) != len(sources):
         raise ValueError("输入文件名须唯一")
@@ -295,6 +266,56 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
         # 未交付前收到明确更正：旧答复与更正记录都保留在票内 journal，
         # 旧对话失效，按更正后的有效答复重新读取并核验
         (output / "agent-state.json").unlink(missing_ok=True)
+    source_version = input_version(sources)
+    journal = output / "feishu-answers.json"
+    confirmed_answer = None
+    confirmation = None
+    confirmation_field = None
+    candidate = (destination or {}).get("alpha3")
+    weak_candidate = candidate and destination.get("confirmation_needed")
+    if ask is None:
+        ask = terminal_ask
+    if candidate:
+        derived = f"{candidate} {destination.get('name') or ''}".strip()
+        if weak_candidate:
+            import hashlib
+
+            evidence = json.dumps(destination.get("evidence"), sort_keys=True, ensure_ascii=False)
+            digest = hashlib.sha256(evidence.encode()).hexdigest()[:16]
+            confirmation_field = f"destination_confirm:{candidate}:{source_version}:{digest}"
+            original_ask = ask
+
+            def expand_confirmation(reply):
+                reply = reply.strip()
+                if reply == "确认":
+                    return derived
+                corrected = re.sub(r"^\s*(?:目的国|运抵国|到达国|(?:Final\s+)?Destination"
+                                   r"(?:\s+country)?)\s*[:：]\s*", "", reply, flags=re.I)
+                return corrected or reply
+
+            confirmation = next((effective for entry, effective in reversed(
+                _journal_answered_entries(journal))
+                if entry.get("field") == confirmation_field), None)
+            if confirmation:
+                confirmed_answer = expand_confirmation(confirmation["answer"])
+                destination["confirmed_answer"] = confirmed_answer
+
+            def ask(question, field=None, fields=None):
+                nonlocal confirmed_answer
+                if not confirmed_answer or (confirmation and not confirmation.get("consumed")):
+                    reply = _call_ask(
+                        original_ask, f"目的国初步识别为{derived}（依据主题或正文航线提及，"
+                        "原件内容中未见明确目的国标注）。确认请回复“确认”，"
+                        "否则请回复正确的目的国。", field=confirmation_field)
+                    if confirmation:
+                        confirmation["consumed"] = True
+                    confirmed_answer = expand_confirmation(reply)
+                    destination["confirmed_answer"] = confirmed_answer
+                    return confirmed_answer
+                return _call_ask(original_ask, question, field=field, fields=fields)
+        else:
+            # 原件内容目的国明确且一致：直接采用并保留来源
+            ask = lambda question, **kwargs: derived  # noqa: E731
     books, tables, answers = {}, {}, _seed_answers_from_journal(
         output / "feishu-answers.json")
     with ExitStack() as stack:
@@ -361,12 +382,12 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                 if (value := worksheet.cell(row, col).value) is not None}}
                 for row in range(first, min(last, worksheet.max_row) + 1)]
 
-        def _current_destination_alpha3():
-            if destination and destination.get("alpha3"):
-                if destination.get("confirmed_answer"):
-                    return _parse_business_answer(destination["confirmed_answer"]).get("alpha3")
-                if not destination.get("confirmation_needed"):
-                    return destination["alpha3"]
+        def latest_destination_answer():
+            for entry, effective in reversed(_journal_answered_entries(journal)):
+                if confirmation_field and entry.get("field") == confirmation_field:
+                    break
+                if entry.get("field") == "destination":
+                    return effective
             return None
 
         def ask_business(question, field=None, fields=None):
@@ -375,9 +396,7 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             prior = None
             if (not fields and field == "destination"
                     and not (destination and destination.get("alpha3"))):
-                latest = next((effective for entry, effective in reversed(
-                    _journal_answered_entries(output / "feishu-answers.json"))
-                    if entry.get("field") == "destination"), None)
+                latest = latest_destination_answer()
                 if latest is not None:
                     candidate_answer = latest["answer"].strip()
                     if _parse_business_answer(candidate_answer).get("alpha3"):
@@ -404,31 +423,30 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
 
         def submit_standard(document):
             from .standard import StandardCheckFailed, StandardRejected
-            # 统一校验三种目的国来源状态，防止模型跳过 ask_business 直接引用旧编号交付
-            if (destination and destination.get("alpha3")
-                    and destination.get("confirmation_needed")
-                    and not destination.get("confirmed_answer")):
+            if weak_candidate and not confirmed_answer:
                 raise StandardCheckFailed(
                     "DESTINATION_CONFIRMATION_REQUIRED", "destination_answer",
-                    f"本轮资料目的国候选 {destination['alpha3']} 尚待业务确认，"
+                    f"本轮资料目的国候选 {candidate} 尚待业务确认，"
                     "请先调用 ask_business 取得确认或更正",
-                    observed={"candidate": destination["alpha3"]})
-            current_alpha3 = _current_destination_alpha3()
-            if not current_alpha3 and document.get("destination_answer") is not None:
-                # 无明确原件国家时，以 journal 最新一条显式目的国答复为当前有效事实
-                latest = next((effective for entry, effective in reversed(
-                    _journal_answered_entries(output / "feishu-answers.json"))
-                    if entry.get("field") == "destination"), None)
-                if latest is not None:
+                    observed={"candidate": candidate})
+            current_alpha3 = candidate if not weak_candidate else None
+            if confirmed_answer:
+                current_alpha3 = _parse_business_answer(confirmed_answer).get("alpha3")
+            if not current_alpha3:
+                latest = latest_destination_answer()
+                if latest:
                     current_alpha3 = _parse_business_answer(latest["answer"]).get("alpha3")
-            if current_alpha3 and document.get("destination_answer") is not None:
-                chosen = answers.get(str(document["destination_answer"]))
-                if chosen and chosen.get("alpha3") and chosen["alpha3"] != current_alpha3:
+                if not current_alpha3 and (latest or confirmed_answer):
                     raise StandardCheckFailed(
-                        "STALE_DESTINATION_ANSWER", "destination_answer",
-                        f"引用目的国 {chosen['alpha3']} 与当前有效目的国 {current_alpha3} 不一致，"
-                        "请先调用 ask_business 确认本轮目的国",
-                        observed={"submitted": chosen, "expected_alpha3": current_alpha3})
+                        "DESTINATION_CLARIFICATION_REQUIRED", "destination_answer",
+                        "最近的目的国答复尚无法确定国家，请先调用 ask_business 澄清")
+            chosen = answers.get(str(document.get("destination_answer")))
+            if current_alpha3 and chosen and chosen.get("alpha3") != current_alpha3:
+                raise StandardCheckFailed(
+                    "STALE_DESTINATION_ANSWER", "destination_answer",
+                    f"引用目的国 {chosen.get('alpha3')} 与当前有效目的国 {current_alpha3} 不一致，"
+                    "请先调用 ask_business 确认本轮目的国",
+                    observed={"submitted": chosen, "expected_alpha3": current_alpha3})
             path = output / "standard.json"
             path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
             try:
@@ -468,18 +486,20 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
 
         candidates = [Path(recipe)] if recipe else sorted(DEFAULT_RECIPE_DIR.glob("*.json"))
         matches = []
-        for candidate in candidates:
-            document = read_recipe(candidate, books, tables, answer_id="1")
+        for recipe_path in candidates:
+            document = read_recipe(recipe_path, books, tables, answer_id="1")
             if document is not None:
-                matches.append((candidate, document))
+                matches.append((recipe_path, document))
         if len(matches) == 1:
-            candidate, _ = matches[0]
-            extra = {"reading_recipe": str(candidate)}
+            matched_recipe, _ = matches[0]
+            extra = {"reading_recipe": str(matched_recipe)}
             try:
-                confirmed = ask_business("请确认本票目的国。")
-                # 配方绑定本次目的国确认实际返回的编号，避免误用旧 journal 的编号 1
-                document = read_recipe(candidate, books, tables,
-                                       answer_id=confirmed["answer_id"])
+                if confirmed_answer and confirmation and confirmation.get("consumed"):
+                    answer_id = str(len(answers) + 1)
+                    answers[answer_id] = _parse_business_answer(confirmed_answer)
+                else:
+                    answer_id = ask_business("请确认本票目的国。")["answer_id"]
+                document = read_recipe(matched_recipe, books, tables, answer_id=answer_id)
                 result = submit_standard(document)
             except ConversationSuspended as suspended:
                 # 配方路径无模型循环可持久化：直接以等待结果交出，答复落盘后
@@ -515,7 +535,7 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                         submit_standard=submit_standard)
         result = run_agent(complete, PROMPT, handlers, schemas, output / "conversation.json",
                            state_path=output / "agent-state.json", facts=answers,
-                           input_version=input_version(sources))
+                           input_version=source_version)
         return versioned(result)
 
 

@@ -213,6 +213,8 @@ def _archive_locked(root, task_name, summary):
     target = archive / task_name
     if marker_path.exists():
         marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        if marker.get("op", "archive") != "archive" or marker.get("task") != task_name:
+            raise ops.OpRefused(f"该任务存在其他未完成操作：{task_name}")
     else:
         marker = {"task": task_name, "location": f"{ARCHIVE_DIR}/{task_name}",
                   **summary, "archived_at": _utc_now()}
@@ -284,24 +286,32 @@ def _task_identity(directory):
     return None
 
 
-def begin_index_removal(root, task_name, *, op):
+def begin_index_removal(root, task_name, *, op, reason=None):
     """Persist the index entry BEFORE moving/deleting an archived directory.
 
-    Caller must hold ``ops.task_lock(root, task_name)``. Returns the saved
-    entry so index cleanup can finish even if the main index row was already
-    removed by an interrupted earlier attempt.
+    Caller must hold ``ops.task_lock(root, task_name)``. Returns the original
+    operation and index entry, even if the main index row was already removed.
     """
     existing = _load_marker(root, task_name)
-    if existing and existing.get("entry"):
-        return existing["entry"]
+    if existing is not None:
+        if existing.get("op", "archive") != op or existing.get("task") != task_name:
+            raise ops.OpRefused(f"该任务存在其他未完成操作：{task_name}")
+        return existing
+    if _marker_path(root, task_name).exists():
+        raise ops.OpRefused(f"无法读取任务操作记录：{task_name}")
     found = find(root, task=task_name)
     entry = found[0] if found else {"task": task_name, "kind": None,
                                     "tickets": [], "source_id": None}
+    target = Path(root) / ARCHIVE_DIR / task_name
     marker = {"op": op, "task": task_name, "entry": entry,
-              "identity": _task_identity(Path(root) / ARCHIVE_DIR / task_name),
+              "identity": _task_identity(target),
               "created_at": _utc_now()}
+    if op == "delete":
+        marker["directory_id"] = _directory_id(target)
+    if reason is not None:
+        marker["reason"] = reason
     _write_json(_marker_path(root, task_name), marker)
-    return entry
+    return marker
 
 
 def finish_index_removal(root, task_name, entry):
@@ -310,16 +320,36 @@ def finish_index_removal(root, task_name, entry):
     _marker_path(root, task_name).unlink(missing_ok=True)
 
 
+def _directory_id(target):
+    metadata = target.stat()
+    return [metadata.st_dev, metadata.st_ino]
+
+
 def _delete_locked(root, task_name, marker):
     """Delete an archived directory only when its identity matches the marker."""
     import shutil
 
-    target = Path(root) / ARCHIVE_DIR / task_name
-    if target.is_dir():
+    target = Path(root).resolve() / ARCHIVE_DIR / task_name
+    if marker.get("op") != "delete" or marker.get("task") != task_name:
+        raise ops.OpRefused(f"删除操作记录与任务不符：{task_name}")
+    try:
+        target.lstat()
+    except FileNotFoundError:
+        pass  # Directory removal completed before this retry.
+    else:
+        if not target.is_dir() or ops._is_link(target):
+            raise ops.OpRefused(f"删除目标目录异常：{task_name}")
         expected = marker.get("identity")
         current = _task_identity(target)
-        if expected and current and expected != current:
-            raise ops.OpRefused(f"同名新任务已入档（{current}），保留现场不删除")
+        directory_id = marker.get("directory_id")
+        if directory_id is None:
+            # Older markers only have a business identity.
+            matches = bool(expected and expected == current)
+        else:
+            matches = directory_id == _directory_id(target) and (
+                not expected or not current or expected == current)
+        if not matches:
+            raise ops.OpRefused(f"无法确认待删除目录仍为原任务：{task_name}")
         shutil.rmtree(target)
     finish_index_removal(root, task_name, marker["entry"])
 
@@ -430,10 +460,7 @@ def unarchive(root, task_name, *, reason="取消自动归档"):
                 raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
             if not (root / ARCHIVE_DIR / task_name).is_dir():
                 raise ops.OpRefused(f"未找到已归档任务：{task_name}")
-            entry = begin_index_removal(root, task_name, op="unarchive")
-            marker = {"op": "unarchive", "task": task_name, "entry": entry,
-                      "reason": reason}
-            _write_json(_marker_path(root, task_name), marker)
+            marker = begin_index_removal(root, task_name, op="unarchive", reason=reason)
         elif marker.get("op") != "unarchive":
             raise ops.OpRefused(f"该任务存在未完成的 {marker.get('op')} 操作，请先恢复收尾")
         return _unarchive_locked(root, task_name, marker)
