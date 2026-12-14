@@ -283,7 +283,13 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
         invoice_total_cell = document.get("invoice_total_cell")
         if isinstance(invoice_total_cell, dict):
             # 模型有时会把单元格地址也包成工作簿引用对象；统一取 source.cell
-            invoice_total_cell = (invoice_total_cell.get("source") or {}).get("cell")
+            source_obj = invoice_total_cell.get("source")
+            if not isinstance(source_obj, dict):
+                raise StandardCheckFailed(
+                    "TOTAL_CELL_INVALID", "invoice_total_cell",
+                    f"invoice_total_cell.source 须为含 cell 的对象：{source_obj!r}",
+                    observed={"received": document.get("invoice_total_cell")})
+            invoice_total_cell = source_obj.get("cell")
         if not isinstance(invoice_total_cell, str) or not invoice_total_cell.strip():
             raise StandardCheckFailed(
                 "TOTAL_CELL_INVALID", "invoice_total_cell",

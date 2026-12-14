@@ -133,20 +133,30 @@ def is_archived(root, task_name):
     return bool(find(root, task=task_name))
 
 
+def _index_lock(root):
+    """Serialize all writes to shared archive index/recent/keys across tasks.
+
+    Lock order is always task lock -> archive-index lock; this helper never
+    acquires a task lock, so concurrent archive/unarchive/delete cannot lose
+    index updates.
+    """
+    return ops.task_lock(root, "archive-index", blocking=True)
+
+
 def _append_index(root, entry):
-    path = Path(root) / ARCHIVE_DIR / INDEX_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:  # O_APPEND 单行原子追加
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    _write_keys(root, entry)
-    recent_path = Path(root) / ARCHIVE_DIR / RECENT_FILE
-    items = [item for item in recent(root) if item.get("task") != entry["task"]]
-    items.append(entry)
-    _write_json(recent_path, items[-RECENT_LIMIT:])
+    with _index_lock(root):
+        path = Path(root) / ARCHIVE_DIR / INDEX_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:  # O_APPEND 单行原子追加
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _write_keys(root, entry)
+        recent_path = Path(root) / ARCHIVE_DIR / RECENT_FILE
+        items = [item for item in _recent_unlocked(root) if item.get("task") != entry["task"]]
+        items.append(entry)
+        _write_json(recent_path, items[-RECENT_LIMIT:])
 
 
-def recent(root, *, limit=RECENT_LIMIT, query=None):
-    """Bounded recent list for the dashboard home page; full scan only on query."""
+def _recent_unlocked(root, *, limit=RECENT_LIMIT, query=None):
     root = Path(root)
     if query:
         needle = query.casefold()
@@ -164,6 +174,14 @@ def recent(root, *, limit=RECENT_LIMIT, query=None):
         for entry in entries:
             _write_keys(root, entry)
     return entries
+
+
+def recent(root, *, limit=RECENT_LIMIT, query=None):
+    """Bounded recent list for the dashboard home page; full scan only on query."""
+    if query:
+        return _recent_unlocked(root, limit=limit, query=query)
+    with _index_lock(root):
+        return _recent_unlocked(root, limit=limit)
 
 
 def _archive_locked(root, task_name, summary):
@@ -218,16 +236,24 @@ def archive_locked(root, task_name, summary):
 
 
 def resume_interrupted(root):
-    """Roll forward any interrupted archive moves; returns (task, status) pairs.
-
-    Idempotent and never creates an active task: the source is either moved
-    into place or, when the target already has it, only the index and marker
-    are settled. A source/target conflict stops that one task for a human.
-    """
-    inflight = Path(root) / ARCHIVE_DIR / INFLIGHT_DIR
-    if not inflight.is_dir():
-        return []
+    """Roll forward interrupted archive moves and stale unarchive index entries."""
+    root = Path(root)
     resumed = []
+    # 取消归档移动已完成但清索引失败的收尾：活跃区已有手动归档票，索引仍留旧条目
+    for entry in list(find(root)):
+        task_name = entry.get("task")
+        active = root / task_name
+        if (task_name and active.is_dir() and ops.is_archived(active)
+                and not (root / ARCHIVE_DIR / task_name).exists()):
+            try:
+                with ops.task_lock(root, task_name):
+                    _remove_from_index(root, task_name)
+                resumed.append((task_name, "unarchive_index_settled"))
+            except ops.OpRefused:
+                resumed.append((task_name, "conflict"))
+    inflight = root / ARCHIVE_DIR / INFLIGHT_DIR
+    if not inflight.is_dir():
+        return resumed
     for marker_path in sorted(inflight.glob("*.json")):
         try:
             marker = json.loads(marker_path.read_text(encoding="utf-8"))
@@ -247,29 +273,30 @@ def resume_interrupted(root):
 
 def _remove_from_index(root, task_name):
     """Remove one task from index.jsonl, recent.json and keys/; return removed entry."""
-    root = Path(root)
-    entries = _read_index(root)
-    removed = next((entry for entry in entries if entry.get("task") == task_name), None)
-    kept = [entry for entry in entries if entry.get("task") != task_name]
-    index_path = root / ARCHIVE_DIR / INDEX_FILE
-    if removed is not None or index_path.exists():
-        temporary = index_path.with_suffix(".tmp")
-        temporary.write_text(
-            "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in kept),
-            encoding="utf-8")
-        temporary.replace(index_path)
-    recent_path = root / ARCHIVE_DIR / RECENT_FILE
-    if recent_path.is_file():
-        _write_json(recent_path, [item for item in recent(root)
-                                  if item.get("task") != task_name])
-    if removed is not None:
-        pairs = [("task", removed["task"])]
-        if removed.get("source_id"):
-            pairs.append(("source", removed["source_id"]))
-        pairs.extend(("ticket", ticket) for ticket in removed.get("tickets") or [])
-        for kind, value in pairs:
-            _key_path(root, kind, value).unlink(missing_ok=True)
-    return removed
+    with _index_lock(root):
+        root = Path(root)
+        entries = _read_index(root)
+        removed = next((entry for entry in entries if entry.get("task") == task_name), None)
+        kept = [entry for entry in entries if entry.get("task") != task_name]
+        index_path = root / ARCHIVE_DIR / INDEX_FILE
+        if removed is not None or index_path.exists():
+            temporary = index_path.with_suffix(".tmp")
+            temporary.write_text(
+                "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in kept),
+                encoding="utf-8")
+            temporary.replace(index_path)
+        recent_path = root / ARCHIVE_DIR / RECENT_FILE
+        if recent_path.is_file():
+            _write_json(recent_path, [item for item in _recent_unlocked(root)
+                                      if item.get("task") != task_name])
+        if removed is not None:
+            pairs = [("task", removed["task"])]
+            if removed.get("source_id"):
+                pairs.append(("source", removed["source_id"]))
+            pairs.extend(("ticket", ticket) for ticket in removed.get("tickets") or [])
+            for kind, value in pairs:
+                _key_path(root, kind, value).unlink(missing_ok=True)
+        return removed
 
 
 def unarchive(root, task_name, *, reason="取消自动归档"):
@@ -277,7 +304,9 @@ def unarchive(root, task_name, *, reason="取消自动归档"):
 
     Keeps ``done.json`` and delivery receipts intact (never resends), writes
     the manual ``archived.json`` flag so the next scan does not immediately
-    auto-archive it again, and removes the archive index entry.
+    auto-archive it again, and removes the archive index entry. If an earlier
+    attempt moved the directory but failed to clean the index, a retry (or
+    ``resume_interrupted``) finishes the index cleanup idempotently.
     """
     from . import events
 
@@ -285,10 +314,14 @@ def unarchive(root, task_name, *, reason="取消自动归档"):
     with ops.task_lock(root, task_name):
         source = root / ARCHIVE_DIR / task_name
         target = root / task_name
+        if target.exists():
+            if (ops.is_archived(target) and not source.exists()
+                    and find(root, task=task_name)):
+                _remove_from_index(root, task_name)  # 补完上次失败的索引清理
+                return target
+            raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
         if not source.is_dir() or source.is_symlink() or _is_archive_conflict(source):
             raise ops.OpRefused(f"未找到已归档任务：{task_name}")
-        if target.exists():
-            raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
         _write_json(source / ops.ARCHIVED, {"by": "ops", "reason": reason,
                                             "at": _utc_now()})
         source.rename(target)

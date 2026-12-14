@@ -367,9 +367,14 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             if not fields and field in ("destination", "invoice_no"):
                 for entry, effective in reversed(_journal_answered_entries(
                         output / "feishu-answers.json")):
-                    if entry.get("field") in (None, field):
-                        prior = effective["answer"]
-                        break
+                    if entry.get("field") != field:
+                        continue  # 只认领显式同字段，避免跨字段错配
+                    candidate_answer = effective["answer"].strip()
+                    if (field == "destination"
+                            and not _parse_business_answer(candidate_answer).get("alpha3")):
+                        continue  # 「刚果」等未明确三字码的答复须放行真实澄清
+                    prior = candidate_answer
+                    break
             if prior is not None:
                 answer = prior.strip()
             else:
@@ -436,10 +441,13 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             if document is not None:
                 matches.append((candidate, document))
         if len(matches) == 1:
-            candidate, document = matches[0]
+            candidate, _ = matches[0]
             extra = {"reading_recipe": str(candidate)}
             try:
-                ask_business("请确认本票目的国。")
+                confirmed = ask_business("请确认本票目的国。")
+                # 配方绑定本次目的国确认实际返回的编号，避免误用旧 journal 的编号 1
+                document = read_recipe(candidate, books, tables,
+                                       answer_id=confirmed["answer_id"])
                 result = submit_standard(document)
             except ConversationSuspended as suspended:
                 # 配方路径无模型循环可持久化：直接以等待结果交出，答复落盘后

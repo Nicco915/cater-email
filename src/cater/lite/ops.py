@@ -52,6 +52,17 @@ class OpRefused(Exception):
     """The operation is rejected (backend protection or invalid target)."""
 
 
+class BatchDeleteError(OpRefused):
+    """Partial batch deletion: reports which tasks succeeded and which remain."""
+
+    def __init__(self, deleted, pending):
+        self.deleted = list(deleted)
+        self.pending = dict(pending)
+        done_text = "、".join(self.deleted) or "无"
+        pending_text = "；".join(f"{name}（{reason}）" for name, reason in self.pending.items())
+        super().__init__(f"批量删除部分完成——已删除：{done_text}；待处理：{pending_text}")
+
+
 def _read_json(path, default):
     path = Path(path)
     if not path.exists():
@@ -72,15 +83,13 @@ def lock_path(root, task_name):
 
 
 @contextmanager
-def task_lock(root, task_name):
-    """Exclusive, non-blocking, cross-process lock on one task identity.
+def task_lock(root, task_name, *, blocking=False):
+    """Exclusive, cross-process lock on one task identity.
 
     The executor holds this while it owns the task (processing, delivery,
     delete); operator actions take the same lock so the check-and-act race
-    between the dashboard and the daemon cannot interleave. The lock file is
-    addressed by task name under ``<root>/.locks/``, so acquiring it never
-    touches — much less recreates — the task directory itself. ``OSError``
-    from a contended lock is surfaced as :class:`OpRefused`.
+    between the dashboard and the daemon cannot interleave. Non-blocking by
+    default; ``blocking=True`` waits briefly for short shared-index writes.
     """
     task_name = str(task_name or "")
     if (not task_name or task_name in (".", "..")
@@ -97,10 +106,12 @@ def task_lock(root, task_name):
                 handle.write(b"\0")
                 handle.flush()
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(handle.fileno(),
+                           msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle.fileno(),
+                        fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
     except OSError as exc:
         handle.close()
         raise OpRefused("该票正被守护进程处理，本轮结束后再操作") from exc
@@ -339,11 +350,18 @@ def batch_delete(root, task_names, *, confirm="DELETE"):
             directory = _delete_target_dir(root, name)
             guard_busy(directory)
             targets.append((name, directory))
+        deleted, pending = [], {}
         for name, directory in targets:
-            shutil.rmtree(directory)
-            if directory.parent.name == lite_archive.ARCHIVE_DIR:
-                lite_archive._remove_from_index(root, name)
-    return names
+            try:
+                shutil.rmtree(directory)
+                if directory.parent.name == lite_archive.ARCHIVE_DIR:
+                    lite_archive._remove_from_index(root, name)
+                deleted.append(name)
+            except OSError as exc:
+                pending[name] = str(exc)
+        if pending:
+            raise BatchDeleteError(deleted, pending)
+    return deleted
 
 
 def delete(root, task_name, *, confirm, subtask_name=None):
