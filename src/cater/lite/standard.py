@@ -170,8 +170,18 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
         return read_source_value(entry, workbooks, mail_tables)
 
     header = verify(document["invoice_no"])
-    label, sep, invoice_no = str(header.value).splitlines()[0].partition(":")
-    if header.source.type != "workbook" or not sep or label.strip().upper() != "INVOICE NO." or not invoice_no.strip():
+    lines = [line.strip() for line in str(header.value).splitlines() if line.strip()]
+    label, sep, invoice_no = lines[0].partition(":") if lines else ("", "", "")
+    if header.source.type != "workbook" or not sep or label.strip().upper() != "INVOICE NO.":
+        raise ValueError("发票号来源缺少 INVOICE NO. 标记")
+    if not invoice_no.strip():
+        # 常见版式："INVOICE NO.:\nCQLUIL260812HCB-BEECS\n\nPRICE EFF DATE: ..."
+        # 号码独占下一行；跳过 PRICE EFF DATE 等其他带冒号的元数据行
+        for extra in lines[1:]:
+            if ":" not in extra:
+                invoice_no = extra
+                break
+    if not invoice_no.strip():
         raise ValueError("发票号来源缺少 INVOICE NO. 标记")
     invoice_no = invoice_no.strip()
     answer_id = document["destination_answer"]

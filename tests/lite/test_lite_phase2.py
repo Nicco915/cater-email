@@ -1374,3 +1374,49 @@ def test_run_standard_accepts_wrapped_invoice_total_cell(tmp_path):
                           confirmations=[dict(pending, type="invoice_difference_confirmed",
                                               channel="feishu", reply_id="om_test")])
     assert result["status"] == "ready", result["issues"]
+
+
+def test_run_standard_accepts_invoice_number_on_next_line(tmp_path):
+    """生产第二单回归：'INVOICE NO.:\\n<NUMBER>\\n\\nPRICE EFF DATE: ...' 应识别第二行号码。"""
+    import openpyxl
+    from cater.core.parsing.workbook import load_workbook_pair
+    from cater.lite.standard import run_standard
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "CI-For Dealer (2)"
+    ws["E10"] = "INVOICE NO.:  \nCQLUIL260812HCB-BEECS\n\nPRICE EFF DATE: AUG.12, 2026\n"
+    ws["B19"], ws["C19"], ws["D19"], ws["E19"], ws["F19"] = "1R0774", 2, 10, 0.5, 20
+    ws["G19"] = "CN"
+    ws["L19"], ws["M19"], ws["N19"] = "8421999090", "滤芯", "1||3|滤芯"
+    ws["F20"] = 20
+    pl = wb.create_sheet("Packing List")
+    pl["G23"], pl["J23"] = 1, 20
+    src = tmp_path / "multi-line.xlsx"
+    wb.save(src)
+    loaded, _ = load_workbook_pair(str(src))
+    doc = {
+        "version": 1, "kind": "parts",
+        "invoice_no": {"source": {"type": "workbook", "file": src.name,
+                                  "sheet": "CI-For Dealer (2)", "cell": "E10"}},
+        "destination_answer": "1",
+        "gross_weight": {"source": {"type": "workbook", "file": src.name,
+                                    "sheet": "Packing List", "cell": "J23"}},
+        "packages": {"source": {"type": "workbook", "file": src.name,
+                                "sheet": "Packing List", "cell": "G23"}},
+        "invoice_total_cell": "F20",
+        "coverage": {"first": 19, "last": 19, "key_column": "B",
+                     "amount_column": "F", "total_cell": "F20"},
+        "records": [{"row": 19, "fields": {
+            key: {"source": {"type": "workbook", "file": src.name,
+                             "sheet": "CI-For Dealer (2)", "cell": cell}}
+            for key, cell in [("part_code", "B19"), ("qty", "C19"), ("unit_price", "D19"),
+                              ("net_weight", "E19"), ("coo", "G19"), ("hs_code", "L19"),
+                              ("product_name", "M19"), ("spec", "N19")]}}],
+    }
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    result = run_standard(path, {src.name: loaded}, str(tmp_path / "out"),
+                          answers={"1": {"alpha3": "TGO", "name": "多哥"}})
+    assert result["status"] == "ready", result["issues"]
+    assert result["business_identity"] == "CQLUIL260812HCB-BEECS"
