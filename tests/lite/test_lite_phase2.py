@@ -1350,3 +1350,27 @@ def test_run_local_wraps_verification_valueerror_as_standard_rejected(tmp_path, 
     monkeypatch.setattr(standard, "run_standard", boom)
     with pytest.raises(StandardRejected, match="整机邮件字段须来自同一行"):
         run_local([QM30], tmp_path / "out", None, ask=lambda q: "1")
+
+
+def test_run_standard_accepts_wrapped_invoice_total_cell(tmp_path):
+    """生产首单回归：模型把 invoice_total_cell 包成 {source:{cell:...}} 时同样可核验。"""
+    from cater.core.parsing.workbook import load_workbook_pair
+    from cater.lite.standard import run_standard
+
+    out = tmp_path / "first"
+    waiting = run_local([QM30], out, None, ask=lambda q: "ARE 阿联酋")
+    assert waiting["issues"][0]["code"] == "INVOICE_DIFFERENCE"
+    doc = json.loads((out / "standard.json").read_text(encoding="utf-8"))
+    cell = doc["invoice_total_cell"]
+    doc["invoice_total_cell"] = {"source": {
+        "type": "workbook", "file": QM30.name, "sheet": "Invoice ", "cell": cell}}
+    wrapped = tmp_path / "wrapped.json"
+    wrapped.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    wb, _ = load_workbook_pair(str(QM30))
+    pending = dict(ticket="CQLALB261103KHCB", currency="USD", final_total="8289.96",
+                   invoice_total="8289.14", difference="0.82")
+    result = run_standard(wrapped, {QM30.name: wb}, str(tmp_path / "second"),
+                          references=REFS, answers={"1": {"alpha3": "ARE", "name": "阿联酋"}},
+                          confirmations=[dict(pending, type="invoice_difference_confirmed",
+                                              channel="feishu", reply_id="om_test")])
+    assert result["status"] == "ready", result["issues"]

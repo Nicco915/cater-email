@@ -179,6 +179,13 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
     if not destination:
         raise ValueError("缺少目的国答复")
     if document["kind"] == "parts":
+        invoice_total_cell = document.get("invoice_total_cell")
+        if isinstance(invoice_total_cell, dict):
+            # 模型有时会把单元格地址也包成工作簿引用对象；统一取 source.cell
+            invoice_total_cell = (invoice_total_cell.get("source") or {}).get("cell")
+        if not isinstance(invoice_total_cell, str) or not invoice_total_cell.strip():
+            raise ValueError(f"invoice_total_cell 须为单元格地址字符串：{document.get('invoice_total_cell')!r}")
+        invoice_total_cell = invoice_total_cell.strip()
         gross, packages = (verify(document[key]) for key in ("gross_weight", "packages"))
         parsed = PartsParseResult(invoice_no=invoice_no, invoice_source=header.source,
                                   gross_weight=gross.value, gross_source=gross.source,
@@ -191,11 +198,11 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
             parsed.records.append(PartRecord(fields["part_code"].value, fields, record["row"]))
         workbook = workbooks[header.source.filename]
         check_allocated_kit_price(workbook, invoice_no, parsed, document["coverage"],
-                                  document["invoice_total_cell"])
+                                  invoice_total_cell)
         return process_parts_standard(
             invoice_no, parsed, destination, output_dir,
             invoice=workbook[header.source.sheet],
-            coverage=document["coverage"], invoice_total_cell=document["invoice_total_cell"],
+            coverage=document["coverage"], invoice_total_cell=invoice_total_cell,
             confirmations=confirmations)
 
     parsed = MachineWorkbookResult(invoice_no=invoice_no, invoice_source=header.source)
