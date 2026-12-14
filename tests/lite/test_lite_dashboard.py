@@ -160,15 +160,11 @@ def test_unarchive_and_batch_delete_endpoints(root, client):
     text = client.get("/task/om_ud1").text
     assert "取消归档 / 恢复整票" in text
 
-    # 首页批量删除：同时删除活跃飞书票与另一邮件组
+    # 首页批量删除：勾选后弹窗确认即可，无需输入 DELETE；同时删除活跃飞书票与另一邮件组
     group = make_group(root, name="mail-bd1")
-    denied = client.post("/tasks/batch-delete",
-                         data={CSRF_FIELD: token, "task": ["om_ud1", "mail-bd1"],
-                               "confirm": "no"}, follow_redirects=False)
-    assert denied.status_code == 409 and feishu.exists() and group.exists()
     ok = client.post("/tasks/batch-delete",
-                     data={CSRF_FIELD: token, "task": ["om_ud1", "mail-bd1"],
-                           "confirm": "DELETE"}, follow_redirects=False)
+                     data={CSRF_FIELD: token, "task": ["om_ud1", "mail-bd1"]},
+                     follow_redirects=False)
     assert ok.status_code == 303
     assert not feishu.exists() and not group.exists()
 

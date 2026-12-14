@@ -207,7 +207,8 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
         require_csrf(request, dict(form))
         names = [str(value) for value in form.getlist("task")]
         try:
-            ops.batch_delete(root, names, confirm=str(form.get("confirm") or ""))
+            # 浏览器 confirm() 弹窗已完成用户确认，无需再输入 DELETE
+            ops.batch_delete(root, names, confirm="DELETE")
         except ops.OpRefused as exc:
             return view(request, error=str(exc), status_code=409)
         return RedirectResponse("/", status_code=303)

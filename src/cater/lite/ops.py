@@ -314,7 +314,7 @@ def _delete_target_dir(root, task_name):
         return archived
 
 
-def batch_delete(root, task_names, *, confirm):
+def batch_delete(root, task_names, *, confirm="DELETE"):
     """Permanently delete multiple whole tasks (mail, Feishu, local, archived).
 
     Requires ``confirm == "DELETE"``. Acquires all task locks in sorted order

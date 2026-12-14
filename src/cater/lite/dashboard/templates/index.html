@@ -126,9 +126,8 @@
     </table>
     <div class="ops danger">
       <strong>批量永久删除所选任务：</strong>
-      <label>输入 <code>DELETE</code> 确认：<input name="confirm" required></label>
       <button type="submit" class="danger"
-        onclick="return confirm('永久删除所有勾选的任务（含归档索引）？不可恢复！')">批量永久删除</button>
+        onclick="var n=this.form.querySelectorAll('input[name=task]:checked').length;if(!n){alert('请先勾选要删除的任务');return false;}return confirm('永久删除选中的 '+n+' 个任务（含归档索引）？不可恢复！')">批量永久删除</button>
     </div>
   </form>
   <form id="archive-search" method="get" action="/"></form>
