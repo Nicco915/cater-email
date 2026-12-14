@@ -234,6 +234,50 @@ def _validated_records(document):
     return records
 
 
+def apply_destination_normalization(document, answers):
+    """Verify a model's quote-anchored destination normalization against the raw reply.
+
+    The model may paraphrase a colloquial destination reply only by quoting a
+    literal substring of that reply and supplying its ISO alpha-3 code, which
+    the kernel re-resolves against ``CountryIndex``. Ambiguous replies (e.g.
+    "刚果") cannot be uniquely resolved and must go through clarification.
+    """
+    answer_id = document.get("destination_answer")
+    destination = (answers or {}).get(answer_id)
+    if not destination:
+        raise StandardCheckFailed("MISSING_DESTINATION", "destination_answer",
+                                  "缺少目的国答复", observed={"answer_id": answer_id})
+    normalized = document.get("destination_normalized")
+    if normalized is None:
+        return destination
+    if not isinstance(normalized, dict):
+        raise StandardCheckFailed(
+            "DESTINATION_NORMALIZED_INVALID", "destination_normalized",
+            "destination_normalized 须为含 quote/alpha3 的对象")
+    quote = str(normalized.get("quote") or "").strip()
+    alpha3 = str(normalized.get("alpha3") or "").strip().upper()
+    raw = str(destination.get("raw") or "")
+    if not quote or quote not in raw:
+        raise StandardCheckFailed(
+            "DESTINATION_QUOTE_NOT_IN_REPLY", "destination_normalized",
+            f"意译片段 {quote!r} 未在业务原话 {raw!r} 中出现",
+            observed={"quote": quote, "raw": raw})
+    from cater.core.references import CountryIndex
+    countries = CountryIndex()
+    resolved = countries.resolve(quote)
+    if not resolved or resolved != alpha3:
+        raise StandardCheckFailed(
+            "DESTINATION_NORMALIZED_MISMATCH", "destination_normalized",
+            f"意译代码 {alpha3!r} 与原话片段 {quote!r} 的国家映射 {resolved!r} 不一致",
+            observed={"quote": quote, "alpha3": alpha3, "resolved": resolved})
+    canonical = (countries.name_of(resolved)
+                 or str(normalized.get("name") or "").strip() or quote)
+    updated = {**destination, "alpha3": resolved, "name": canonical}
+    if answers is not None:
+        answers[answer_id] = updated
+    return updated
+
+
 def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=None,
                  answers=None, confirmations=()):
     """Resolve a JSON ticket against task-local sources and write via the core."""
@@ -274,11 +318,7 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
             observed={"line_1_label": label.strip(), "line_1_value": "",
                       "following_lines": lines[1:]})
     invoice_no = invoice_no.strip()
-    answer_id = document.get("destination_answer")
-    destination = (answers or {}).get(answer_id)
-    if not destination:
-        raise StandardCheckFailed("MISSING_DESTINATION", "destination_answer",
-                                  "缺少目的国答复", observed={"answer_id": answer_id})
+    destination = apply_destination_normalization(document, answers)
     if document["kind"] == "parts":
         invoice_total_cell = document.get("invoice_total_cell")
         if isinstance(invoice_total_cell, dict):

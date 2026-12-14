@@ -367,7 +367,7 @@ def test_run_local_persists_state_and_resumes_after_answer(tmp_path, monkeypatch
     assert model.calls == 2
     state = json.loads((tmp_path / "out" / "agent-state.json").read_text(encoding="utf-8"))
     assert state["waiting"] is None
-    assert state["facts"] == {"1": {"alpha3": "KAZ", "name": "哈萨克斯坦"}}
+    assert state["facts"] == {"1": {"alpha3": "KAZ", "name": "哈萨克斯坦", "raw": "KAZ 哈萨克斯坦"}}
 
 
 def test_run_local_difference_suspends_and_recipes_convert_wait(tmp_path, monkeypatch):

@@ -228,8 +228,8 @@ def test_ask_business_normalizes_correction_label_and_embedded_alpha3(tmp_path):
     import cater.lite.recipes as recipes_mod
     from unittest.mock import patch
     for reply, expected in [
-        ("更正：目的国为哈萨克斯坦", {"alpha3": "KAZ", "name": "哈萨克斯坦"}),
-        ("刚果(金)，COD", {"alpha3": "COD", "name": "刚果（金）"}),
+        ("更正：目的国为哈萨克斯坦", {"alpha3": "KAZ", "name": "哈萨克斯坦", "raw": "更正：目的国为哈萨克斯坦"}),
+        ("刚果(金)，COD", {"alpha3": "COD", "name": "刚果（金）", "raw": "刚果(金)，COD"}),
     ]:
         captured.clear()
         with patch.object(cli_mod, "run_agent", fake_run_agent), \

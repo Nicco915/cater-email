@@ -75,6 +75,8 @@ dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，
 所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
 遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项（用 fields 标注字段名）；答复只解决部分项时，保留已解决项，
 仅就剩余项追问；同一字段换措辞追问时带上相同 field。答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
+若业务目的国答复含口语化表述或标签（如「目的国法国」「这票发法国」），可在 submit_standard 中附 destination_normalized={quote: 原话中的国名原文片段, alpha3: 三位国家码, name: 标准国名}；
+内核会核对 quote 确为原话子串且能唯一映射到该三位码。无法唯一映射的答复（如「刚果」）必须先向业务澄清，不得猜测。
 工作簿可能保留隐藏（hidden/veryHidden）的 Sheet：有些是正常的辅助页（如隐藏的第二发票页提供 HS/品名/申报要素），有些则是废弃旧稿。
 list_files 会标注每个 Sheet 的 state。存在同名或近名发票页（如 "CI-For Dealer" 与 "CI-For Dealer (2)"）时，优先以 visible 页为正式发票依据，hidden 页仅作辅助参考；
 若两者明细或总额不一致，以 visible 页为准，仍无法确定时向业务确认，切勿混用两页的行号或金额。
@@ -137,6 +139,7 @@ def _seed_answers_from_journal(journal_path):
             continue
         key = str(len(seeded) + 1)
         seeded[key] = _parse_business_answer(raw)
+        seeded[key]["raw"] = raw
         if effective.get("fields"):
             seeded[key]["fields"] = dict(effective["fields"])
     return seeded
@@ -415,15 +418,20 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                         {"kind": "business_question", "question_id": waiting.question_id}
                     ) from waiting
             key = str(len(answers) + 1)
-            # 多字段合并答复中若含目的国字段，提取该字段作为本票目的国
+            # 多字段合并答复中若含目的国字段，提取该字段作为本票目的国；保留原话供锚定意译核验
             answers[key] = _parse_business_answer(answer)
+            answers[key]["raw"] = answer
             if fields:
                 answers[key]["fields"] = dict(
                     item.split("=", 1) for item in answer.split("；") if "=" in item)
             return {"answer_id": key, "answer": answer}
 
         def submit_standard(document):
-            from .standard import StandardCheckFailed, StandardRejected
+            from .standard import StandardCheckFailed, StandardRejected, apply_destination_normalization
+            chosen = answers.get(str(document.get("destination_answer")))
+            if document.get("destination_normalized") is not None:
+                # 先核验模型提供的「原文片段 + 国家码」意译，再做本轮目的国一致性检查
+                chosen = apply_destination_normalization(document, answers)
             if weak_candidate and not confirmed_answer:
                 raise StandardCheckFailed(
                     "DESTINATION_CONFIRMATION_REQUIRED", "destination_answer",
@@ -436,12 +444,17 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             if not current_alpha3:
                 latest = latest_destination_answer()
                 if latest:
-                    current_alpha3 = _parse_business_answer(latest["answer"]).get("alpha3")
-                if not current_alpha3 and (latest or confirmed_answer):
-                    raise StandardCheckFailed(
-                        "DESTINATION_CLARIFICATION_REQUIRED", "destination_answer",
-                        "最近的目的国答复尚无法确定国家，请先调用 ask_business 澄清")
-            chosen = answers.get(str(document.get("destination_answer")))
+                    latest_alpha3 = _parse_business_answer(latest["answer"]).get("alpha3")
+                    if not latest_alpha3:
+                        # 最新答复本身含糊：仅当模型对该条最新原话做了已核验的锚定意译才算解决
+                        if not (chosen and chosen.get("alpha3")
+                                and chosen.get("raw") == latest["answer"]):
+                            raise StandardCheckFailed(
+                                "DESTINATION_CLARIFICATION_REQUIRED", "destination_answer",
+                                "最近的目的国答复尚无法确定国家，请先调用 ask_business 澄清")
+                        current_alpha3 = chosen["alpha3"]
+                    else:
+                        current_alpha3 = latest_alpha3
             if current_alpha3 and chosen and chosen.get("alpha3") != current_alpha3:
                 raise StandardCheckFailed(
                     "STALE_DESTINATION_ANSWER", "destination_answer",
