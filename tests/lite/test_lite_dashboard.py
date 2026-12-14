@@ -110,7 +110,7 @@ def test_cancelled_subtask_visible_and_restore_endpoint(root, client):
     assert not (group / "subtasks" / "t1" / "cancelled.json").exists()
 
 
-def test_delete_requires_double_confirm_and_mail_group(root, client):
+def test_delete_requires_double_confirm_and_supports_whole_tasks(root, client):
     client.get("/")
     multi = make_group(root, name="mail-multi9", subtasks=("t1", "t2"))
     ok = client.post(f"/task/{multi.name}/delete",
@@ -132,7 +132,7 @@ def test_delete_requires_double_confirm_and_mail_group(root, client):
     non_mail = client.post(f"/task/{feishu.name}/delete",
                            data={CSRF_FIELD: csrf(client), "confirm": feishu.name},
                            follow_redirects=False)
-    assert non_mail.status_code == 409 and feishu.exists()  # 非邮件目录不可删除
+    assert non_mail.status_code == 303 and not feishu.exists()  # 飞书票现支持确认后删除
     ok = client.post(f"/task/{single.name}/delete",
                      data={CSRF_FIELD: csrf(client), "confirm": single.name},
                      follow_redirects=False)
@@ -140,7 +140,42 @@ def test_delete_requires_double_confirm_and_mail_group(root, client):
     assert not single.exists()
 
 
-def test_detail_hides_delete_for_non_mail_and_covers_question_kinds(root, client):
+def test_unarchive_and_batch_delete_endpoints(root, client):
+    from cater.lite.archive import archive_task, find
+
+    client.get("/")
+    token = csrf(client)
+    feishu = root / "om_ud1"
+    (feishu / "input").mkdir(parents=True)
+    (feishu / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": "T-UD1", "artifacts": []}), encoding="utf-8")
+    archive_task(root, "om_ud1", {"kind": "feishu", "tickets": ["T-UD1"], "source_id": "om_ud1"})
+    denied = client.post("/task/om_ud1/unarchive", follow_redirects=False)
+    assert denied.status_code == 403  # 无 CSRF 拒绝
+
+    ok = client.post("/task/om_ud1/unarchive",
+                     data={CSRF_FIELD: token}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert feishu.is_dir() and not find(root, task="om_ud1")
+    text = client.get("/task/om_ud1").text
+    assert "取消归档 / 恢复整票" in text
+
+    # 首页批量删除：同时删除活跃飞书票与另一邮件组
+    group = make_group(root, name="mail-bd1")
+    denied = client.post("/tasks/batch-delete",
+                         data={CSRF_FIELD: token, "task": ["om_ud1", "mail-bd1"],
+                               "confirm": "no"}, follow_redirects=False)
+    assert denied.status_code == 409 and feishu.exists() and group.exists()
+    ok = client.post("/tasks/batch-delete",
+                     data={CSRF_FIELD: token, "task": ["om_ud1", "mail-bd1"],
+                           "confirm": "DELETE"}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert not feishu.exists() and not group.exists()
+
+
+def test_detail_shows_unarchive_and_delete_for_archived_and_feishu(root, client):
+    from cater.lite.archive import archive_task
+
     feishu_dir = root / "om_view1"
     (feishu_dir / "input").mkdir(parents=True)
     (feishu_dir / "output").mkdir()
@@ -148,9 +183,15 @@ def test_detail_hides_delete_for_non_mail_and_covers_question_kinds(root, client
         {"pending": {"ticket": "T-D1"}, "question_id": "QDIFF9",
          "start_time": int(time.time())}), encoding="utf-8")
     text = client.get(f"/task/{feishu_dir.name}").text
-    assert "永久删除" not in text  # 永久删除仅对邮件任务组开放
+    assert "永久删除" in text  # 飞书整票同样提供确认删除入口
     assert "question_published" in text and "QDIFF9" in text  # 差额确认问题同样进时间线
     assert "lite-logs.ps1" in text  # 无日志文件时如实给出替代入口
+
+    (feishu_dir / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": "T-D1", "artifacts": []}), encoding="utf-8")
+    archive_task(root, "om_view1", {"kind": "feishu", "tickets": ["T-D1"], "source_id": "om_view1"})
+    archived_text = client.get("/task/om_view1").text
+    assert "取消归档（移回活跃区）" in archived_text
 
 
 def test_detail_renders_readonly_ticket_log(root, client):

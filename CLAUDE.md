@@ -51,7 +51,8 @@
 - **补件**：监控邮箱收到**白名单发件人**对原线程（In-Reply-To/References 指向父组原 Message-ID）的回复 → 正文表格组共享、解冻所有 blocked 子票并重跑。正文与附件都补。
 - **恢复**：`ops.restore(root, task_name, subtask_name=None, reason=...)`——清除 blocked.json、未决问题换新编号。**不要手删任务目录里的状态文件**。若内核修复后旧会话仍沿用「校验器有问题」等旧结论拒绝提交，显式使用 `ops.restore(..., reset_conversation=True)`：旧 `agent-state.json`/`conversation.json` 归档为 `.previous.json`，提交计数清零重开对话，已确认业务答复保留。
 - **取消/归档**：`ops.cancel` / `ops.archive`（可带子票）。看板操作与 daemon 持同一把锁（锁文件在任务树外的 `.locks/`，忙碌即拒绝）。
-- **永久删除**：只对父邮件、需正确任务键确认、且空闲；Windows 下整目录删除，`.locks` 残留不阻止重建。
+- **取消归档**：手动归档票用 `ops.restore` 取消归档；已交付自动归档票用 `archive.unarchive(root, task_name)` 移回活跃区（自动打手动归档标记防立即回归档，回执保留不重发，索引同步清理），再点「恢复整票」回到正常已交付状态。
+- **永久删除与批量删除**：`ops.delete` 支持整个邮件父组、飞书票、本地票及已归档票（输入任务键或 `DELETE` 确认，子票不可删）；`ops.batch_delete(root, task_names, confirm="DELETE")` 支持批量删除，先按序取齐全部任务锁并预检无发送中/忙碌后才删除，任一忙碌即整批拒绝，并同步清理归档索引。`.locks` 残留不阻止重建。
 - **更新代码**：等当前扫描间隙 → 改代码 → `Stop/Start-ScheduledTask` → 盯第一轮三路 `scan done` 确认无回归 → 跑 `python -m pytest tests/lite -q` 全绿才允许离开。
 
 ## 铁律

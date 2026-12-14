@@ -47,7 +47,11 @@
   {% endif %}
   <div class="ops">
     {% if record.get("auto_archived") %}
-    <p class="muted">已交付并自动归档：记录只读，更正与返工走人工流程。</p>
+    <p class="muted">已交付并自动归档：产物与回执完整保留，取消归档不会重发。</p>
+    <form method="post" action="/task/{{ record.name }}/unarchive">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" onclick="return confirm('取消归档并把 {{ record.name }} 移回活跃区？回执保留，不会重发。')">取消归档（移回活跃区）</button>
+    </form>
     {% else %}
     {% if record.state not in ("cancelled", "archived") %}
     <form method="post" action="/task/{{ record.name }}/cancel">
@@ -64,25 +68,23 @@
     {% if record.state in ("cancelled", "archived") %}
     <form method="post" action="/task/{{ record.name }}/restore">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit">恢复整票</button>
+      <button type="submit">{{ "取消归档 / 恢复整票" if record.state == "archived" else "恢复整票" }}</button>
     </form>
     {% endif %}
     {% endif %}
   </div>
-  {% if record.kind == "mail" and not record.get("auto_archived") %}
   <details class="danger">
     <summary>永久删除…</summary>
-    <p class="muted">二次确认后清除该任务的本地记录、原件副本、产物与票级日志，不留去重标记；
-      原邮件及群源文件不受影响，后续重新扫描到同一来件会重新建单。仅限整封父邮件任务。</p>
+    <p class="muted">二次确认后清除该任务的本地记录、原件副本、产物与票级日志（含归档索引）；
+      原邮件及群源文件不受影响，后续重新扫描到同一来件会重新建单。仅限整个任务，发送中任务会被拒绝。</p>
     <form method="post" action="/task/{{ record.name }}/delete" class="ops">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>输入任务键 <code>{{ record.key }}</code> 确认：
+      <label>输入任务键 <code>{{ record.key }}</code> 或 <code>DELETE</code> 确认：
         <input name="confirm" required></label>
       <button type="submit" class="danger"
         onclick="return confirm('永久删除不可恢复，确认继续？')">永久删除</button>
     </form>
   </details>
-  {% endif %}
 </section>
 {% endif %}
 

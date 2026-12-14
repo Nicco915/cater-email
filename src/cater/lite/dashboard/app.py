@@ -24,6 +24,7 @@ from cater.app.web.security import (
     request_host_allowed,
 )
 
+from .. import archive as lite_archive
 from .. import ops
 from . import state
 
@@ -113,7 +114,7 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
             kept.append(record)
         return kept, state_filter, source_filter, query, show_overdue
 
-    def view(request: Request, message="", error=""):
+    def view(request: Request, message="", error="", status_code=200):
         days = request.app.state.overdue_days
         records = state.collect(root, days)
         kept, state_filter, source_filter, query, show_overdue = filtered(request, records)
@@ -125,7 +126,7 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
             "archived_q": archived_q,
             "filter_state": state_filter, "filter_source": source_filter,
             "filter_q": query, "show_overdue": show_overdue,
-            "message": message, "error": error})
+            "message": message, "error": error}, status_code=status_code)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -187,6 +188,29 @@ def create_app(root, *, overdue_days=3, signer=None, secret_path=None):
     @app.post("/task/{name}/delete")
     async def do_delete(request: Request, name: str):
         return await operate(request, name, "delete")
+
+    @app.post("/task/{name}/unarchive")
+    async def do_unarchive(request: Request, name: str):
+        form = dict(await request.form())
+        require_csrf(request, form)
+        try:
+            lite_archive.unarchive(root, name, reason="看板取消自动归档")
+        except ops.OpRefused as exc:
+            return render(request, "group.html",
+                          {**detail_context(request, name), "error": str(exc)},
+                          status_code=409)
+        return RedirectResponse(f"/task/{name}", status_code=303)
+
+    @app.post("/tasks/batch-delete")
+    async def do_batch_delete(request: Request):
+        form = await request.form()
+        require_csrf(request, dict(form))
+        names = [str(value) for value in form.getlist("task")]
+        try:
+            ops.batch_delete(root, names, confirm=str(form.get("confirm") or ""))
+        except ops.OpRefused as exc:
+            return view(request, error=str(exc), status_code=409)
+        return RedirectResponse("/", status_code=303)
 
     app.mount("/static", StaticFiles(directory=str(DASHBOARD_DIR / "static")), name="static")
     return app

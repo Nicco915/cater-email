@@ -8,11 +8,12 @@ paused merged delivery) plus an audit event. Rules (plan/lite/web-dashboard.md):
 - a merged reply that is mid-send (or interrupted, pending verification) blocks
   operations until the daemon's recovery pass settles it;
 - cancel keeps all files and survives rescans and late answers;
-- restore re-asks unresolved business questions under a NEW question number;
-- permanent delete is only available for a whole parent mail group (never a
-  subtask, never a Feishu/local directory), removes only that task's local
-  files (the directory is the dedup record, so a re-scanned original can be
-  staged again) and needs an explicit confirmation naming the task.
+- restore re-asks unresolved business questions under a NEW question number,
+  or archives the old conversation when ``reset_conversation=True``;
+- permanent delete supports whole tasks (mail groups, Feishu, local and
+  auto-archived tickets) with explicit confirmation, or ``batch_delete``
+  (``confirm="DELETE"``) which pre-checks all locks/busy markers first;
+  auto-archived tasks can also be moved back via ``archive.unarchive``;
 
 Concurrency: every state modification and every executor section that changes
 task state (start processing, write results, deliver, delete) runs under a
@@ -288,25 +289,75 @@ def restore(root, task_name, subtask_name=None, *, reason="", reset_conversation
                       reset_conversation=reset_conversation, reason=reason)
 
 
-def delete(root, task_name, *, confirm, subtask_name=None):
-    """Permanently remove one whole parent mail group after a confirmation.
+def _delete_target_dir(root, task_name):
+    """Resolve an active or auto-archived Lite task directory for deletion."""
+    try:
+        return target_dir(root, task_name)
+    except OpRefused:
+        from . import archive as lite_archive
+        if (not task_name or "/" in task_name or "\\" in task_name
+                or task_name.endswith(".part")):
+            raise OpRefused(f"非法任务名：{task_name}")
+        archived = Path(root).resolve() / lite_archive.ARCHIVE_DIR / task_name
+        if not archived.is_dir() or _is_link(archived):
+            raise
+        _classify(archived, task_name)
+        return archived
 
-    Only mail task groups can be permanently deleted — never a subtask and
-    never a Feishu/local directory (those have no group.json). Only local
-    files are removed; no dedup marker survives, so the original source mail
-    can stage a fresh task when scanned again. The lock lives outside the
-    deleted tree (``<root>/.locks/``) and is held until the removal finishes,
-    so concurrent operations are excluded without keeping an open handle
-    inside the directory being removed.
+
+def batch_delete(root, task_names, *, confirm):
+    """Permanently delete multiple whole tasks (mail, Feishu, local, archived).
+
+    Requires ``confirm == "DELETE"``. Acquires all task locks in sorted order
+    and checks every task is idle before deleting anything: if any task is
+    busy or invalid, the whole batch is refused without partial deletion.
+    Archive index entries are removed alongside auto-archived directories.
+    """
+    from contextlib import ExitStack
+    from . import archive as lite_archive
+
+    names = sorted(set(str(name or "") for name in task_names))
+    if not names or any(not name for name in names):
+        raise OpRefused("批量删除需要至少一个有效任务")
+    if confirm != "DELETE":
+        raise OpRefused("批量永久删除需输入 DELETE 二次确认")
+    targets = []
+    with ExitStack() as stack:
+        for name in names:
+            if _SUBTASK_NAME.fullmatch(name):
+                raise OpRefused("永久删除仅限整个任务，子票不支持删除")
+            stack.enter_context(task_lock(root, name))
+            directory = _delete_target_dir(root, name)
+            guard_busy(directory)
+            targets.append((name, directory))
+        for name, directory in targets:
+            shutil.rmtree(directory)
+            if directory.parent.name == lite_archive.ARCHIVE_DIR:
+                lite_archive._remove_from_index(root, name)
+    return names
+
+
+def delete(root, task_name, *, confirm, subtask_name=None):
+    """Permanently remove one whole task (mail group, Feishu, local or archived).
+
+    Only local files are removed; no dedup marker survives, so the original
+    source mail or Feishu message can stage a fresh task when scanned again.
+    Requires ``confirm == "DELETE"`` for non-mail or auto-archived tasks, and
+    the task key (or ``DELETE``) for a single active mail group. The lock
+    lives outside the deleted tree (``<root>/.locks/``) and is held until the
+    removal finishes, so concurrent operations are excluded without keeping an
+    open handle inside the directory being removed.
     """
     if subtask_name:
-        raise OpRefused("永久删除仅限整个父邮件任务，子票不支持删除")
-    group_dir = target_dir(root, task_name)
-    if not (group_dir / "group.json").is_file():
-        raise OpRefused("永久删除仅支持邮件任务组")
+        raise OpRefused("永久删除仅限整个任务，子票不支持删除")
+    group_dir = _delete_target_dir(root, task_name)
     with task_lock(root, task_name):
         guard_busy(group_dir)
         key = _read_json(group_dir / "group.json", {}).get("key") or task_name
-        if confirm != key:
-            raise OpRefused("永久删除需要二次确认：请输入任务键")
+        if confirm not in (key, "DELETE"):
+            raise OpRefused("永久删除需要二次确认：请输入任务键或 DELETE")
+        from . import archive as lite_archive
+        archived = group_dir.parent.name == lite_archive.ARCHIVE_DIR
         shutil.rmtree(group_dir)
+        if archived:
+            lite_archive._remove_from_index(root, task_name)

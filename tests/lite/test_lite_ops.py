@@ -161,8 +161,8 @@ def test_partial_cancel_pauses_merged_reply_until_restored(tmp_path):
     assert len(gateway.sent) == 2  # 恢复并齐备后重新具备合并回执资格
 
 
-def test_delete_requires_mail_group_double_confirm_and_drops_dir(tmp_path):
-    # 多票父邮件允许整组永久删除（旧版本曾错误拒绝），子票与非邮件目录一律不行
+def test_delete_requires_double_confirm_and_drops_dir(tmp_path):
+    # 多票父邮件允许整组永久删除；子票一律拒绝；飞书/本地整票须正确确认后删除
     multi = make_group(tmp_path, name="mail-multi1", subtasks=("t1", "t2"))
     ops.delete(tmp_path, multi.name, confirm=multi.name)
     assert not multi.exists()  # 不留下任何去重标记
@@ -174,9 +174,11 @@ def test_delete_requires_mail_group_double_confirm_and_drops_dir(tmp_path):
         ops.delete(tmp_path, single.name, confirm=single.name, subtask_name="t1")
     feishu_dir = tmp_path / "om_x1"
     (feishu_dir / "input").mkdir(parents=True)
-    with pytest.raises(ops.OpRefused, match="邮件任务组"):
-        ops.delete(tmp_path, feishu_dir.name, confirm=feishu_dir.name)
+    with pytest.raises(ops.OpRefused, match="二次确认"):
+        ops.delete(tmp_path, feishu_dir.name, confirm="错误")
     assert single.exists() and feishu_dir.exists()
+    ops.delete(tmp_path, feishu_dir.name, confirm="DELETE")
+    assert not feishu_dir.exists() and single.exists()
 
 
 def test_target_dir_rejects_non_tasks_traversal_and_links(tmp_path):

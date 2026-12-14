@@ -318,3 +318,84 @@ def test_archive_conflict_keeps_marker_for_a_human(tmp_path):
     assert (root / ARCHIVE_DIR / INFLIGHT_DIR / f"{task}.json").exists()  # 标记保留
     assert not find(root, task=task)  # 未入账
     assert resume_interrupted(root) == [(task, "conflict")]  # 重试仍停人工
+
+
+def _stage_archived_feishu(root, name, ticket, tmp_path):
+    from cater.lite.archive import archive_task
+
+    ticket_dir = root / name
+    (ticket_dir / "input").mkdir(parents=True)
+    (ticket_dir / "input" / "t.xlsx").write_bytes(b"src")
+    result = ready_ticket(ticket)([], ticket_dir / "output", None)
+    result["delivery"] = {"feishu:oc_test:出口台账表体.xlsx:x": "om_rcpt"}
+    (ticket_dir / "done.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    archive_task(root, name, {"kind": "feishu", "tickets": [ticket], "source_id": name})
+    return root / ARCHIVE_DIR / name
+
+
+def test_unarchive_restores_active_task_without_reautoarchive_or_resend(tmp_path):
+    """取消自动归档：移回活跃区并打手动归档标记，清理索引，恢复前不自动回归档、不重发。"""
+    from cater.lite.archive import archive_delivered, unarchive
+
+    root = tmp_path / "intake"
+    archived = _stage_archived_feishu(root, "om_unarc1", "SYN-UA1", tmp_path)
+    assert find(root, task="om_unarc1") and find(root, ticket="SYN-UA1")
+
+    target = unarchive(root, "om_unarc1")
+    assert target == root / "om_unarc1" and target.is_dir()
+    assert not archived.exists()
+    assert find(root, task="om_unarc1") == []
+    assert find(root, ticket="SYN-UA1") == []
+    assert ops.is_archived(target)  # 手动归档标记：活跃区展示为已归档
+    done = json.loads((target / "done.json").read_text(encoding="utf-8"))
+    assert done["delivery"]  # 交付回执原样保留
+
+    # 下一轮扫描：手动归档标记阻止立即自动回归档
+    assert archive_delivered(root, target, kind="feishu") is None
+    assert target.exists()
+
+    # 用户点击恢复后回到已交付状态，下轮可正常回到自动归档分区，仍不重发
+    ops.restore(root, "om_unarc1")
+    assert archive_delivered(root, target, kind="feishu") is not None
+    assert not target.exists() and find(root, task="om_unarc1")
+
+
+def test_batch_delete_removes_active_and_archived_tasks_and_cleans_index(tmp_path):
+    """批量删除：支持邮件父组、飞书、本地与已归档票，同步清理归档索引。"""
+    root = tmp_path / "intake"
+    archived = _stage_archived_feishu(root, "om_bdel1", "SYN-BD1", tmp_path)
+    mail = root / "mail-bdel2"
+    (mail / "subtasks" / "t1").mkdir(parents=True)
+    (mail / "group.json").write_text('{"key": "mail-bdel2"}', encoding="utf-8")
+    local = root / "local-bdel3"
+    (local / "input").mkdir(parents=True)
+
+    with pytest.raises(ops.OpRefused, match="DELETE"):
+        ops.batch_delete(root, ["om_bdel1", "mail-bdel2"], confirm="wrong")
+    assert archived.exists() and mail.exists()  # 确认错误时不删任何任务
+
+    deleted = ops.batch_delete(root, ["om_bdel1", "mail-bdel2", "local-bdel3"], confirm="DELETE")
+    assert deleted == ["local-bdel3", "mail-bdel2", "om_bdel1"]
+    assert not archived.exists() and not mail.exists() and not local.exists()
+    assert find(root, task="om_bdel1") == []
+    assert find(root, ticket="SYN-BD1") == []
+
+
+def test_batch_delete_refuses_entire_batch_when_one_task_is_busy(tmp_path):
+    """批量删除预检：任一任务正在发送或持锁，整批拒绝且不产生部分删除。"""
+    root = tmp_path / "intake"
+    archived = _stage_archived_feishu(root, "om_busy0", "SYN-BUSY0", tmp_path)
+    busy = root / "mail-busy1"
+    (busy / "subtasks" / "t1").mkdir(parents=True)
+    (busy / "group.json").write_text('{"key": "mail-busy1"}', encoding="utf-8")
+    (busy / "delivery.json").write_text('{"sending": {"message_id": "<x>"}}', encoding="utf-8")
+
+    with pytest.raises(ops.OpRefused):
+        ops.batch_delete(root, ["om_busy0", "mail-busy1"], confirm="DELETE")
+    assert archived.exists() and busy.exists()
+
+    (busy / "delivery.json").unlink()
+    with ops.task_lock(root, "mail-busy1"):
+        with pytest.raises(ops.OpRefused):
+            ops.batch_delete(root, ["om_busy0", "mail-busy1"], confirm="DELETE")
+    assert archived.exists() and busy.exists()

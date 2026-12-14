@@ -76,51 +76,61 @@
     <button type="submit">筛选</button>
     <a href="/">清除</a>
   </form>
-  <table class="tasks">
-    <tr><th>任务</th><th>来源</th><th>主题/票号</th><th>状态</th><th>说明</th><th>等待</th></tr>
-    {% for record in records %}
-    <tr class="{{ record.state }}">
-      <td><a href="/task/{{ record.name }}">{{ record.name }}</a></td>
-      <td>{{ record.source }}</td>
-      <td>{{ record.subject or record.detail or record.name }}
-        {% if record.children %}
-        <div class="muted">{{ record.children | length }} 子票：
-          {% for child in record.children %}
-          {{ child.ticket or child.workbook or child.name }}{{ "（取消）" if child.state == "cancelled" }}{{ "（归档）" if child.state == "archived" }}{{ "；" if not loop.last }}
-          {% endfor %}
-        </div>
-        {% endif %}
-      </td>
-      <td><span class="badge {{ record.state }}">{{ state_names.get(record.state, record.state) }}</span>
-        {% if record.overdue %}<span class="badge overdue">逾期</span>{% endif %}</td>
-      <td>{{ record.detail }}</td>
-      <td>{% if record.waiting_seconds %}{{ (record.waiting_seconds // 86400) }}天{{ ((record.waiting_seconds % 86400) // 3600) }}小时{% endif %}</td>
-    </tr>
-    {% else %}
-    <tr><td colspan="6" class="muted">没有匹配的任务。</td></tr>
-    {% endfor %}
-  </table>
-</section>
+  <form method="post" action="/tasks/batch-delete" class="batch-delete">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <table class="tasks">
+      <tr><th></th><th>任务</th><th>来源</th><th>主题/票号</th><th>状态</th><th>说明</th><th>等待</th></tr>
+      {% for record in records %}
+      <tr class="{{ record.state }}">
+        <td><input type="checkbox" name="task" value="{{ record.name }}"></td>
+        <td><a href="/task/{{ record.name }}">{{ record.name }}</a></td>
+        <td>{{ record.source }}</td>
+        <td>{{ record.subject or record.detail or record.name }}
+          {% if record.children %}
+          <div class="muted">{{ record.children | length }} 子票：
+            {% for child in record.children %}
+            {{ child.ticket or child.workbook or child.name }}{{ "（取消）" if child.state == "cancelled" }}{{ "（归档）" if child.state == "archived" }}{{ "；" if not loop.last }}
+            {% endfor %}
+          </div>
+          {% endif %}
+        </td>
+        <td><span class="badge {{ record.state }}">{{ state_names.get(record.state, record.state) }}</span>
+          {% if record.overdue %}<span class="badge overdue">逾期</span>{% endif %}</td>
+        <td>{{ record.detail }}</td>
+        <td>{% if record.waiting_seconds %}{{ (record.waiting_seconds // 86400) }}天{{ ((record.waiting_seconds % 86400) // 3600) }}小时{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">没有匹配的任务。</td></tr>
+      {% endfor %}
+    </table>
 
-<section class="panel">
-  <h2>已归档（自动，已交付）</h2>
-  <form method="get" action="/" class="ops">
-    <input name="archived_q" value="{{ archived_q }}" placeholder="按任务键 / 票号 / 来源检索全部归档">
-    <button type="submit">检索归档</button>
+    <h2>已归档（自动，已交付）</h2>
+    <div class="ops">
+      <input form="archive-search" name="archived_q" value="{{ archived_q }}" placeholder="按任务键 / 票号 / 来源检索全部归档">
+      <button form="archive-search" type="submit">检索归档</button>
+    </div>
+    <table class="tasks">
+      <tr><th></th><th>任务</th><th>来源</th><th>票号</th><th>归档时间</th><th>位置</th></tr>
+      {% for entry in archived | reverse %}
+      <tr>
+        <td><input type="checkbox" name="task" value="{{ entry.task }}"></td>
+        <td><a href="/task/{{ entry.task }}">{{ entry.task }}</a></td>
+        <td>{{ entry.kind }}</td>
+        <td>{{ (entry.tickets or []) | join("、") }}</td>
+        <td>{{ entry.archived_at }}</td>
+        <td class="muted">{{ entry.location }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="muted">暂无自动归档的任务。</td></tr>
+      {% endfor %}
+    </table>
+    <div class="ops danger">
+      <strong>批量永久删除所选任务：</strong>
+      <label>输入 <code>DELETE</code> 确认：<input name="confirm" required></label>
+      <button type="submit" class="danger"
+        onclick="return confirm('永久删除所有勾选的任务（含归档索引）？不可恢复！')">批量永久删除</button>
+    </div>
   </form>
-  <table class="tasks">
-    <tr><th>任务</th><th>来源</th><th>票号</th><th>归档时间</th><th>位置</th></tr>
-    {% for entry in archived | reverse %}
-    <tr>
-      <td><a href="/task/{{ entry.task }}">{{ entry.task }}</a></td>
-      <td>{{ entry.kind }}</td>
-      <td>{{ (entry.tickets or []) | join("、") }}</td>
-      <td>{{ entry.archived_at }}</td>
-      <td class="muted">{{ entry.location }}</td>
-    </tr>
-    {% else %}
-    <tr><td colspan="5" class="muted">暂无自动归档的任务。</td></tr>
-    {% endfor %}
-  </table>
+  <form id="archive-search" method="get" action="/"></form>
 </section>
 {% endblock %}

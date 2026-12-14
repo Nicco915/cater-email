@@ -245,6 +245,64 @@ def resume_interrupted(root):
     return resumed
 
 
+def _remove_from_index(root, task_name):
+    """Remove one task from index.jsonl, recent.json and keys/; return removed entry."""
+    root = Path(root)
+    entries = _read_index(root)
+    removed = next((entry for entry in entries if entry.get("task") == task_name), None)
+    kept = [entry for entry in entries if entry.get("task") != task_name]
+    index_path = root / ARCHIVE_DIR / INDEX_FILE
+    if removed is not None or index_path.exists():
+        temporary = index_path.with_suffix(".tmp")
+        temporary.write_text(
+            "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in kept),
+            encoding="utf-8")
+        temporary.replace(index_path)
+    recent_path = root / ARCHIVE_DIR / RECENT_FILE
+    if recent_path.is_file():
+        _write_json(recent_path, [item for item in recent(root)
+                                  if item.get("task") != task_name])
+    if removed is not None:
+        pairs = [("task", removed["task"])]
+        if removed.get("source_id"):
+            pairs.append(("source", removed["source_id"]))
+        pairs.extend(("ticket", ticket) for ticket in removed.get("tickets") or [])
+        for kind, value in pairs:
+            _key_path(root, kind, value).unlink(missing_ok=True)
+    return removed
+
+
+def unarchive(root, task_name, *, reason="取消自动归档"):
+    """Move an auto-archived task back to the active area as manually archived.
+
+    Keeps ``done.json`` and delivery receipts intact (never resends), writes
+    the manual ``archived.json`` flag so the next scan does not immediately
+    auto-archive it again, and removes the archive index entry.
+    """
+    from . import events
+
+    root = Path(root)
+    with ops.task_lock(root, task_name):
+        source = root / ARCHIVE_DIR / task_name
+        target = root / task_name
+        if not source.is_dir() or source.is_symlink() or _is_archive_conflict(source):
+            raise ops.OpRefused(f"未找到已归档任务：{task_name}")
+        if target.exists():
+            raise ops.OpRefused(f"活跃区已存在同名任务：{task_name}，请先人工核对")
+        _write_json(source / ops.ARCHIVED, {"by": "ops", "reason": reason,
+                                            "at": _utc_now()})
+        source.rename(target)
+        _remove_from_index(root, task_name)
+        events.record(target, "task_unarchived",
+                      from_location=f"{ARCHIVE_DIR}/{task_name}", reason=reason)
+        return target
+
+
+def _is_archive_conflict(source):
+    """Refuse to move out if a staging/inflight conflict marker exists."""
+    return (Path(source).parent / INFLIGHT_DIR / f"{Path(source).name}.json").exists()
+
+
 def archive_delivered(root, directory, *, kind):
     """Archive a done Feishu/local ticket directory; None when not delivered.
 
@@ -254,7 +312,8 @@ def archive_delivered(root, directory, *, kind):
     root = Path(root)
     directory = Path(directory)
     done = directory / "done.json"
-    if not done.exists() or is_archived(root, directory.name):
+    if (not done.exists() or is_archived(root, directory.name)
+            or ops.is_archived(directory)):
         return None
     try:
         result = json.loads(done.read_text(encoding="utf-8"))
