@@ -241,6 +241,14 @@ def build_machine_rows(records, machine_index, destination: Optional[dict],
             sources=[],
             required_action="请回复 目的国：<国家中文名>",
         ))
+    elif not dest_alpha3:
+        issues.append(Issue(
+            code="UNKNOWN_COUNTRY",
+            field="destination",
+            message=f"目的国无法映射为三位码：{destination!r}",
+            sources=[Source(type="user_input", detail=str(destination))],
+            required_action="请回复标准国家名称或 ISO 三位码，例如 COD 刚果民主共和国",
+        ))
     for rec in records:
         f = rec.fields
         material = f["material"].value if f.get("material") else None

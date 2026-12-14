@@ -304,10 +304,25 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             # 多字段合并答复中若含目的国字段，提取该字段作为本票目的国
             dest_match = re.search(r"(?:^|；)\s*destination\s*=\s*([^；]+)",
                                    answer, flags=re.I)
-            candidate = dest_match.group(1).strip() if dest_match else answer
+            candidate = (dest_match.group(1) if dest_match else answer).strip()
+            # 更正等自由文本可能带前导冒号或「目的国为」标签，先清理再映射国家
+            candidate = re.sub(r"^\s*更正\s*[:：]?\s*", "", candidate)
+            candidate = re.sub(r"^[\s:：,，;；]+", "", candidate)
+            candidate = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:为|是|[:：])\s*",
+                               "", candidate, flags=re.I)
+            from cater.core.references import CountryIndex
+            countries = CountryIndex()
             code, _, name = candidate.partition(" ")
-            if len(code) == 3 and code.isascii() and code.isalpha():
-                answers[key] = {"alpha3": code.upper(), "name": name.strip()}
+            code = code.upper() if (len(code) == 3 and code.isascii()
+                                    and code.isalpha()) else None
+            if code is None:
+                embedded = re.search(r"(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])", candidate)
+                if embedded and countries.resolve(embedded.group(1).upper()):
+                    code = embedded.group(1).upper()
+            resolved = countries.resolve(code) if code else countries.resolve(candidate)
+            if resolved:
+                answers[key] = {"alpha3": resolved,
+                                "name": countries.name_of(resolved) or candidate}
             else:
                 answers[key] = {"name": candidate}
             if fields:

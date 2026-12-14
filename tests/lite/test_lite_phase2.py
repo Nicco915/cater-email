@@ -205,6 +205,40 @@ def test_machine_recipe_direct_output_with_derived_destination(tmp_path):
                                                 read_only=False)
 
 
+def test_machine_recipe_rejects_unknown_destination_typo(tmp_path):
+    # 实机验收回归：错别字「哈萨尔斯坦」不得原样写入沟通表（blocking=True 由外层定格）
+    result = run_local([M2_WORKBOOK, BODY_1433], tmp_path, None, references=REFS,
+                       ask=lambda _: "哈萨尔斯坦")
+    assert result["status"] == "waiting_input"
+    assert any(issue["code"] == "UNKNOWN_COUNTRY" and issue["blocking"]
+               for issue in result["issues"])
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+def test_ask_business_normalizes_correction_label_and_embedded_alpha3(tmp_path):
+    # 实机验收回归：「更正：目的国为哈萨克斯坦」与「刚果(金)，COD」均应规范映射
+    captured = {}
+
+    def fake_run_agent(complete, prompt, handlers, schemas, history_path, **kwargs):
+        handlers["ask_business"]("请确认本票目的国。")
+        captured.update(kwargs["facts"]["1"])
+        return {"status": "waiting_input", "issues": [], "artifacts": []}
+
+    import cater.lite.cli as cli_mod
+    import cater.lite.recipes as recipes_mod
+    from unittest.mock import patch
+    for reply, expected in [
+        ("更正：目的国为哈萨克斯坦", {"alpha3": "KAZ", "name": "哈萨克斯坦"}),
+        ("刚果(金)，COD", {"alpha3": "COD", "name": "刚果（金）"}),
+    ]:
+        captured.clear()
+        with patch.object(cli_mod, "run_agent", fake_run_agent), \
+                patch.object(recipes_mod, "read_recipe", return_value=None):
+            run_local([M2_WORKBOOK, BODY_1433], tmp_path, lambda *_: None,
+                      references=REFS, ask=lambda _: reply)
+        assert captured == expected
+
+
 # --- 票内飞书问答 ---------------------------------------------------------------
 
 

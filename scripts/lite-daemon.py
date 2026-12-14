@@ -425,9 +425,13 @@ def default_collect_once(root, since):
                         for key in ("APP_ID", "APP_SECRET", "RECEIVE_ID"))
     if not all(credentials):
         return None
-    client = Feishu(*credentials)
-    messages, staged = sync_group(client, root, since_fallback=since)
-    return len(messages), len(staged)
+
+    def collect():
+        client = Feishu(*credentials)
+        messages, staged = sync_group(client, root, since_fallback=since)
+        return len(messages), len(staged)
+
+    return collect
 
 
 def run(args, *, run_scan=None, sleep=time.sleep, console=None, collect_once=None):

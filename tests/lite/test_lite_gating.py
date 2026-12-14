@@ -717,6 +717,53 @@ def test_correction_after_done_invalidates_artifacts(tmp_path):
     assert not mailbox.sent  # 重验未完成，不发送
 
 
+def test_identical_correction_after_done_still_invalidates(tmp_path):
+    from cater.lite.mailintake import subtask_input_version
+
+    mailbox = FakeMailbox()
+    group = FakeGroup()
+    root = stage_group(mailbox, group, tmp_path / "intake",
+                       make_workbook(tmp_path / "t.xlsx"))
+
+    def park(sources, output, complete, **kwargs):
+        return {"status": "waiting_input", "artifacts": [],
+                "issues": [{"code": "AWAITING_ANSWER", "message": "暂挂"}]}
+
+    offline = config()
+    offline.sending = SendingConfig()
+    run_cycle(offline, mailbox, group, root, run_ticket=park)
+    group_dir = next(d for d in root.glob("mail-*") if d.is_dir())
+    subtask = group_dir / "subtasks" / "t1"
+    output = subtask / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = output / "出口台账表体.xlsx"
+    artifact.write_bytes(b"book")
+    (output / "feishu-answers.json").write_text(json.dumps({"entries": [
+        {"question": "目的国？", "context": "t.xlsx", "question_id": "QVER000002",
+         "start_time": 1, "message_id": "om_qi",
+         "answer": {"answer": "：目的国为哈萨克斯坦", "reply_id": "om_ri",
+                    "consumed": True},
+         "corrections": [{"answer": "：目的国为哈萨克斯坦", "reply_id": "om_rc1",
+                          "at": 1, "consumed": True}],
+         "correction_pending": True}]}), encoding="utf-8")
+    (subtask / "done.json").write_text(json.dumps(
+        {"status": "ready", "business_identity": "SYN-VER3",
+         "artifacts": [{"path": str(artifact), "filename": artifact.name, "sha256": "x"}],
+         "input_version": subtask_input_version(group_dir, "t1")}), encoding="utf-8")
+    (subtask / "done.stale.json").write_text('{"stale": true}', encoding="utf-8")  # 模拟二次失效
+
+    calls = {"n": 0}
+
+    def rerun(sources, out, complete, **kwargs):
+        calls["n"] += 1
+        return {"status": "waiting_input", "artifacts": [],
+                "issues": [{"code": "AWAITING_ANSWER", "message": "重验中"}]}
+
+    run_cycle(offline, mailbox, group, root, run_ticket=rerun)
+    assert calls["n"] == 1  # 文本相同但存在未消费更正：仍须失效重验
+    assert (subtask / "done.stale.json").exists()
+
+
 # --- 断网补读与长等待 ------------------------------------------------------------------
 
 

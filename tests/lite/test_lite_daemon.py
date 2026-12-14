@@ -637,9 +637,76 @@ def test_describe_command_hides_executable_path_keeps_flags():
                "--config", "D:\\cater\\config\\production.local.toml",
                "--output", "D:\\任务 根\\production-intake\\"]
     described = lite_daemon.describe_command(command)
-    assert described.startswith("python.exe -X utf8 -m cater.lite.cli")
+    assert lite_daemon.describe_command(command).startswith("python.exe -X utf8 -m cater.lite.cli")
     assert "--scan-mail" in described and "--config" in described
     assert "Scripts" not in described  # 解释器完整路径不上终端
     # list2cmdline：含空格/中文/结尾反斜杠的路径加引号且结尾反斜杠 doubling
     assert '"D:\\任务 根\\production-intake\\\\"' in described
     assert lite_daemon.describe_command([]) == ""
+
+
+# --- 默认飞书后台 collector 接线（A8/A9） -----------------------------------------
+
+
+def test_default_collect_once_returns_callable(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from cater.lite import feishu as feishu_mod
+
+    monkeypatch.setattr(
+        "cater.app.config._mail_environment",
+        lambda: {"CATER_FEISHU_APP_ID": "app", "CATER_FEISHU_APP_SECRET": "sec",
+                 "CATER_FEISHU_RECEIVE_ID": "oc_test"})
+    monkeypatch.setattr(
+        feishu_mod, "Feishu",
+        lambda app_id, secret, chat_id: SimpleNamespace(chat_id=chat_id))
+    calls = []
+
+    def fake_sync(client, root, *, since_fallback=None):
+        calls.append((client.chat_id, root, since_fallback))
+        return [{"message_id": "om_1"}, {"message_id": "om_2"}], ["om_2"]
+
+    monkeypatch.setattr(feishu_mod, "sync_group", fake_sync)
+    collector = lite_daemon.default_collect_once(tmp_path, 1796971197)
+    assert callable(collector)
+    assert collector() == (2, 1)
+    assert calls == [("oc_test", tmp_path, 1796971197)]
+
+
+def test_default_collect_once_disabled_without_credentials(tmp_path, monkeypatch):
+    monkeypatch.setattr("cater.app.config._mail_environment", lambda: {})
+    assert lite_daemon.default_collect_once(tmp_path, 1) is None
+
+
+def test_run_wires_default_collector_and_records_heartbeat(tmp_path, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from cater.lite import feishu as feishu_mod
+
+    monkeypatch.setattr(
+        "cater.app.config._mail_environment",
+        lambda: {"CATER_FEISHU_APP_ID": "app", "CATER_FEISHU_APP_SECRET": "sec",
+                 "CATER_FEISHU_RECEIVE_ID": "oc_test"})
+    monkeypatch.setattr(
+        feishu_mod, "Feishu",
+        lambda app_id, secret, chat_id: SimpleNamespace(chat_id=chat_id))
+    monkeypatch.setattr(
+        feishu_mod, "sync_group",
+        lambda client, root, *, since_fallback=None: ([{"message_id": "om_1"}], []))
+
+    def scan(name):
+        if name == "feishu":
+            time.sleep(0.15)  # 慢扫描期间给后台 collector 留出真实并发窗口
+        return 0, "", ""
+
+    args = make_args(tmp_path, once=True)
+    args.collect_interval = 1
+    original_wait = lite_daemon.threading.Event.wait
+    monkeypatch.setattr(
+        lite_daemon.threading.Event, "wait",
+        lambda self, timeout=None: original_wait(self, 0.03))
+    lite_daemon.run(args, run_scan=scan)
+
+    heartbeat = read_heartbeat(tmp_path)
+    assert heartbeat["collector"]["enabled"] is True
+    assert heartbeat["collector"]["last_result"] == "messages=1 staged=0"
+    assert "group collect failed" not in read_log(tmp_path)

@@ -154,7 +154,9 @@ def _invalidate_subtask(group_dir, subtask_name, reason):
     subtask = Path(group_dir) / "subtasks" / subtask_name
     done = subtask / "done.json"
     if done.exists():
-        done.rename(subtask / "done.stale.json")
+        stale_path = subtask / "done.stale.json"
+        stale_path.unlink(missing_ok=True)  # Windows 下 rename 不覆盖已有目标
+        done.rename(stale_path)
     for relative in ("output/agent-state.json", "blocked.json", "retry.json"):
         (subtask / relative).unlink(missing_ok=True)
     events.record(group_dir, "subtask_invalidated", subtask=subtask_name, reason=reason)
@@ -639,6 +641,9 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
             current = subtask_input_version(group_dir, subtask.name, has_body=has_body)
             if version and current and version != current:
                 stale = True
+            elif wakeup._correction_pending(subtask):
+                # 已出表子票收到明确更正（即使更正文本与旧值相同）：旧产物失效重验
+                stale = True
         if cancelled:
             # 取消仍阻断：即使有产物也不计入齐备，合并回执暂停
             events.record(group_dir, "subtask_skipped",
@@ -657,7 +662,9 @@ def _process_group(group_dir, config, gateway, client, *, complete=None, referen
         else:
             if stale:
                 events.record(group_dir, "subtask_version_stale", subtask=subtask.name)
-                done.rename(subtask / "done.stale.json")
+                stale_path = subtask / "done.stale.json"
+                stale_path.unlink(missing_ok=True)  # 二次失效：Windows 下先移除旧文件
+                done.rename(stale_path)
             blocked = subtask / "blocked.json"
             if blocked.exists() and not wakeup.ticket_wakeup(subtask):
                 result = _read_json(blocked, {})  # 定格中：普通重扫不重跑
