@@ -88,8 +88,9 @@ def _parse_business_answer(answer):
     candidate = (dest_match.group(1) if dest_match else answer).strip()
     candidate = re.sub(r"^\s*更正\s*[:：]?\s*", "", candidate)
     candidate = re.sub(r"^[\s:：,，;；]+", "", candidate)
-    candidate = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:为|是|[:：])\s*",
-                       "", candidate, flags=re.I)
+    stripped = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:(?:为|是|[:：])\s*)?",
+                      "", candidate, flags=re.I)
+    candidate = stripped or candidate  # 兼容「目的国法国」「目的国：法国」等连写
     from cater.core.references import CountryIndex
     countries = CountryIndex()
     code, _, name = candidate.partition(" ")

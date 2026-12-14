@@ -552,3 +552,14 @@ def test_source_key_read_failure_keeps_pending_marker(tmp_path, monkeypatch):
     assert archive.find(root, task="om_keyread") == []
     assert archive.find(root, source_id="om_keyread") == []
     assert archive.find(root, ticket="SYN-KR") == []
+
+
+@pytest.mark.parametrize("reply", ["法国", "目的国法国", "目的国 法国", "目的国：法国",
+                                   "目的国: 法国", "目的国为法国", "更正：目的国法国"])
+def test_destination_label_without_separator_still_resolves_fra(reply):
+    """生产运维实测：回复「目的国法国」等连写形式也应规范映射为 FRA，不再误触发澄清。"""
+    from cater.lite.cli import _parse_business_answer
+
+    parsed = _parse_business_answer(reply)
+    assert parsed.get("alpha3") == "FRA", parsed
+    assert parsed.get("name") == "法国"
