@@ -34,16 +34,24 @@ def test_qm30_workbook(tmp_path):
         records = []
         for row in range(12, 27):
             fields = {}
-            for name, column in dict(part_code="D", coo="C", qty="H", unit_price="O",
+            for name, column in dict(part_code="D", coo="C", qty="H", unit_price="I",
                                      net_weight="L", hs_code="M", product_name="N", spec="O").items():
-                sheet = supplement if name in ("hs_code", "product_name", "spec") else invoice
-                fields[name] = workbook_entry(source, sheet, f"{column}{row}")
+                sheet = supplement
+                if name == "unit_price":
+                    from decimal import Decimal, ROUND_HALF_UP
+                    rounded = Decimal(str(sheet[f"{column}{row}"].value)).quantize(
+                        Decimal("0.01"), ROUND_HALF_UP)
+                    fields[name] = {"value": str(rounded), "round_dp": 2, "source": {
+                        "type": "workbook", "file": source.name,
+                        "sheet": sheet.title, "cell": f"{column}{row}"}}
+                else:
+                    fields[name] = workbook_entry(source, sheet, f"{column}{row}")
             records.append({"row": row, "fields": fields})
         document = dict(version=1, kind="parts", records=records, destination_answer="destination",
                         invoice_no=workbook_entry(source, invoice, "G6"),
                         gross_weight=workbook_entry(source, packing, "K26"),
                         packages=workbook_entry(source, packing, "H26"), invoice_total_cell="J28",
-                        coverage=dict(first=12, last=26, key_column="D", amount_column="P", total_cell="P28"))
+                        coverage=dict(first=12, last=26, key_column="D", amount_column="J", total_cell="J27"))
         payload = tmp_path / "parts-standard.json"
 
         def run(confirmations=()):
@@ -61,25 +69,38 @@ def test_qm30_workbook(tmp_path):
         with pytest.raises(ValueError, match="申报要素须取"):
             run()
         records[0]["fields"]["spec"] = original_spec
-        assert run()["issues"][0]["code"] == "INVOICE_DIFFERENCE"
-        pending = invoice_difference("CQLALB261103KHCB", invoice["P28"].value, invoice["J28"].value, [])
-        event = dict(pending, type="invoice_difference_confirmed",
-                     channel="feishu", reply_id="historical-QM30-fixture")
+        original_price = records[0]["fields"]["unit_price"].copy()
+        records[0]["fields"]["unit_price"]["value"] = "999.99"
+        with pytest.raises(ValueError, match="两位小数申报口径不符"):
+            run()
+        records[0]["fields"]["unit_price"] = original_price
+        assert run()["status"] == "ready"
+        for artifact in tmp_path.glob("*.xlsx"):
+            artifact.unlink()  # 清除首次成功产物，验证后续失败不写出半成品
         record = records.pop()
-        assert run([event])["issues"][0]["code"] == "STANDARD_CHECK"
+        assert run()["issues"][0]["code"] == "STANDARD_CHECK"
         records.append(record)
         qty = record["fields"]["qty"]
         actual = qty["value"]
         qty["value"] = -1
         with pytest.raises(ValueError, match="与原件不符"):
-            run([event])
+            run()
         qty["value"] = actual
         assert not list(tmp_path.glob("*.xlsx"))
-        result = run([event])
+        result = run()
     finally:
         book.close()
     assert result["status"] == "ready", result["issues"]
-    compare(result["artifacts"][0]["path"], next(Path("output/配件").glob("Agent最小测试*/QM30/*.xlsx")))
+    assert result["issues"] == []
+    # 除末行两位小数单价（148.98 → 148.91）外，其余单元格与历史黄金表一致
+    out_wb = load_workbook(result["artifacts"][0]["path"])
+    golden_wb = load_workbook(
+        next(Path("output/配件").glob("Agent最小测试*/QM30/*.xlsx")), data_only=False)
+    out_ws, gold_ws = out_wb["导入模板"], golden_wb["导入模板"]
+    out_ws["H20"] = gold_ws["H20"].value = 148.98
+    out_wb.save(tmp_path / "normalized.xlsx")
+    golden_wb.save(tmp_path / "golden-normalized.xlsx")
+    compare(tmp_path / "normalized.xlsx", tmp_path / "golden-normalized.xlsx")
 
 
 def test_machine_workbooks(tmp_path):

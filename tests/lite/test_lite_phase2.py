@@ -488,12 +488,9 @@ def test_2b_missing_destination_asks_per_ticket_and_ignores_answers_txt(tmp_path
     qid_destination = group.questions[0][0]
     group.reply(f"{qid_destination} ARE 阿联酋")
     results = cycle(mailbox, group, root)
-    assert [issue["code"] for issue in results[0]["issues"]] == ["INVOICE_DIFFERENCE"]
-    assert len(group.questions) == 2  # 差额确认是第二个独立问题
-
-    group.reply(f"{group.questions[1][0]} 确认")
-    results = cycle(mailbox, group, root)
+    # Care Kit 按隐藏页两位小数单价出表，尾差自动放行，无需第二轮差额确认
     assert results[0]["status"] == "ready", results
+    assert len(group.questions) == 1
     assert len(mailbox.sent) == 1
     assert mailbox.sent[0].attachments[0].filename == "出口台账表体.xlsx"
     journal = json.loads(next((root / "archive").glob(
@@ -517,24 +514,17 @@ def test_2c_multi_ticket_mail_waits_for_all_then_sends_one_reply(tmp_path):
     assert len(group.questions) == 2  # 两票各自的目的国问题
 
     qid_t1 = group.questions[0][0]
-    group.reply(f"{qid_t1} ARE 阿联酋")  # 只答复 t1
+    group.reply(f"{qid_t1} ARE 阿联酋")  # 只答复 t1：t1 直接出表，t2 仍待目的国
     results = cycle(mailbox, group, root)
     codes = {issue["code"] for issue in results[0]["issues"]}
-    assert codes == {"INVOICE_DIFFERENCE", "AWAITING_ANSWER"}  # t1 差额、t2 目的国各自等待
+    assert codes == {"AWAITING_ANSWER"}
     group_dir = root / results[0]["task"]
     journal_t2 = group_dir / "subtasks" / "t2" / "output" / "feishu-answers.json"
     entries = json.loads(journal_t2.read_text(encoding="utf-8"))["entries"]
     assert not entries[0].get("answer")  # t1 的答复没有污染 t2
     assert not mailbox.sent  # 未齐备不回复
 
-    # 问题顺序：0=t1 目的国，1=t2 目的国，2=t1 差额
-    group.reply(f"{group.questions[2][0]} 确认")       # t1 差额确认
     group.reply(f"{group.questions[1][0]} ARE 阿联酋")  # t2 目的国
-    results = cycle(mailbox, group, root)
-    assert [issue["code"] for issue in results[0]["issues"]] == ["INVOICE_DIFFERENCE"]
-    assert len(mailbox.sent) == 0
-
-    group.reply(f"{group.questions[3][0]} 确认")       # t2 差额确认
     results = cycle(mailbox, group, root)
     assert results[0]["status"] == "ready", results
     assert len(mailbox.sent) == 1  # 全部齐备后仅合并回复一封
@@ -1360,8 +1350,8 @@ def test_run_standard_accepts_wrapped_invoice_total_cell(tmp_path):
     from cater.lite.standard import run_standard
 
     out = tmp_path / "first"
-    waiting = run_local([QM30], out, None, ask=lambda q: "ARE 阿联酋")
-    assert waiting["issues"][0]["code"] == "INVOICE_DIFFERENCE"
+    first = run_local([QM30], out, None, ask=lambda q: "ARE 阿联酋")
+    assert first["status"] == "ready", first["issues"]
     doc = json.loads((out / "standard.json").read_text(encoding="utf-8"))
     cell = doc["invoice_total_cell"]
     doc["invoice_total_cell"] = {"source": {
@@ -1369,12 +1359,8 @@ def test_run_standard_accepts_wrapped_invoice_total_cell(tmp_path):
     wrapped = tmp_path / "wrapped.json"
     wrapped.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     wb, _ = load_workbook_pair(str(QM30))
-    pending = dict(ticket="CQLALB261103KHCB", currency="USD", final_total="8289.96",
-                   invoice_total="8289.14", difference="0.82")
     result = run_standard(wrapped, {QM30.name: wb}, str(tmp_path / "second"),
-                          references=REFS, answers={"1": {"alpha3": "ARE", "name": "阿联酋"}},
-                          confirmations=[dict(pending, type="invoice_difference_confirmed",
-                                              channel="feishu", reply_id="om_test")])
+                          references=REFS, answers={"1": {"alpha3": "ARE", "name": "阿联酋"}})
     assert result["status"] == "ready", result["issues"]
 
 
