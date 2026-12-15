@@ -1,10 +1,17 @@
 """Validate a sourced parts standard before calling the core writer."""
+from decimal import Decimal, ROUND_HALF_UP
+
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from cater.core.api import process_standard
 from cater.core.models import Issue
+from cater.core.numbertext import to_decimal
 
 from .checker import check_invoice_lines, invoice_difference
+
+CENT = Decimal("0.01")
+# 两位小数申报单价乘回数量后的最大允许舍入残差（美元）
+MAX_2DP_TOTAL_RESIDUAL = Decimal("0.05")
 
 
 class StandardRejected(ValueError):
@@ -36,43 +43,81 @@ class StandardCheckFailed(ValueError):
 
 
 def process_parts_standard(task_id, parsed, destination, output_dir, *, invoice,
-                           coverage, invoice_total_cell, confirmations=()):
+                           coverage, invoice_total_cell, confirmations=(),
+                           detail_sheet=None, allow_rounding_residual=False):
     """Use the same records for checking and output.
 
     Confirmations come from the task log. Coverage and total locations describe
-    the invoice region selected for the ticket.
+    the invoice region selected for the ticket. When ``allow_rounding_residual``
+    is set (Care Kit 2-decimal declaration), line amounts are recomputed from
+    ``qty * unit_price`` and a cent-level residual against the visible invoice
+    total is accepted without parking on ``INVOICE_DIFFERENCE``.
     """
+    detail_sheet = detail_sheet or invoice
     lines = []
     issues = []
     pending = None
+    rounding = None
     amount_column = coverage["amount_column"]
     for record in parsed.records:
         line = {"row": record.row_index}
         for name in ("part_code", "qty", "unit_price"):
             field = record.fields.get(name)
             source = field.source if field else None
-            if not source or source.sheet != invoice.title or not source.cell:
+            if not source or source.sheet != detail_sheet.title or not source.cell:
                 issues.append(Issue(code="MISSING_SOURCE", field=name,
                                     record_key=record.part_code, message="缺少发票单元格来源"))
                 continue
             line[name] = {"cell": source.cell,
                           "value": record.part_code if name == "part_code" else field.value}
-        amount = invoice.cell(*coordinate_to_tuple(f"{amount_column}{record.row_index}"))
-        line["amount"] = {"cell": amount.coordinate, "value": amount.value}
+        source_amount = detail_sheet.cell(*coordinate_to_tuple(f"{amount_column}{record.row_index}"))
+        if allow_rounding_residual and {"qty", "unit_price"} <= line.keys():
+            qty = to_decimal(line["qty"]["value"])
+            price = to_decimal(line["unit_price"]["value"])
+            declared_amount = (qty * price).quantize(CENT, ROUND_HALF_UP)
+            operation = record.fields["unit_price"].operation or {}
+            base_price = price - Decimal(operation.get("adjust_cents", 0)) / Decimal(100)
+            base_amount = (qty * base_price).quantize(CENT, ROUND_HALF_UP)
+            source_value = to_decimal(source_amount.value)
+            if source_value is None or abs(base_amount - source_value) > Decimal("0.02"):
+                issues.append(Issue(
+                    code="STANDARD_CHECK", record_key=record.part_code,
+                    message=f"amount mismatch at row {record.row_index}: "
+                            f"两位小数申报金额 {base_amount} 与来源 {source_amount.coordinate}={source_value} 偏差超过 0.02"))
+            line["amount"] = {"cell": source_amount.coordinate, "value": declared_amount}
+        else:
+            line["amount"] = {"cell": source_amount.coordinate, "value": source_amount.value}
         lines.append(line)
-    if not issues:
+    if not issues and not allow_rounding_residual:
         options = {key: coverage[key] for key in ("first", "last", "key_column", "total_cell")}
         issues.extend(Issue(code="STANDARD_CHECK", message=error)
-                      for error in check_invoice_lines(invoice, lines, **options))
+                      for error in check_invoice_lines(detail_sheet, lines, **options))
+    elif not issues:
+        expected_rows = {r for r in range(coverage["first"], coverage["last"] + 1)
+                         if detail_sheet.cell(*coordinate_to_tuple(f"{coverage['key_column']}{r}")).value not in (None, "")}
+        if {line["row"] for line in lines} != expected_rows:
+            issues.append(Issue(code="STANDARD_CHECK", message="coverage mismatch"))
     if not issues:
-        try:
-            pending = invoice_difference(parsed.invoice_no, invoice.cell(*coordinate_to_tuple(coverage["total_cell"])).value,
-                                         invoice.cell(*coordinate_to_tuple(invoice_total_cell)).value, confirmations)
-        except ValueError as exc:
-            issues.append(Issue(code="MISSING_TOTAL", message=str(exc)))
-        else:
-            if pending:
-                issues.append(Issue(code="INVOICE_DIFFERENCE", message=str(pending)))
+        invoice_total = to_decimal(invoice.cell(*coordinate_to_tuple(invoice_total_cell)).value)
+        declared_total = sum((line["amount"]["value"] for line in lines), Decimal(0))
+        if allow_rounding_residual and invoice_total is not None:
+            residual = declared_total - invoice_total
+            if abs(residual) <= MAX_2DP_TOTAL_RESIDUAL:
+                rounding = {"declared_total": str(declared_total.quantize(CENT, ROUND_HALF_UP)),
+                            "invoice_total": str(invoice_total.quantize(CENT, ROUND_HALF_UP)),
+                            "residual": str(residual.quantize(CENT, ROUND_HALF_UP))}
+                parsed.layout["price_rounding"] = rounding
+        if rounding is None:
+            try:
+                pending = invoice_difference(
+                    parsed.invoice_no,
+                    detail_sheet.cell(*coordinate_to_tuple(coverage["total_cell"])).value,
+                    invoice_total, confirmations)
+            except ValueError as exc:
+                issues.append(Issue(code="MISSING_TOTAL", message=str(exc)))
+            else:
+                if pending:
+                    issues.append(Issue(code="INVOICE_DIFFERENCE", message=str(pending)))
     result = process_standard(task_id, "parts", parsed, destination, output_dir, issues=issues)
     if pending:
         result["invoice_difference"] = pending
@@ -135,6 +180,45 @@ def read_source_value(entry, workbooks, mail_tables=None, *, field=None):
             "SOURCE_LOCATION_INVALID", field, f"标准件来源位置无效：{exc}",
             source=location_info, observed={"error": str(exc)}) from exc
 
+    round_dp = entry.get("round_dp")
+    adjust_cents = entry.get("adjust_cents", 0)
+    if round_dp is not None and round_dp != 2:
+        raise StandardCheckFailed(
+            "ROUND_DP_INVALID", field, "round_dp 仅支持 2（两位小数申报单价）",
+            observed={"round_dp": round_dp})
+    if (not isinstance(adjust_cents, int) or isinstance(adjust_cents, bool)
+            or abs(adjust_cents) > 100 or (adjust_cents and round_dp != 2)):
+        raise StandardCheckFailed(
+            "PRICE_ADJUST_INVALID", field, "adjust_cents 须为 ±100 内的整数分，且须配合 round_dp=2",
+            observed={"adjust_cents": adjust_cents})
+    if actual in (None, ""):
+        raise StandardCheckFailed(
+            "SOURCE_VALUE_EMPTY", field, f"原件来源为空：{location.to_dict()}",
+            source=location.to_dict(), observed={"actual": actual})
+    operation = None
+    if round_dp == 2:
+        if not isinstance(actual, (int, float)) or isinstance(actual, bool):
+            raise StandardCheckFailed(
+                "ROUND_DP_INVALID", field, "两位小数舍入仅适用于数值单元格",
+                source=location.to_dict(), observed={"actual": actual})
+        normalized = to_decimal(actual).quantize(CENT, ROUND_HALF_UP)
+        if adjust_cents:
+            normalized += Decimal(adjust_cents) / Decimal(100)
+        if "value" in entry:
+            expected = to_decimal(value)
+            matched = (expected is not None and expected.is_finite()
+                       and expected == normalized)
+            if not matched:
+                raise StandardCheckFailed(
+                    "STANDARD_VALUE_MISMATCH", field,
+                    f"标准件值与两位小数申报口径不符：期望 {value!r}，"
+                    f"来源 {location.sheet}!{location.cell}={actual!r} 舍入调整为 {normalized}",
+                    source=location.to_dict(),
+                    observed={"expected": value, "actual": actual, "normalized": str(normalized)})
+        operation = {"rule": "round_half_up", "dp": 2, "raw": str(actual)}
+        if adjust_cents:
+            operation["adjust_cents"] = adjust_cents
+        return FieldValue(normalized, normalized, location, operation=operation)
     if isinstance(actual, (int, float)) and not isinstance(actual, bool):
         expected = to_decimal(value)
         matched = expected is not None and expected.is_finite() and expected == to_decimal(actual)
@@ -145,15 +229,18 @@ def read_source_value(entry, workbooks, mail_tables=None, *, field=None):
             "STANDARD_VALUE_MISMATCH", field,
             f"标准件值与原件不符：期望 {value!r}，实际读到 {actual!r}",
             source=location.to_dict(), observed={"expected": value, "actual": actual})
-    if actual in (None, ""):
-        raise StandardCheckFailed(
-            "SOURCE_VALUE_EMPTY", field, f"原件来源为空：{location.to_dict()}",
-            source=location.to_dict(), observed={"actual": actual})
     return FieldValue(actual, actual, location)
 
 
 def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_total_cell):
-    """Keep the known Care Kit allocation sheet authoritative over its duplicate."""
+    """Validate the Care Kit two-sheet layout and select the 2-dp detail sheet.
+
+    Returns ``(detail_sheet, allow_rounding_residual)``. When the supplemental
+    sheet already carries merged final prices (no separate customs row, matching
+    invoice total), unit_price/qty/part_code must come from that sheet with
+    ``round_dp=2``. Otherwise prices fall back to the visible sheet's O/P
+    columns, also declared at 2 decimal places.
+    """
     for sheet_name in workbook.sheetnames:
         sheet = workbook[sheet_name]
         header = sheet.cell(6, 7).value
@@ -167,14 +254,9 @@ def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_to
             total_label = str(sheet.cell(total_row, 1).value or "").strip().upper()
             if not total_label.startswith("TOTAL AMOUNT") or sheet.cell(total_row, 16).value is None:
                 continue
-            if (parsed.invoice_source.sheet != sheet_name or coverage["amount_column"] != "P"
-                    or coverage["total_cell"] != f"P{total_row}"
-                    or invoice_total_cell != f"J{total_row}"
-                    or any(record.fields["unit_price"].source.cell != f"O{record.row_index}"
-                           for record in parsed.records)):
+            if parsed.invoice_source.sheet != sheet_name or invoice_total_cell != f"J{total_row}":
                 raise ValueError(
-                    f"本票有费用分摊，价格须取 {sheet_name!r} 的 O 列和 P 列，"
-                    f"最终合计取 P{total_row}，发票金额取 J{total_row}。")
+                    f"本票有费用分摊，发票号须取 {sheet_name!r}，发票金额取 J{total_row}。")
             for supplemental_name in workbook.sheetnames:
                 if supplemental_name == sheet_name:
                     continue
@@ -193,8 +275,46 @@ def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_to
                             raise ValueError(
                                 f"本票双发票页的 HS、中文品名、申报要素须取 "
                                 f"{supplemental_name!r} 的 M/N/O 列，并核对同行料号。")
+                merged_total_row = coverage["last"] + 1
+                merged_label = str(supplemental.cell(merged_total_row, 1).value or "").strip().upper()
+                visible_total = to_decimal(sheet.cell(total_row, 10).value)
+                merged_total = to_decimal(supplemental.cell(merged_total_row, 10).value)
+                has_fee_row = any(
+                    str(cell.value or "").strip().upper().startswith(
+                        ("APPLY TO CUTOMS", "APPLY TO CUSTOMS"))
+                    for cell in supplemental["A"])
+                merged_pricing = (
+                    merged_label.startswith("TOTAL AMOUNT") and not has_fee_row
+                    and merged_total is not None and visible_total is not None
+                    and abs(merged_total - visible_total) < Decimal("0.005")
+                    and all(
+                        record.fields["unit_price"].source.sheet == supplemental_name
+                        and record.fields["unit_price"].source.cell == f"I{record.row_index}"
+                        and record.fields["qty"].source.sheet == supplemental_name
+                        and record.fields["part_code"].source.sheet == supplemental_name
+                        and to_decimal(supplemental.cell(record.row_index, 9).value) is not None
+                        and to_decimal(supplemental.cell(record.row_index, 10).value) is not None
+                        for record in parsed.records))
+                if merged_pricing:
+                    if any(record.fields["unit_price"].operation is None
+                           or record.fields["unit_price"].operation.get("dp") != 2
+                           for record in parsed.records):
+                        raise ValueError(
+                            f"已合并杂费的 {supplemental_name!r} 单价须按 round_dp=2 两位小数申报。")
+                    return supplemental, True
                 break
-            return
+            if (coverage["amount_column"] != "P" or coverage["total_cell"] != f"P{total_row}"
+                    or any(record.fields["unit_price"].source.cell != f"O{record.row_index}"
+                           for record in parsed.records)):
+                raise ValueError(
+                    f"本票有费用分摊，价格须取 {sheet_name!r} 的 O 列和 P 列，"
+                    f"最终合计取 P{total_row}，发票金额取 J{total_row}。")
+            if any(record.fields["unit_price"].operation is None
+                   or record.fields["unit_price"].operation.get("dp") != 2
+                   for record in parsed.records):
+                raise ValueError(f"{sheet_name!r} 的 O 列单价须按 round_dp=2 两位小数申报。")
+            return sheet, True
+    return None, False
 
 
 def _validated_records(document):
@@ -357,13 +477,14 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
             raise StandardCheckFailed(
                 "COVERAGE_INVALID", "coverage", "配件 coverage 缺少必要字段",
                 observed={"coverage": coverage})
-        check_allocated_kit_price(workbook, invoice_no, parsed, coverage,
-                                  invoice_total_cell)
+        detail_sheet, allow_residual = check_allocated_kit_price(
+            workbook, invoice_no, parsed, coverage, invoice_total_cell)
         return process_parts_standard(
             invoice_no, parsed, destination, output_dir,
             invoice=workbook[header.source.sheet],
             coverage=coverage, invoice_total_cell=invoice_total_cell,
-            confirmations=confirmations)
+            confirmations=confirmations, detail_sheet=detail_sheet,
+            allow_rounding_residual=allow_residual)
 
     parsed = MachineWorkbookResult(invoice_no=invoice_no, invoice_source=header.source)
     mail_rows = []

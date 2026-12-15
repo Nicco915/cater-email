@@ -1,10 +1,18 @@
 """Convert a recognized single-machine template into the normal Lite standard."""
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from cater.core.numbertext import to_decimal
+
+CENT = Decimal("0.01")
+
+
+def _2dp(value):
+    decimal = to_decimal(value)
+    return decimal.quantize(CENT, ROUND_HALF_UP) if decimal is not None else None
 
 
 def read_machine_recipe(recipe, workbooks, mail_tables, *, answer_id):
@@ -73,6 +81,51 @@ def read_machine_recipe(recipe, workbooks, mail_tables, *, answer_id):
                 weight_groups=[weights])
 
 
+def _merged_price_rows(invoice, supplement, first, last):
+    """True when the hidden sheet already merged customs into 2-dp final prices."""
+    if any(str(cell.value or "").strip().upper().startswith(
+            ("APPLY TO CUTOMS", "APPLY TO CUSTOMS")) for cell in supplement["A"]):
+        return False
+    visible_total = _2dp(invoice[f"J{last + 2}"].value)
+    merged_total = _2dp(supplement[f"J{last + 1}"].value)
+    if visible_total is None or merged_total is None or abs(visible_total - merged_total) >= Decimal("0.005"):
+        return False
+    return all(
+        supplement[f"D{row}"].value == invoice[f"D{row}"].value
+        and _2dp(supplement[f"H{row}"].value) == _2dp(invoice[f"H{row}"].value)
+        and to_decimal(supplement[f"I{row}"].value) is not None
+        and to_decimal(supplement[f"J{row}"].value) is not None
+        for row in range(first, last + 1))
+
+
+def _fallback_price_adjustments(invoice, rows, invoice_total_cell):
+    """Keep visible O-column 2-dp prices and nudge by ±0.01 to match invoice total."""
+    prices = {row: _2dp(invoice[f"O{row}"].value) for row in rows}
+    quantities = {row: int(to_decimal(invoice[f"H{row}"].value)) for row in rows}
+    target_cents = int((_2dp(invoice[invoice_total_cell].value) * 100).to_integral_value())
+    residual = target_cents - sum(quantities[row] * int(prices[row] * 100) for row in rows)
+    # 优先调整末行；除不尽时按数量从小到大用 ±1 美分单价逐步收敛
+    ordered = [rows[-1]] + sorted(rows[:-1], key=lambda row: quantities[row])
+    adjustments = {row: 0 for row in rows}
+    for row in ordered:
+        qty = quantities[row]
+        if not residual or qty <= 0:
+            continue
+        if residual % qty == 0:
+            step = residual // qty
+            if prices[row] + Decimal(step) / 100 > 0:
+                adjustments[row] += step
+                prices[row] += Decimal(step) / 100
+                residual = 0
+                break
+        step = int(round(Decimal(residual) / Decimal(qty)))
+        if step and prices[row] + Decimal(step) / 100 > 0:
+            adjustments[row] += step
+            prices[row] += Decimal(step) / 100
+            residual -= step * qty
+    return {row: (prices[row], adjustments[row]) for row in rows}
+
+
 def read_parts_recipe(recipe, workbooks, *, answer_id):
     """Match the known dual-invoice Care Kit layout, using this ticket's cells."""
     if len(workbooks) != 1:
@@ -105,16 +158,38 @@ def read_parts_recipe(recipe, workbooks, *, answer_id):
     if len(totals) != 1:
         return None
     total = totals[0]
-    coverage = recipe["coverage"]
+    invoice, supplement = workbook[roles["invoice"]], workbook[roles["supplement"]]
+    coverage = dict(recipe["coverage"])
+    first, last = coverage["first"], coverage["last"]
+    merged = _merged_price_rows(invoice, supplement, first, last)
+    price_role = "supplement" if merged else "invoice"
+    price_col = "I" if merged else "O"
+    if merged:
+        coverage["amount_column"] = "J"
+        coverage["total_cell"] = f"J{last + 1}"
+    fallback = {} if merged else _fallback_price_adjustments(
+        invoice, range(first, last + 1), recipe["invoice_total_cell"])
     records = []
-    for row in range(coverage["first"], coverage["last"] + 1):
+    for row in range(first, last + 1):
         key_cell = f"{coverage['key_column']}{row}"
         code = value("invoice", key_cell)
         if not code or value("supplement", key_cell) != code:
             return None
-        fields = {key: reference(role, f"{column}{row}")
+        fields = {key: reference("supplement" if merged else role, f"{column}{row}")
                   for role in ("invoice", "supplement")
-                  for key, column in recipe[role + "_columns"].items()}
+                  for key, column in recipe[role + "_columns"].items()
+                  if key != "unit_price"}
+        if merged:
+            fields["unit_price"] = reference(price_role, f"{price_col}{row}")
+            fields["unit_price"]["round_dp"] = 2
+            fields["unit_price"]["value"] = str(_2dp(value(price_role, f"{price_col}{row}")))
+        else:
+            price, adjust = fallback[row]
+            fields["unit_price"] = reference(price_role, f"{price_col}{row}")
+            fields["unit_price"]["round_dp"] = 2
+            fields["unit_price"]["value"] = str(price)
+            if adjust:
+                fields["unit_price"]["adjust_cents"] = adjust
         records.append(dict(row=row, fields=fields))
     return dict(version=1, kind="parts", invoice_no=reference("invoice", number),
                 destination_answer=answer_id, records=records, coverage=coverage,
