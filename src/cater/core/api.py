@@ -1428,6 +1428,8 @@ def _finish_parts(task_id, destination, parsed, country_index,
         # 费用行与授权舍入差留痕（仅审计展示，不参与结构指纹）。
         "kit_invoice": parsed.layout.get("kit_invoice"),
         "kit_packing": parsed.layout.get("kit_packing"),
+        # 两位小数申报单价相对发票总额的舍入残差（仅审计留痕，不参与结构指纹）
+        "price_rounding": parsed.layout.get("price_rounding"),
         "checks": parsed.layout.get("checks", []),
         # 冻结映射执行期复核留痕（与整机路径一致；未携带冻结映射的
         # 既有路径为 None，不影响 v1 兼容）。

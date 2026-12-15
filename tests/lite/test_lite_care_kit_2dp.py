@@ -52,7 +52,9 @@ def test_care_kit_2dp_uses_hidden_sheet_without_difference_wait(tmp_path, prefix
         assert len(unit_price["value"].partition(".")[2]) == 2
     pairs = _ledger_totals(result["artifacts"][0]["path"])
     assert all(round(price, 2) == price for _, price in pairs)
-    assert round(sum(qty * price for qty, price in pairs), 2) == expected_total
+    total = round(sum(qty * price for qty, price in pairs), 2)
+    assert total == expected_total
+    assert result["price_rounding"]["declared_total"] == f"{expected_total:.2f}"
 
 
 def test_care_kit_2dp_fallback_to_visible_sheet_with_adjust_cents(tmp_path):
