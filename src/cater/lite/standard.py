@@ -312,6 +312,10 @@ def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_to
                 raise ValueError(f"{sheet_name!r} 的 O 列单价须按 round_dp=2 两位小数申报。")
             expected_prices = _fallback_price_adjustments(
                 sheet, range(12, row), invoice_total_cell)
+            if expected_prices is None:
+                raise StandardCheckFailed(
+                    "MISSING_TOTAL", "invoice_total_cell",
+                    f"发票总额或明细数量/单价缺失或无效：{invoice_total_cell}")
             for record in parsed.records:
                 field = record.fields["unit_price"]
                 if field.value != expected_prices[record.row_index][0]:

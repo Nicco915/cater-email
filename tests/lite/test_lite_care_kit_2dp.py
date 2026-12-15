@@ -193,3 +193,36 @@ def test_care_kit_checks_actual_declared_total_against_invoice(tmp_path, residua
         assert result["invoice_difference"]["final_total"] == "1500.00"
         assert result["invoice_difference"]["invoice_total"] == "1500.06"
         assert not list(tmp_path.glob("*.xlsx"))
+
+
+def test_care_kit_missing_invoice_total_is_clean_rejection_not_typeerror(tmp_path):
+    source = _fixture("QM30")
+    book = load_workbook(source, data_only=True)
+    book["Invoice  (2)"]["J27"] = 9999  # 强制走可见页回退
+    book["Invoice "]["J28"] = None
+    # 配方不吞异常，交回模型路径
+    assert read_parts_recipe(RECIPE, {source.name: book}, answer_id="1") is None
+
+    from cater.lite.recipes import _2dp
+    document = read_parts_recipe(RECIPE, {source.name: load_workbook(source, data_only=True)},
+                                 answer_id="1")
+    # 改为可见页 O/P 引用，直达内核回退分支的 _fallback_price_adjustments
+    document["coverage"] = {"first": 12, "last": 26, "key_column": "D",
+                            "amount_column": "P", "total_cell": "P28"}
+    for record in document["records"]:
+        row = record["row"]
+        for field, col in (("part_code", "D"), ("qty", "H"), ("net_weight", "L"), ("coo", "C")):
+            record["fields"][field]["source"] = {
+                "type": "workbook", "file": source.name, "sheet": "Invoice ", "cell": f"{col}{row}"}
+        raw_o = book["Invoice "][f"O{row}"].value
+        record["fields"]["unit_price"] = {
+            "source": {"type": "workbook", "file": source.name, "sheet": "Invoice ", "cell": f"O{row}"},
+            "round_dp": 2, "value": str(_2dp(raw_o))}
+    payload = tmp_path / "standard.json"
+    payload.write_text(json.dumps(document), encoding="utf-8")
+    book["Invoice "]["J28"] = None
+    with pytest.raises(StandardCheckFailed) as rejected:
+        run_standard(payload, {source.name: book}, str(tmp_path),
+                     answers={"1": {"alpha3": "TZA"}})
+    assert rejected.value.code == "MISSING_TOTAL"
+    assert not list(tmp_path.glob("*.xlsx"))

@@ -102,10 +102,19 @@ def _merged_price_rows(invoice, supplement, first, last):
 
 
 def _fallback_price_adjustments(invoice, rows, invoice_total_cell):
-    """Keep visible O-column 2-dp prices and nudge by ±0.01 to match invoice total."""
+    """Keep visible O-column 2-dp prices and nudge by ±0.01 to match invoice total.
+
+    Returns None when the invoice total or any detail price/quantity is missing
+    or non-positive, so callers can reject cleanly instead of raising TypeError.
+    """
+    target_total = _2dp(invoice[invoice_total_cell].value)
     prices = {row: _2dp(invoice[f"O{row}"].value) for row in rows}
-    quantities = {row: int(to_decimal(invoice[f"H{row}"].value)) for row in rows}
-    target_cents = int((_2dp(invoice[invoice_total_cell].value) * 100).to_integral_value())
+    raw_quantities = {row: to_decimal(invoice[f"H{row}"].value) for row in rows}
+    if (target_total is None or any(price is None for price in prices.values())
+            or any(qty is None or qty <= 0 for qty in raw_quantities.values())):
+        return None
+    quantities = {row: int(qty) for row, qty in raw_quantities.items()}
+    target_cents = int((target_total * 100).to_integral_value())
     residual = target_cents - sum(quantities[row] * int(prices[row] * 100) for row in rows)
     # 优先调整末行；除不尽时按数量从小到大用 ±1 美分单价逐步收敛
     ordered = [rows[-1]] + sorted(rows[:-1], key=lambda row: quantities[row])
@@ -172,6 +181,8 @@ def read_parts_recipe(recipe, workbooks, *, answer_id):
         coverage["total_cell"] = f"J{last + 1}"
     fallback = {} if merged else _fallback_price_adjustments(
         invoice, range(first, last + 1), recipe["invoice_total_cell"])
+    if fallback is None:
+        return None
     records = []
     for row in range(first, last + 1):
         key_cell = f"{coverage['key_column']}{row}"
