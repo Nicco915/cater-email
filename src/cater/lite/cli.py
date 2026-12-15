@@ -342,8 +342,32 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
                     return confirmed_answer
                 return _call_ask(original_ask, question, field=field, fields=fields)
         else:
-            # 原件内容目的国明确且一致：直接采用并保留来源
-            ask = lambda question, **kwargs: derived  # noqa: E731
+            # 原件内容目的国明确且一致：首问直接采用并注明来源（非人工答复），
+            # 避免模型把资料提取值误认为操作员结论；若模型仍换措辞追问，
+            # 说明其发现单证冲突，转交真实业务通道裁定
+            original_ask = ask
+            prior_destination = next(
+                (effective for entry, effective in reversed(_journal_answered_entries(journal))
+                 if entry.get("field") == "destination"), None)
+            strong_answer_used = False
+            if prior_destination is not None:
+                confirmed_answer = prior_destination["answer"]
+                destination["confirmed_answer"] = confirmed_answer
+
+            def ask(question, field=None, fields=None):
+                nonlocal strong_answer_used, confirmed_answer
+                if fields or (field and field != "destination"):
+                    return _call_ask(original_ask, question, field=field, fields=fields)
+                if confirmed_answer is None and not strong_answer_used:
+                    strong_answer_used = True
+                    return f"{derived}（来源：本票资料明确标注，非人工答复）"
+                if confirmed_answer is not None and not strong_answer_used:
+                    strong_answer_used = True
+                    return confirmed_answer
+                reply = _call_ask(original_ask, question, field=field, fields=fields)
+                confirmed_answer = reply
+                destination["confirmed_answer"] = reply
+                return reply
     books, tables, answers = {}, {}, _seed_answers_from_journal(
         output / "feishu-answers.json")
     with ExitStack() as stack:

@@ -462,3 +462,72 @@ def test_hidden_sheets_annotated_in_list_files_and_prompt(tmp_path, monkeypatch)
     assert results["s2"][0]["cells"]["E10"] == "INVOICE NO.: LIVE-NEW"
     assert results["s3"][0]["cells"]["E10"] == "INVOICE NO.: STALE-OLD"  # 正常隐藏辅助页仍可读
     assert "优先以 visible 页为正式发票依据" in PROMPT
+
+
+def test_strong_destination_candidate_second_ask_reaches_business_and_allows_override(
+        tmp_path, monkeypatch):
+    """生产回归（mail-a11fee697589b9fd）：正文强标签「目的国：中国」与菲律宾买方冲突时，
+    首问自动标注来源，模型二次追问必须发给业务，业务更正为菲律宾后按 PHL 出表。"""
+    import cater.lite.standard as standard
+    from cater.lite.cli import run_local
+
+    source = make_workbook(tmp_path / "castle.xlsx")
+    out = tmp_path / "out"
+    strong = {"alpha3": "CHN", "name": "中国", "confirmation_needed": False,
+              "evidence": [{"rule": "label_zh", "text": "中国", "alpha3": "CHN", "source": "body"}]}
+
+    def fake_run_standard(path, books, output_dir, **kwargs):
+        answers = kwargs["answers"]
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        chosen = answers[doc["destination_answer"]]
+        assert chosen["alpha3"] == "PHL"
+        return {"status": "ready", "issues": [], "artifacts": [],
+                "business_identity": "SYN-CASTLE"}
+
+    monkeypatch.setattr(standard, "run_standard", fake_run_standard)
+    steps = iter([
+        call("ask_business", {"question": "请确认目的国？", "field": "destination"}, "ask-1"),
+        call("ask_business", {"question": "买方为菲律宾公司，与正文中国矛盾，请确认？", "field": "destination"}, "ask-2"),
+        call("submit_standard", {"document": {
+            "version": 1, "kind": "parts", "invoice_no": "X", "destination_answer": "1"}}, "sub-1"),
+    ])
+    seen = []
+
+    class ConflictModel:
+        def __call__(self, messages, tools):
+            last = messages[-1]
+            if last["role"] == "tool":
+                seen.append(json.loads(last["content"]))
+            return next(steps)
+
+    # 第一次运行：二次追问挂起等待业务答复
+    waiting = run_local([source], out, ConflictModel(), destination=strong,
+                        ask=lambda q, **kw: (_ for _ in ()).throw(
+                            AwaitingAnswer("等待飞书答复", question_id="QPHL")))
+    assert waiting["status"] == "waiting_input"
+    assert waiting["issues"][0]["code"] == "AWAITING_ANSWER"
+    assert "非人工答复" in seen[0]["answer"]  # 首问来自资料标注；二次追问进入业务通道并挂起
+
+    # 业务在飞书答复「菲律宾」后重跑：内核按最新人工答复 PHL 放行
+    from cater.lite.feishu import ticket_ask
+    class Group:
+        chat_id = "oc_test"
+        def send(self, kind, content, *, request_id=None):
+            return "om_q_phl"
+        def history(self, start_time):
+            return iter([])
+    (out / "feishu-answers.json").write_text(json.dumps({"entries": [{
+        "question_id": "QPHL", "question": "买方为菲律宾公司，与正文中国矛盾，请确认？",
+        "field": "destination", "context": "castle.xlsx", "message_id": "om_q_phl",
+        "answer": {"answer": "菲律宾", "reply_id": "om_r_phl"}}]}, ensure_ascii=False),
+        encoding="utf-8")
+    steps2 = iter([
+        call("submit_standard", {"document": {
+            "version": 1, "kind": "parts", "invoice_no": "X", "destination_answer": "2"}}, "sub-1"),
+    ])
+    ConflictModel.__call__ = lambda self, messages, tools: (
+        seen.append(json.loads(messages[-1]["content"])) if messages[-1]["role"] == "tool" else None
+    ) or next(steps2)
+    result = run_local([source], out, ConflictModel(), destination=strong,
+                       ask=ticket_ask(Group(), out / "feishu-answers.json", "castle.xlsx"))
+    assert result["status"] == "ready", result["issues"]
