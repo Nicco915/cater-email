@@ -1,4 +1,5 @@
 """Validate a sourced parts standard before calling the core writer."""
+import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from openpyxl.utils.cell import coordinate_to_tuple
@@ -13,6 +14,20 @@ from .recipes import _fallback_price_adjustments, _merged_price_rows
 CENT = Decimal("0.01")
 # 两位小数申报单价乘回数量后的最大允许舍入残差（美元）
 MAX_2DP_TOTAL_RESIDUAL = Decimal("0.05")
+_UNIT_QTY_RE = re.compile(
+    r"^\s*(\d+)\s*(?:UNITS?|SETS?|PKGS?|PACKAGES?|台|件|箱)\s*$", re.I)
+
+
+def _machine_qty(value):
+    """Parse a machine weight-group quantity, allowing a trailing unit word (e.g. '2 UNITS')."""
+    count = to_decimal(value)
+    if count is not None:
+        return count
+    if isinstance(value, str):
+        match = _UNIT_QTY_RE.match(value)
+        if match:
+            return Decimal(match.group(1))
+    return None
 
 
 class StandardRejected(ValueError):
@@ -539,9 +554,10 @@ def run_standard(path, workbooks, output_dir, *, mail_tables=None, references=No
         qty, net, gross = (verify(group.get(key), f"weight_groups[{group_index}].{key}")
                            for key in ("qty", "net", "gross"))
         msos = [verify(entry, f"weight_groups[{group_index}].msos").value for entry in group["msos"]]
-        count = to_decimal(qty.value)
+        count = _machine_qty(qty.value)
         if not count or count != len(set(msos)) or len(msos) != len(set(msos)):
-            raise ValueError("重量组数量与 MSO 清单不一致")
+            raise ValueError(
+                f"重量组数量（{qty.value!r}）与 MSO 清单（{len(msos)} 个）不一致")
         parsed.weight_groups.append(WeightGroup(
             msos, int(count), to_decimal(net.value), to_decimal(gross.value),
             net.source, qty.source, net.source, gross.source))

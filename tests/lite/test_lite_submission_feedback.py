@@ -453,3 +453,68 @@ def test_machine_mail_coordinate_error_keeps_table_row_column(tmp_path):
     assert exc.field == "records[19].mail_fields.mso"
     assert exc.source == {"file": "body.html", "type": "mail_html",
                           "table": 0, "row": 2, "column": 99}
+
+
+def test_machine_weight_group_accepts_unit_suffix_quantity(tmp_path, monkeypatch):
+    """生产回归（mail-a11fee697589b9fd）：箱单数量单元格为 '2 UNITS' / '1 UNIT' 时可解析。"""
+    import openpyxl
+    from cater.lite import standard as standard_mod
+
+    wb = openpyxl.Workbook()
+    inv, pl = wb.active, wb.create_sheet("Packing list")
+    inv.title = "Invoice"
+    inv["E6"] = "INVOICE NO.: CQLCPS-1"
+    for row, (mso, serial) in [(21, ("BGEMF", "H8R00556")), (22, ("BGEMC", "H8R00557")),
+                               (23, ("BGEME", "Y2400451"))]:
+        inv[f"B{row}"], inv[f"C{row}"], inv[f"D{row}"], inv[f"E{row}"], inv[f"F{row}"] = (
+            "818F", serial, f"PIN-{serial}", f"ENG-{serial}", mso)
+    pl["E9"], pl["F9"], pl["G9"] = "2 UNITS", 36770, 36770
+    pl["E10"], pl["F10"], pl["G10"] = "1 UNIT", 26175, 26175
+    src = tmp_path / "machine.xlsx"
+    wb.save(src)
+    from cater.core.parsing.workbook import load_workbook_pair
+    loaded, _ = load_workbook_pair(str(src))
+
+    def wb_ref(sheet, cell):
+        return {"source": {"type": "workbook", "file": src.name, "sheet": sheet, "cell": cell}}
+
+    def mail_ref(row, col):
+        return {"source": {"type": "mail_html", "file": "body.html", "table": 0,
+                           "row": row, "column": col}}
+
+    mail_rows = [[["MSO", "SN", "MODEL", "PIN", "ENG", "INV"]]]
+    records = []
+    for idx, (mso, serial) in enumerate([("BGEMF", "H8R00556"), ("BGEMC", "H8R00557"),
+                                         ("BGEME", "Y2400451")], 2):
+        mail_rows[0].append([mso, serial, "818F", f"PIN-{serial}", f"ENG-{serial}",
+                             "CQLCPS-1" if idx == 2 else ""])
+        wb_row = 21 + idx - 2
+        inv_fields = {k: wb_ref("Invoice", f"{c}{wb_row}")
+                      for k, c in [("model", "B"), ("loader", "C"), ("pin", "D"),
+                                   ("engine", "E"), ("mso", "F")]}
+        mail_fields = {k: mail_ref(idx, c) for k, c in
+                       [("mso", 1), ("serial_number", 2), ("invoice_no", 6)]}
+        if idx > 2:
+            mail_fields.pop("invoice_no")
+        records.append({"invoice_fields": inv_fields, "mail_fields": mail_fields})
+    doc = {
+        "version": 1, "kind": "machine",
+        "invoice_no": wb_ref("Invoice", "E6"), "destination_answer": "1",
+        "records": records,
+        "weight_groups": [
+            {"qty": wb_ref("Packing list", "E9"), "net": wb_ref("Packing list", "F9"),
+             "gross": wb_ref("Packing list", "G9"),
+             "msos": [mail_ref(2, 1), mail_ref(3, 1)]},
+            {"qty": wb_ref("Packing list", "E10"), "net": wb_ref("Packing list", "F10"),
+             "gross": wb_ref("Packing list", "G10"), "msos": [mail_ref(4, 1)]},
+        ],
+    }
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(standard_mod, "process_standard",
+                        lambda *a, **kw: {"status": "ready", "issues": [], "artifacts": []})
+    result = standard_mod.run_standard(
+        path, {src.name: loaded}, str(tmp_path / "out"),
+        mail_tables={"body.html": mail_rows},
+        answers={"1": {"alpha3": "PHL", "name": "菲律宾"}})
+    assert result["status"] == "ready", result["issues"]
