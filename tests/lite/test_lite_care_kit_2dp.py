@@ -102,3 +102,94 @@ def test_care_kit_2dp_large_discrepancy_still_rejected(tmp_path):
         run_standard(payload, {source.name: book}, str(tmp_path),
                      answers={"1": {"alpha3": "TZA"}})
     assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.parametrize("merged", [True, False])
+def test_care_kit_rejects_consistent_but_unauthorized_price_change(tmp_path, merged):
+    from decimal import Decimal
+
+    source = _fixture("QM30")
+    with source.open("rb") as file:
+        book = load_workbook(file, data_only=True)
+    if not merged:
+        book["Invoice  (2)"]["J27"] = 9999
+    document = read_parts_recipe(RECIPE, {source.name: book}, answer_id="1")
+    price = document["records"][-1]["fields"]["unit_price"]
+    price["adjust_cents"] = 100
+    book_price = book[price["source"]["sheet"]][price["source"]["cell"]].value
+    from cater.lite.recipes import _2dp
+
+    price["value"] = str(_2dp(book_price) + Decimal("1"))
+    payload = tmp_path / "standard.json"
+    payload.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(StandardCheckFailed) as rejected:
+        run_standard(payload, {source.name: book}, str(tmp_path),
+                     answers={"1": {"alpha3": "TZA"}})
+    assert rejected.value.code == "PRICE_ADJUST_INVALID"
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "missing", "quantity", "amount_column", "subtotal"])
+def test_care_kit_rejects_invalid_coverage_before_writing(tmp_path, problem):
+    source = _fixture("QM30")
+    book = load_workbook(source, data_only=True)
+    document = read_parts_recipe(RECIPE, {source.name: book}, answer_id="1")
+    if problem == "duplicate":
+        document["records"].append(document["records"][-1])
+    elif problem == "missing":
+        document["records"].pop()
+    elif problem == "quantity":
+        document["records"][0]["fields"]["qty"]["source"]["cell"] = "H13"
+    elif problem == "amount_column":
+        document["coverage"]["amount_column"] = "I"
+    else:
+        book["Invoice  (2)"]["J12"] = book["Invoice  (2)"]["J12"].value + 1
+    payload = tmp_path / "standard.json"
+    payload.write_text(json.dumps(document), encoding="utf-8")
+    if problem in {"quantity", "amount_column"}:
+        with pytest.raises(StandardCheckFailed):
+            run_standard(payload, {source.name: book}, str(tmp_path),
+                         answers={"1": {"alpha3": "TZA"}})
+    else:
+        result = run_standard(payload, {source.name: book}, str(tmp_path),
+                              answers={"1": {"alpha3": "TZA"}})
+        assert result["status"] != "ready"
+        assert any(issue["code"] == "STANDARD_CHECK" for issue in result["issues"])
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.parametrize("amount", [20, "20.00"])
+def test_ordinary_parts_accepts_numeric_or_text_line_amount(tmp_path, amount):
+    from test_lite_submission_feedback import make_workbook, parts_doc
+
+    source = make_workbook(tmp_path / "parts.xlsx")
+    book = load_workbook(source, data_only=True)
+    book["Invoice"]["F19"] = amount
+    payload = tmp_path / "standard.json"
+    payload.write_text(json.dumps(parts_doc(source, "E11")), encoding="utf-8")
+    result = run_standard(payload, {source.name: book}, str(tmp_path),
+                          answers={"1": {"alpha3": "TZA"}})
+    assert result["status"] == "ready", result["issues"]
+
+
+@pytest.mark.parametrize("residual,ready", [(0.05, True), (0.06, False)])
+def test_care_kit_checks_actual_declared_total_against_invoice(tmp_path, residual, ready):
+    source = _fixture("QM30")
+    book = load_workbook(source, data_only=True)
+    invoice = book["Invoice "]
+    for row in range(12, 27):
+        invoice[f"H{row}"], invoice[f"O{row}"], invoice[f"P{row}"] = 100, 1, 100
+    invoice["P28"] = 1500
+    invoice["J28"] = 1500 + residual
+    document = read_parts_recipe(RECIPE, {source.name: book}, answer_id="1")
+    payload = tmp_path / "standard.json"
+    payload.write_text(json.dumps(document), encoding="utf-8")
+    result = run_standard(payload, {source.name: book}, str(tmp_path),
+                          answers={"1": {"alpha3": "TZA"}})
+    assert (result["status"] == "ready") is ready
+    if ready:
+        assert result["issues"] == []
+    else:
+        assert result["invoice_difference"]["final_total"] == "1500.00"
+        assert result["invoice_difference"]["invoice_total"] == "1500.06"
+        assert not list(tmp_path.glob("*.xlsx"))

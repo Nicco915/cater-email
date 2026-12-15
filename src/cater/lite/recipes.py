@@ -86,6 +86,9 @@ def _merged_price_rows(invoice, supplement, first, last):
     if any(str(cell.value or "").strip().upper().startswith(
             ("APPLY TO CUTOMS", "APPLY TO CUSTOMS")) for cell in supplement["A"]):
         return False
+    total_label = str(supplement[f"A{last + 1}"].value or "").strip().upper()
+    if not total_label.startswith("TOTAL AMOUNT"):
+        return False
     visible_total = _2dp(invoice[f"J{last + 2}"].value)
     merged_total = _2dp(supplement[f"J{last + 1}"].value)
     if visible_total is None or merged_total is None or abs(visible_total - merged_total) >= Decimal("0.005"):
