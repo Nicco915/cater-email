@@ -72,7 +72,7 @@ parts 还需 gross_weight、packages、invoice_total_cell、coverage={first,last
 配件每条为 {row,fields:{part_code,qty,unit_price,net_weight,coo,hs_code,product_name,spec}}。
 machine 每条为 {invoice_fields:{mso,model,loader,pin,engine},mail_fields:{mso,invoice_no,order,dealer_code,
 dealer_order,material,serial_number,total_sales_price}}，若工作簿无 MSO，省略 invoice_fields.mso，靠完全相同的序列号关联邮件。invoice_fields.loader 是机器序列号，值应与邮件 SO Serial Number 完全相同。pin 是完整 PIN，engine 是发动机号；邮件表无发票号则省略 mail_fields.invoice_no。重量组 msos 引用邮件 MSO。
-所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
+所有 mail_fields 必须引用同一邮件表的同一行（包括 total_sales_price）。若邮件表部分行缺少发票号或发生错列（如第 11 列变成 PIN 号），仅保留与工作簿发票号一致行的 mail_fields.invoice_no，其余行省略该字段。提交未通过需修正时，保持完整 JSON 结构（version/kind/invoice_no/destination_answer/records/weight_groups）不变，只修改报错字段，不要删减字段或额外套嵌 document。另有顶层 weight_groups，和 records 同级。每组 qty、net、gross 均为引用对象，msos 为引用对象数组。
 遇到多个票或无法确定字段时向操作员询问。一条问题可包含多项（用 fields 标注字段名）；答复只解决部分项时，保留已解决项，
 仅就剩余项追问；同一字段换措辞追问时带上相同 field。答复不能解决问题时换措辞澄清（系统会以新编号关联上一轮），不要逐字重复同一问法。
 若业务目的国答复含口语化表述或标签（如「目的国法国」「这票发法国」），可在 submit_standard 中附 destination_normalized={quote: 原话中的国名原文片段, alpha3: 三位国家码, name: 标准国名}；
