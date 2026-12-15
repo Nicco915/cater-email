@@ -88,6 +88,8 @@ def _parse_business_answer(answer):
     """Normalize one business answer into the facts dict used by the kernel."""
     dest_match = re.search(r"(?:^|；)\s*destination\s*=\s*([^；]+)", answer, flags=re.I)
     candidate = (dest_match.group(1) if dest_match else answer).strip()
+    # 兼容旧 journal 中未剥净的飞书 @ 占位符（如「@_user_1英国」）
+    candidate = re.sub(r"^(?:@_user_\d+\s*)+", "", candidate)
     candidate = re.sub(r"^\s*更正\s*[:：]?\s*", "", candidate)
     candidate = re.sub(r"^[\s:：,，;；]+", "", candidate)
     stripped = re.sub(r"^(?:目的国|运抵国|到达国)\s*(?:(?:为|是|[:：])\s*)?",
@@ -143,6 +145,28 @@ def _seed_answers_from_journal(journal_path):
         if effective.get("fields"):
             seeded[key]["fields"] = dict(effective["fields"])
     return seeded
+
+
+_DESTINATION_RETRY_CODES = {
+    "UNKNOWN_COUNTRY", "MISSING_DESTINATION", "DESTINATION_CLARIFICATION_REQUIRED",
+    "DESTINATION_NORMALIZED_MISMATCH", "DESTINATION_QUOTE_NOT_IN_REPLY",
+}
+
+
+def _destination_clarification(result, raw_answer):
+    """Build a follow-up question when the destination answer cannot be mapped."""
+    if result.get("status") == "ready":
+        return None
+    issues = [issue for issue in result.get("issues", [])
+              if issue.get("blocking", True)
+              and (issue.get("code") in _DESTINATION_RETRY_CODES
+                   or (issue.get("code") == "STANDARD_REJECTED"
+                       and issue.get("field") in ("destination", "destination_answer")))]
+    if not issues:
+        return None
+    detail = f"「{raw_answer.strip()}」" if raw_answer and raw_answer.strip() else ""
+    return (f"目的国答复{detail}无法唯一映射为国家三位码，请重新回复标准国家名称或 ISO 三位码"
+            f"（如 GBR 英国、COD 刚果民主共和国）。原因：{issues[0].get('message', '')}")
 
 
 def run_scanned_ticket(directory, work, *, source):
@@ -258,7 +282,7 @@ def terminal_ask(question, field=None, fields=None):
 
 def run_local(sources, output, complete, *, references=None, ask=None, confirm_difference=None,
               recipe=None, destination=None):
-    from .standard import run_standard
+    from .standard import StandardRejected, run_standard
 
     sources = list(map(Path, sources))
     if len({path.name for path in sources}) != len(sources):
@@ -508,13 +532,35 @@ def run_local(sources, output, complete, *, references=None, ask=None, confirm_d
             matched_recipe, _ = matches[0]
             extra = {"reading_recipe": str(matched_recipe)}
             try:
+                latest_dest = (None if (destination and destination.get("alpha3"))
+                               else latest_destination_answer())
                 if confirmed_answer and confirmation and confirmation.get("consumed"):
                     answer_id = str(len(answers) + 1)
                     answers[answer_id] = _parse_business_answer(confirmed_answer)
+                elif latest_dest is not None:
+                    # 已有目的国答复（含上一轮澄清的新答复）：直接核验最新原话，
+                    # 避免按原问法重问时再次取回第一轮旧答复
+                    answer_id = str(len(answers) + 1)
+                    answers[answer_id] = _parse_business_answer(latest_dest["answer"])
+                    answers[answer_id]["raw"] = latest_dest["answer"]
                 else:
+                    # 首问保持原问法与无 field 身份，兼容旧 journal 中已答的同一问题；
+                    # 后续澄清再问时带 field="destination"，便于下一轮直接取最新答复
                     answer_id = ask_business("请确认本票目的国。")["answer_id"]
                 document = read_recipe(matched_recipe, books, tables, answer_id=answer_id)
-                result = submit_standard(document)
+                try:
+                    result = submit_standard(document)
+                except StandardRejected as rejected:
+                    if getattr(rejected, "field", None) not in ("destination", "destination_answer"):
+                        raise
+                    result = {"status": "waiting_input", "artifacts": [],
+                              "issues": [{"code": getattr(rejected, "code", None) or "STANDARD_REJECTED",
+                                          "field": "destination", "message": str(rejected)}]}
+                clarify = _destination_clarification(result, answers[answer_id].get("raw"))
+                if clarify is not None:
+                    # 配方通道无模型循环：目的国答复无法映射/不明确时不能静默定格，
+                    # 必须向业务发出带新编号的澄清问题并挂起等待答复
+                    ask_business(clarify, field="destination")
             except ConversationSuspended as suspended:
                 # 配方路径无模型循环可持久化：直接以等待结果交出，答复落盘后
                 # 下一轮由同一配方重新核验（确定性，无模型调用）

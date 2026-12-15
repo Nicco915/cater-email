@@ -300,6 +300,20 @@ def difference_question(pending, question_id):
             f"请引用本消息回复“确认”，或发送“{question_id} 确认”。")
 
 
+def _strip_leading_mentions(text, mentions):
+    """Strip leading Feishu ``@_user_N`` placeholders, even glued to text.
+
+    Feishu emits ``@_user_1英国`` without a space when the user mentions the
+    bot right before the answer, so whitespace token matching alone misses it.
+    """
+    keys = sorted((item.get("key") for item in mentions or [] if item.get("key")),
+                  key=len, reverse=True)
+    if not keys:
+        return text.strip()
+    pattern = r"^(?:\s*(?:" + "|".join(re.escape(key) for key in keys) + r"))+"
+    return re.sub(pattern, "", text).strip()
+
+
 def _user_reply(message, chat_id):
     """Return the mention-stripped text of a user text message, or None."""
     if (message.get("chat_id") != chat_id or message.get("deleted")
@@ -307,12 +321,8 @@ def _user_reply(message, chat_id):
             or message.get("sender", {}).get("sender_type") != "user"
             or not message.get("message_id")):
         return None
-    text = json.loads(message["body"]["content"]).get("text", "").strip()
-    mention_keys = {item.get("key") for item in message.get("mentions", [])}
-    words = text.split()
-    while words and words[0] in mention_keys:
-        words.pop(0)
-    return " ".join(words)
+    text = json.loads(message["body"]["content"]).get("text", "")
+    return _strip_leading_mentions(text, message.get("mentions"))
 
 
 def difference_confirmation(messages, *, chat_id, question_id, message_id, pending):
@@ -849,11 +859,8 @@ def intake_tasks(client, start_time=0, root=None, *, command="建单", messages=
         if reply.get("msg_type") != "text":
             continue
         content = json.loads(reply["body"]["content"])
-        words = content.get("text", "").split()
-        mentions = {item.get("key") for item in reply.get("mentions", [])}
-        while words and words[0] in mentions:
-            words.pop(0)
-        note = _parse_intake_command(" ".join(words), command)
+        text = _strip_leading_mentions(content.get("text", ""), reply.get("mentions"))
+        note = _parse_intake_command(text, command)
         if note is None:
             continue
         message_id = reply.get("parent_id")

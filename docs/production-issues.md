@@ -2,6 +2,23 @@
 
 本文件持续记录 CATER Lite 在 Windows 生产环境及生产切换期间遇到的实际问题、根因、修复提交与运维经验。日常巡检与故障树见根目录 [CLAUDE.md](../CLAUDE.md)，上线步骤见 [票内续聊与归档上线手册](../plan/lite/windows-ticket-conversation-production-cutover.md)。
 
+## 2026-12-15 生产问题
+
+### 1. 邮件子票收到 `@_user_1英国` 后静默定格，飞书无追问（`mail-d6d6a1383bfee838/t1`）
+- **现象**：第三批 8 台 SEM655D 邮件组中，子票 `t1`（`CQLMIT261026M-2`）收到业务飞书回复后未出表，飞书群内也没有后续追问，看板显示 `UNKNOWN_COUNTRY`（`目的国无法映射为三位码：{'name': '@_user_1英国', 'raw': '@_user_1英国'}`）。
+- **根因（两处叠加）**：
+  1. 业务在飞书里 `@cater单据处理 英国`（@ 与正文无空格），飞书 API 返回正文 `"@_user_1英国"` 及 `mentions=[{"key": "@_user_1"}]`。旧 `_user_reply` 只按空白切词剥离完整匹配的 `@_user_N`，漏掉了与中文粘连的占位符，把 `"@_user_1英国"` 原样记入 journal。
+  2. 该批整机工作簿命中 `cater-1433-machine.json` 读取配方（免模型确定性出表，无 LLM 工具循环可做意译或看错误追问）。`run_standard` 对无法映射的目的国返回 `UNKNOWN_COUNTRY`（非业务等待码），外层 `mailintake` 按确定性失败直接写入 `blocked.json` 定格，没有向群里发出澄清问题。
+- **修复**：
+  1. 新增 `_strip_leading_mentions`：在 `_user_reply`（覆盖答疑、差额确认、更正）与 `intake_tasks` 中按 `mentions` 列表剥离开头粘连的 `@_user_N`；`_parse_business_answer` 同步兜底剥离旧 journal 已记录的 `@_user_\d+`。
+  2. 配方通道首问后优先读取 journal 最新 `field="destination"` 答复；若目的国答复无法映射（`UNKNOWN_COUNTRY` / `DESTINATION_CLARIFICATION_REQUIRED` 等），自动以新编号、新措辞在飞书追问目的国并挂起（`AWAITING_ANSWER`），业务按新编号回复有效国家后直接出表，不再静默定格。工作簿本身的数据不一致仍按原逻辑定格。
+- **回归测试**：`tests/lite/test_lite_recipe_clarification.py`（5 项，含无空格 @ 回复、旧 journal 直接恢复、无法映射后追问并用最新答复出表）。
+
+### 2. 飞书建单命令附带备注导致漏接（`om_x100b7ecf1926c504b37522e41d819c5`）
+- **现象**：用户引用附件发送 `CATER建单\n目的国:美国`，旧规则要求整条消息严格等于 `CATER建单`，命令被跳过且 collector 游标已推进。
+- **修复**：建单命令简化为 **`建单`**（兼容 `CATER 建单` / `CATER建单`），支持命令后换行或空格附加备注；备注落盘为票内 `intake-note.txt` 并传入 `run_agent`，漏接票已手动补建并正常进入问答。
+- **提交**：`617f4d0`。
+
 ## 2026-12-14 生产首两单（票内续聊与归档新架构）
 
 ### 1. 原件保留废弃隐藏 Sheet 导致模型误读旧版发票页
