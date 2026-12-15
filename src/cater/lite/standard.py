@@ -318,10 +318,16 @@ def check_allocated_kit_price(workbook, invoice_no, parsed, coverage, invoice_to
                     f"发票总额或明细数量/单价缺失或无效：{invoice_total_cell}")
             for record in parsed.records:
                 field = record.fields["unit_price"]
-                if field.value != expected_prices[record.row_index][0]:
+                expected_value, expected_adjust = expected_prices[record.row_index]
+                if field.value != expected_value:
                     raise StandardCheckFailed(
                         "PRICE_ADJUST_INVALID", "unit_price",
-                        f"第 {record.row_index} 行单价与确定性调价结果不一致")
+                        f"第 {record.row_index} 行单价与确定性调价结果不一致，"
+                        "请按 observed 中的 expected_value / expected_adjust_cents 重新提交",
+                        observed={"row": record.row_index,
+                                  "expected_value": str(expected_value),
+                                  "expected_adjust_cents": expected_adjust,
+                                  "submitted_value": str(field.value)})
             return sheet, True
     return None, False
 

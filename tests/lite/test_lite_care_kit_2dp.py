@@ -226,3 +226,71 @@ def test_care_kit_missing_invoice_total_is_clean_rejection_not_typeerror(tmp_pat
                      answers={"1": {"alpha3": "TZA"}})
     assert rejected.value.code == "MISSING_TOTAL"
     assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.parametrize("merged", [True, False])
+def test_model_path_applies_care_kit_2dp_rules(tmp_path, monkeypatch, merged):
+    """模型路径（绕过配方）：1 隐藏页直接两位小数出表；2 可见页按内核返回的调价值重提。"""
+    import copy
+
+    from cater.lite import recipes as recipes_mod
+    from cater.lite.recipes import _2dp
+
+    monkeypatch.setattr(recipes_mod, "read_recipe", lambda *args, **kwargs: None)
+    source = _fixture("QM30")
+    book = load_workbook(source, data_only=True)
+    if not merged:
+        book["Invoice  (2)"]["J27"] = 9999
+    template = read_parts_recipe(RECIPE, {source.name: load_workbook(source, data_only=True)},
+                                 answer_id="1")
+    if not merged:
+        template["coverage"] = {"first": 12, "last": 26, "key_column": "D",
+                                "amount_column": "P", "total_cell": "P28"}
+        for record in template["records"]:
+            row = record["row"]
+            for field, col in (("part_code", "D"), ("qty", "H"), ("net_weight", "L"), ("coo", "C")):
+                record["fields"][field]["source"] = {
+                    "type": "workbook", "file": source.name, "sheet": "Invoice ", "cell": f"{col}{row}"}
+            record["fields"]["unit_price"] = {
+                "source": {"type": "workbook", "file": source.name, "sheet": "Invoice ", "cell": f"O{row}"},
+                "round_dp": 2, "value": str(_2dp(book["Invoice "][f"O{row}"].value))}
+
+    calls = []
+
+    def complete(messages, tools):
+        last = messages[-1]
+        if last["role"] == "user":
+            return {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "ask-1", "type": "function",
+                "function": {"name": "ask_business",
+                             "arguments": json.dumps({"question": "请确认本票目的国。"})}}]}
+        payload = json.loads(last["content"])
+        calls.append(payload)
+        document = copy.deepcopy(template)
+        if last.get("tool_call_id") != "ask-1" and "observed" in payload:
+            # 模拟模型读取内核返回的期望值并修正末行单价
+            observed = payload["observed"]
+            target = next(r for r in document["records"] if r["row"] == observed["row"])
+            target["fields"]["unit_price"]["value"] = observed["expected_value"]
+            if observed["expected_adjust_cents"]:
+                target["fields"]["unit_price"]["adjust_cents"] = observed["expected_adjust_cents"]
+        return {"role": "assistant", "content": None, "tool_calls": [{
+            "id": f"submit-{len(calls)}", "type": "function",
+            "function": {"name": "submit_standard",
+                         "arguments": json.dumps({"document": document}, ensure_ascii=False)}}]}
+
+    ticket_source = source
+    if not merged:
+        ticket_source = tmp_path / source.name
+        book.save(ticket_source)  # 落盘无合并隐藏页的副本供 run_local 读取
+    result = run_local([ticket_source], tmp_path / "out", complete,
+                       ask=lambda _: "坦桑尼亚")
+    assert result["status"] == "ready", result["issues"]
+    if merged:
+        assert len(calls) == 1  # 2 次模型调用（ask + submit）即出表
+    else:
+        assert len(calls) == 2  # 3 次模型调用：第 2 次收到内核期望调价值，第 3 次修正出表
+        assert calls[1]["code"] == "PRICE_ADJUST_INVALID"
+        assert calls[1]["observed"] == {
+            "row": 26, "expected_value": "148.91",
+            "expected_adjust_cents": -7, "submitted_value": "148.98"}
