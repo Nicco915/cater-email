@@ -1,27 +1,19 @@
-"""P1 local single-ticket workflow: generator, blind reviewer, and workbook writer.
+"""Local single-ticket workflow: generator, blind reviewer, and workbook writer.
 
-The workflow drives one synthetic or local XLSX parts ticket through four
-checkpoints persisted atomically in ``<root>/<ticket_id>/workflow.json``:
+P1 drives one synthetic or local XLSX parts ticket through four checkpoints
+persisted atomically in ``<root>/<ticket_id>/workflow.json`` (``generate``,
+``blind``, ``compare``, ``write``).
 
-1. ``generate``: a generator SDK session reads ``/input/shipment.xlsx`` via the
-   isolated ``run_python`` sandbox and returns the parts JSON contract. The
-   host runs ``validator.validate_parts`` and freezes the submission digest.
-2. ``blind``: a fresh reviewer SDK session (separate cwd, workspace and no
-   resume ID) independently extracts the same contract from the read-only
-   source. No candidate file exists on disk or in the container at this stage.
-   The host freezes the blind digest.
-3. ``compare``: the frozen submission is written to ``candidates/submission.json``
-   and mounted read-only at ``/candidate/result.json`` for the *same* reviewer
-   session. A ``pass`` verdict is still subject to the programmatic
-   ``validator.compare_parts`` coordinate/value check.
-4. ``write``: only after independent review and programmatic comparison pass,
-   ``adapter.write_parts`` stages, reopens and atomically publishes the ledger.
+P2 extends the same ``run_ticket`` entry point for multi-file parts and machine
+tickets (``manifest=...``): a deterministic L1/L2/L3 review policy, full
+``evidence`` declaration replay, round-isolated fresh blind reviewer sessions,
+at most ``MAX_REVIEW_REPAIRS`` (2) repairs sharing one durable ticket budget,
+and template-bound ``adapter.write_and_verify`` publication + manifest re-check.
 
 Budget and isolation follow P0: both roles share a durable per-ticket launch
-cap (default 8), observed-response limit and estimated DeepSeek micro-USD
-limit. One launch is reserved under the ticket lock before every SDK start;
-waiting, blocked and completed re-entries start nothing. Any validation,
-comparison, review or SDK error blocks the ticket without publishing output.
+cap (P1 default 8, P2 default 12), observed-response limit and estimated
+DeepSeek micro-USD limit. One launch is reserved under the ticket lock before
+every SDK start; waiting, blocked and completed re-entries start nothing.
 """
 
 from __future__ import annotations
@@ -30,13 +22,14 @@ import argparse
 import asyncio
 import json
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 from typing import Any
 
 from cater.lite.ops import _read_json, _write_json, task_lock
 
+from . import evidence, validator
 from .agent import DEFAULT_TIMEOUT_SECONDS, SdkRunError
 from .sandbox import Sandbox, _regular_file, _sha256, ensure_real_dir
 
@@ -49,6 +42,10 @@ RATES = {
 }
 # Shared across generator, reviewer, resume and process restarts (P0 cap).
 DEFAULT_LAUNCH_LIMIT = 8
+# P2 allows up to 2 repairs (3 rounds x 3 SDK calls) without hitting the P1 cap.
+DEFAULT_P2_LAUNCH_LIMIT = 12
+MAX_REVIEW_REPAIRS = 2
+REVIEW_LEVEL_ORDER = {"L1": 1, "L2": 2, "L3": 3}
 DEFAULT_LIMITS = (40, 5_000_000)
 MAX_SKILL_CHARS = 6000
 
@@ -98,6 +95,202 @@ altered prices, totals or destinations. Do not change your earlier findings
 to agree with the candidate. Return ONLY JSON:
 {{"verdict": "pass" or "reject", "level": "L1" or "L2" or "L3",
   "reason": "<concise evidence-based reason>", "differences": [...]}}"""
+
+_P2_CONTRACT_COMMON = """Output contract (CATER P2 declaration schema_version 1, USD/kg):
+Return ONLY a single JSON object (no markdown fences) with:
+  "schema_version": 1, "ticket_id": {ticket_id!r}, "input_revision": <manifest input_revision>,
+  "business_type": {business_type!r},
+  "invoice_no": {{"value": ..., "evidence": [...]}},
+  "destination": {{"value": "<3-letter ISO alpha3>", "name": ..., "evidence": [...]}},
+Every field envelope has "value" and a non-empty "evidence" list of atoms:
+  workbook: {{"kind": "workbook", "file_id": ..., "sheet": ..., "cell": "B1",
+              "raw": <cell value>, "operation": "exact"}}
+    (or "operation": "extract_text", "start": <0-based>, "end": <exclusive>)
+  mail_html: {{"kind": "mail_html", "file_id": ..., "table_index": <0-based>,
+               "row": <1-based>, "col": <1-based>, "raw": ..., "operation": "exact"}}
+  confirmation: {{"kind": "confirmation", "question_id": ..., "message_id": ...,
+                  "field": ..., "input_revision": ...}}
+  reference: {{"kind": "reference", "db_kind": "machine_library"|"country_index",
+               "db_version": ..., "match_key": ..., "destination_scope": ..., "field": ...}}
+  derived: {{"kind": "derived", "operation": "multiply"|"divide"|"add"|"subtract"|"sum"|"round_half_up"|"allocate_by_weight"|"normalize_so",
+             "inputs": [{{"name": ..., "value": ..., "evidence": [...]}}],
+             "unit": ..., "precision": <int>, "rule_version": ...}}
+Never evaluate expressions or use hidden historical sheets as current evidence.
+Preserve leading zeros in identifiers (part codes, HS codes, serials, SOs).
+"""
+
+_P2_CONTRACT_PARTS = _P2_CONTRACT_COMMON + """For parts additionally provide:
+  "gross_weight": envelope, "packages": envelope,
+  "coverage": {{"file_id": ..., "sheet": ..., "first_row": ..., "last_row": ...,
+                "key_column": "<column letter>", "excluded_rows": [{{"row": ..., "reason": ...}}]}},
+  "items": [{{"source_row": ..., "part_code": ..., "qty": ..., "unit_price": ...,
+              "line_amount": ..., "net_weight": ..., "coo": ..., "hs_code": ...,
+              "product_name": ..., "spec": ...}}],
+  "summary": {{"source_invoice_total": envelope, "declared_total": envelope,
+               "total_qty": envelope, "total_net_weight": envelope, "rule_id": ...}}
+"""
+
+_P2_CONTRACT_MACHINE = _P2_CONTRACT_COMMON + """For machine additionally provide:
+  "machines": [{{"mso": ..., "model": ..., "serial_number": ..., "pin": ...,
+                 "engine": ..., "dealer_code": ..., "dealer_order": ..., "order": ...,
+                 "total_sales_price": ..., "net_weight": ..., "hs_code": ...,
+                 "product_name": ..., "declaration": ...}}],
+  "weight_groups": [{{"msos": [envelope, ...], "qty": envelope,
+                      "net_weight": envelope, "gross_weight": envelope}}],
+  "summary": {{"machine_count": <int>, "total_sales_price": envelope,
+               "total_net_weight": envelope}}
+When both a workbook and mail are present, serial_number MUST cite both sources.
+"""
+
+_P2_GENERATOR_TEMPLATE = """You are the CATER P2 {business_type} declaration generator for ticket {ticket_id}.
+Read-only source files (use ONLY the run_python tool to inspect and compute):
+{mount_listing}
+Minimum independent review level: {min_review_level}
+Required review checks: {required_checks}
+{repair_feedback}
+{knowledge}
+{contract}"""
+
+_P2_BLIND_TEMPLATE = """You are the independent CATER P2 {business_type} reviewer (phase 1: blind extraction)
+for ticket {ticket_id}. You have NOT been given any generator output.
+Independently read the read-only source files using ONLY the run_python tool:
+{mount_listing}
+Minimum review level: {min_review_level}
+Required review checks: {required_checks}
+Identify the current active declaration sheet/table (ignore hidden archive sheets
+and quoted historical mail tables), extract every summary and detail field with
+exact source evidence, and independently recompute totals in Python.
+{knowledge}
+{contract}"""
+
+_P2_COMPARE_TEMPLATE = """Phase 2 for CATER P2 ticket {ticket_id} ({business_type}): the host has frozen your
+independent extraction (sha256 {blind_sha256}). The generator's frozen submission
+(sha256 {submission_sha256}) is mounted read-only at /candidate/result.json.
+Use run_python to read /candidate/result.json and compare every key fact and
+source coordinate against your own independent extraction from the read-only
+sources. Check for wrong sheets, missed/duplicate rows, altered prices, weights,
+serials or destinations. Do NOT change your earlier findings to agree.
+Minimum review level: {min_review_level}
+Required review checks: {required_checks}
+Return ONLY JSON:
+{{"verdict": "pass" | "repair" | "waiting_business" | "tech_blocked",
+  "level": "L1" | "L2" | "L3",
+  "reason": "<concise evidence-based conclusion>",
+  "differences": [...],
+  "checks_completed": [<every required check you completed>],
+  "independent_evidence_summary": {{"summary": "..."}},
+  "coverage_scope": "<what you independently covered>",
+  "upgrade_reason": "<required if level > {min_review_level}>",
+  "repair_instructions": "<required if verdict == repair>"}}"""
+
+_L2_TRIGGERS = (
+    "new_layout", "new_tool", "fee_allocation", "abnormal_conversion", "spot_check_anomaly",
+)
+_L3_TRIGGERS = (
+    "key_fact_conflict", "suspected_fabrication", "repeated_failure", "unknown_business_rule",
+)
+
+
+def required_checks_for_level(business_type: str, level: str) -> list[str]:
+    """Deterministic required review checks for ``(business_type, level)``."""
+    if business_type not in ("parts", "machine"):
+        raise ValueError(f"unsupported business_type: {business_type!r}")
+    if level not in REVIEW_LEVEL_ORDER:
+        raise ValueError(f"unsupported review level: {level!r}")
+    checks = ["invoice_no", "destination", "totals", "qty_weights_packages"]
+    if business_type == "parts":
+        checks.append("coverage_and_spot_check")
+    else:
+        checks.append("serial_mapping_and_weight_groups")
+    if REVIEW_LEVEL_ORDER[level] >= 2:
+        checks.extend(["independent_recalculation", "cross_sheet_or_cross_source_check"])
+    if REVIEW_LEVEL_ORDER[level] >= 3:
+        checks.extend(["independent_full_reextraction", "line_by_line_diff"])
+    return checks
+
+
+def compute_review_policy(
+    business_type: str,
+    risk_signals: Mapping[str, Any] | None = None,
+    *,
+    declaration: Mapping[str, Any] | None = None,
+    repair_round: int = 0,
+) -> dict[str, Any]:
+    """Compute the minimum review level and mandatory checks for one ticket.
+
+    Unknown or omitted layout/rule maturity starts at ``L2``. Explicitly known
+    maturity (``known_layout is True and known_rules is True``) may start at
+    ``L1`` unless an L2/L3 risk trigger or Care Kit rule applies.
+    """
+    if business_type not in ("parts", "machine"):
+        raise ValueError(f"unsupported business_type: {business_type!r}")
+    signals = dict(risk_signals or {})
+    known_maturity = signals.get("known_layout") is True and signals.get("known_rules") is True
+    min_level = "L1" if known_maturity else "L2"
+    triggers: list[str] = []
+    if not known_maturity:
+        triggers.append("unknown_maturity")
+    for name in _L2_TRIGGERS:
+        if signals.get(name) is True:
+            triggers.append(name)
+            if REVIEW_LEVEL_ORDER[min_level] < 2:
+                min_level = "L2"
+    summary = (declaration or {}).get("summary") or {}
+    rule_id = summary.get("rule_id") if isinstance(summary, Mapping) else None
+    if rule_id == evidence.CARE_KIT_RULE_ID:
+        triggers.append(f"rule:{rule_id}")
+        if REVIEW_LEVEL_ORDER[min_level] < 2:
+            min_level = "L2"
+    l3_hit = False
+    for name in _L3_TRIGGERS:
+        if signals.get(name) is True:
+            triggers.append(name)
+            l3_hit = True
+    if l3_hit:
+        min_level = "L3"
+    return {
+        "business_type": business_type,
+        "min_level": min_level,
+        "required_checks": required_checks_for_level(business_type, min_level),
+        "triggers": triggers,
+        "known_maturity": known_maturity,
+        "repair_round": int(repair_round),
+    }
+
+
+def _p2_mount_map(manifest: Sequence[Mapping[str, Any]]) -> dict[str, Path]:
+    try:
+        from .sandbox import sandbox_mount_map
+    except ImportError:
+        sandbox_mount_map = None
+    if sandbox_mount_map is not None:
+        return dict(sandbox_mount_map(manifest))
+    return {
+        f"{entry['file_id']}_{Path(entry.get('filename') or Path(entry['path']).name).name}": Path(entry["path"])
+        for entry in manifest
+    }
+
+
+def _format_mount_listing(manifest: Sequence[Mapping[str, Any]], mount_map: Mapping[str, Path]) -> str:
+    by_path = {Path(entry["path"]): entry for entry in manifest}
+    lines = []
+    for key, path in mount_map.items():
+        entry = by_path.get(Path(path), {})
+        lines.append(
+            f"  /input/{key}: file_id={entry.get('file_id')!r}, "
+            f"kind={entry.get('kind')!r}, sha256={str(entry.get('sha256') or '').lower()}"
+        )
+    return "\n".join(lines)
+
+
+def _format_repair_feedback(feedback: Mapping[str, Any] | None) -> str:
+    if not feedback:
+        return "Repair round: none (initial generation)."
+    return (
+        f"Repair round {feedback.get('round')}: address the independent reviewer's "
+        "previous findings below without altering source facts:\n"
+        + json.dumps(dict(feedback), ensure_ascii=False, indent=2)
+    )
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -215,18 +408,53 @@ def _block(state_file: Path, state: dict[str, Any], reason: str, detail: str) ->
     return _status(state)
 
 
+def _waiting_business(state_file: Path, state: dict[str, Any], detail: str) -> dict[str, Any]:
+    state["stage"] = "waiting_business"
+    state["waiting"] = {"reason": "waiting_business", "detail": detail, "step": state.get("step")}
+    _write_json(state_file, state)
+    return _status(state)
+
+
 def _status(state: dict[str, Any]) -> dict[str, Any]:
+    stage = state["stage"]
+    status = (
+        "complete" if stage == "complete"
+        else "waiting_business" if stage == "waiting_business"
+        else "blocked"
+    )
     payload: dict[str, Any] = {
-        "status": "complete" if state["stage"] == "complete" else "blocked",
+        "status": status,
         "ticket_id": state["ticket_id"],
-        "stage": state["stage"],
+        "stage": stage,
         "sdk_launches": state["sdk_launches"],
         "observed_responses": state["responses"],
         "estimated_microusd": state["estimated_microusd"],
         "digests": dict(state["digests"]),
     }
-    if state["stage"] == "complete":
+    if state.get("version") == 2:
+        payload["repair_count"] = state.get("repair_count", 0)
+        payload["review_history"] = list(state.get("review_history") or [])
+        payload["policy"] = state.get("policy")
+        if state.get("review") is not None:
+            payload["review"] = state["review"]
+        if state.get("sessions"):
+            payload["sessions"] = dict(state["sessions"])
+        if state.get("validation_issues"):
+            payload["validation_issues"] = state["validation_issues"]
+    if stage == "complete":
         payload["output"] = state["output"]
+        payload["review"] = state.get("review")
+        payload["sessions"] = dict(state["sessions"])
+        if state.get("version") == 2:
+            payload["outputs"] = dict(state.get("outputs") or {})
+            payload["delivery_manifest"] = state.get("delivery_manifest")
+            payload["readback_reports"] = state.get("readback_reports")
+            payload["template_digests"] = state.get("template_digests")
+    elif stage == "waiting_business":
+        waiting = state.get("waiting") or {}
+        payload["reason"] = "waiting_business"
+        payload["detail"] = waiting.get("detail", "")
+        payload["step"] = waiting.get("step") or state.get("step")
         payload["review"] = state.get("review")
         payload["sessions"] = dict(state["sessions"])
     else:
@@ -239,7 +467,8 @@ def _status(state: dict[str, Any]) -> dict[str, Any]:
 
 def _blocked_result(state: dict[str, Any], reason: str, detail: str) -> dict[str, Any]:
     payload = _status(state)
-    for field in ("output", "review", "sessions"):
+    for field in ("output", "outputs", "review", "sessions", "delivery_manifest",
+                  "readback_reports", "template_digests"):
         payload.pop(field, None)
     payload.update(status="blocked", stage="blocked", reason=reason, detail=detail,
                    step=state["step"])
@@ -252,6 +481,9 @@ def _initial_state(
     source_sha256: str,
     knowledge_revision: str | None,
     template_sha256: str,
+    *,
+    limits: tuple[int, int] | None = None,
+    launch_limit: int | None = None,
 ) -> dict[str, Any]:
     return {
         "version": 1,
@@ -261,8 +493,8 @@ def _initial_state(
         "knowledge_revision": knowledge_revision,
         "stage": "received",
         "step": "generate",
-        "limits": list(DEFAULT_LIMITS),
-        "launch_limit": DEFAULT_LAUNCH_LIMIT,
+        "limits": list(limits if limits is not None else DEFAULT_LIMITS),
+        "launch_limit": launch_limit if launch_limit is not None else DEFAULT_LAUNCH_LIMIT,
         "sdk_launches": 0,
         "responses": 0,
         "estimated_microusd": 0,
@@ -293,8 +525,10 @@ def _run_sdk_step(
     role: str,
     prompt: str,
     resume: str | None,
-    source: Path,
+    source: Path | None = None,
     candidate: Path | None = None,
+    workspace_name: str | None = None,
+    mount_map: Mapping[str, Path] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Reserve budget and run one sandboxed SDK step under the ticket lock."""
     limits = state["limits"]
@@ -308,9 +542,13 @@ def _run_sdk_step(
             f"SDK launch cap of {state['launch_limit']} reached",
         )
 
-    cwd = ensure_real_dir(directory / "sdk" / role)
-    workspace = ensure_real_dir(directory / "workspace" / role)
-    sandbox = Sandbox(source, workspace, candidate)
+    isolated_name = workspace_name or role
+    cwd = ensure_real_dir(directory / "sdk" / isolated_name)
+    workspace = ensure_real_dir(directory / "workspace" / isolated_name)
+    if mount_map is not None:
+        sandbox = Sandbox(None, workspace, candidate, sources=dict(mount_map))
+    else:
+        sandbox = Sandbox(source, workspace, candidate)
     state["step"] = step
     state["sdk_launches"] += 1
     state["pending"] = {"step": step, "role": role, "resume": resume}
@@ -350,32 +588,32 @@ def _run_sdk_step(
 def run_ticket(
     root: str | Path,
     ticket_id: str,
-    source: str | Path,
+    source: str | Path | None = None,
     *,
     runner: Runner | None = None,
     knowledge_repo: Any = None,
     knowledge_revision: str | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    manifest: Sequence[Mapping[str, Any]] | None = None,
+    business_type: str | None = None,
+    references: Mapping[str, Any] | None = None,
+    confirmations: Mapping[str, dict] | None = None,
+    approved_rules: Iterable[str] | None = None,
+    risk_signals: Mapping[str, Any] | None = None,
+    limits: tuple[int, int] | None = None,
+    launch_limit: int | None = None,
 ) -> dict[str, Any]:
-    """Run one local XLSX parts ticket end to end without real delivery.
+    """Run one local parts/machine ticket end to end without real delivery.
 
-    Args:
-        root: Local run root; all ticket state and artifacts live under
-            ``<root>/<ticket_id>/``.
-        ticket_id: Safe single-directory ticket identity.
-        source: Local ``.xlsx`` source workbook (read-only).
-        runner: Async callable matching ``agent.run``'s signature and result.
-            ``None`` uses the real Claude Agent SDK via DeepSeek.
-        knowledge_repo: Optional approved Markdown knowledge repository.
-        knowledge_revision: Approved Git revision; required with ``knowledge_repo``.
-        timeout_seconds: Wall-clock deadline for each SDK call.
+    When all P2 keyword arguments (``manifest``, ``business_type``,
+    ``references``, ``confirmations``, ``approved_rules``, ``risk_signals``)
+    are ``None`` and ``source`` is given, the original P1 single-XLSX parts
+    flow runs unchanged. Otherwise the P2 multi-source declaration workflow
+    runs with L1/L2/L3 dynamic review and up to ``MAX_REVIEW_REPAIRS`` repairs.
 
-    Returns:
-        ``{"status": "complete", "output": str, "digests": ..., ...}`` after
-        independent review and workbook publication, or
-        ``{"status": "blocked", "reason": str, "detail": str, ...}`` when a
-        gate stops the ticket. Re-entering a complete or blocked ticket for
-        the same source digest starts zero SDK runs.
+    Returns ``{"status": "complete", ...}``, ``{"status": "waiting_business", ...}``
+    (P2 only), or ``{"status": "blocked", "reason": ..., "detail": ..., ...}``.
+    Re-entering a complete, waiting, or blocked ticket starts zero SDK runs.
     """
     if runner is None:
         from .agent import run as runner
@@ -386,13 +624,48 @@ def run_ticket(
     if (knowledge_repo is None) != (knowledge_revision is None):
         raise ValueError("knowledge_repo and knowledge_revision must be supplied together")
 
+    p2_active = source is None or any(
+        value is not None
+        for value in (manifest, business_type, references, confirmations, approved_rules, risk_signals)
+    )
+    if not p2_active and source is not None:
+        existing = _read_json(Path(root).absolute() / ticket_id / "workflow.json", None)
+        if not (isinstance(existing, Mapping) and existing.get("version") == 2):
+            return _run_p1_ticket(
+                root, ticket_id, source, runner=runner,
+                knowledge_repo=knowledge_repo, knowledge_revision=knowledge_revision,
+                timeout_seconds=timeout_seconds, limits=limits, launch_limit=launch_limit,
+            )
+    return _run_p2_ticket(
+        root, ticket_id, source, runner=runner,
+        knowledge_repo=knowledge_repo, knowledge_revision=knowledge_revision,
+        timeout_seconds=timeout_seconds, manifest=manifest,
+        business_type=business_type, references=references,
+        confirmations=confirmations, approved_rules=approved_rules,
+        risk_signals=risk_signals, limits=limits, launch_limit=launch_limit,
+    )
+
+
+def _run_p1_ticket(
+    root: str | Path,
+    ticket_id: str,
+    source: str | Path,
+    *,
+    runner: Runner,
+    knowledge_repo: Any = None,
+    knowledge_revision: str | None = None,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    limits: tuple[int, int] | None = None,
+    launch_limit: int | None = None,
+) -> dict[str, Any]:
+    """Original P1 single-XLSX parts flow."""
     root_path = Path(root).absolute()
     source_path = _validate_source(source)
     source_sha256 = _sha256(source_path)
     api_key = os.environ.get("DEEPSEEK_API_KEY")
 
     with task_lock(root_path, ticket_id):
-        from . import adapter, validator
+        from . import adapter
 
         directory = ensure_real_dir(root_path / ticket_id)
         state_file = directory / "workflow.json"
@@ -418,7 +691,8 @@ def run_ticket(
                 )
         else:
             state = _initial_state(
-                ticket_id, source_path, source_sha256, knowledge_revision, template_sha256
+                ticket_id, source_path, source_sha256, knowledge_revision, template_sha256,
+                limits=limits, launch_limit=launch_limit,
             )
             _write_json(state_file, state)
 
@@ -597,6 +871,619 @@ def run_ticket(
         state["blocked"] = None
         _write_json(state_file, state)
         return _status(state)
+
+
+def _initial_p2_state(
+    ticket_id: str,
+    business_type: str,
+    manifest_entries: Sequence[Mapping[str, Any]],
+    m_digest: str,
+    references: dict,
+    confirmations: dict,
+    approved_rules: tuple[str, ...],
+    risk_signals: dict,
+    knowledge_revision: str | None,
+    template_digests: dict,
+    policy: dict,
+    limits: tuple[int, int],
+    launch_limit: int,
+) -> dict[str, Any]:
+    return {
+        "version": 2,
+        "ticket_id": ticket_id,
+        "business_type": business_type,
+        "manifest": [dict(entry) for entry in manifest_entries],
+        "manifest_digest": m_digest,
+        "references": references,
+        "confirmations": confirmations,
+        "approved_rules": list(approved_rules),
+        "risk_signals": risk_signals,
+        "knowledge_revision": knowledge_revision,
+        "stage": "received",
+        "step": "generate",
+        "limits": list(limits),
+        "launch_limit": launch_limit,
+        "sdk_launches": 0,
+        "responses": 0,
+        "estimated_microusd": 0,
+        "sessions": {},
+        "used_reviewer_sessions": [],
+        "pending": None,
+        "submission": None,
+        "blind": None,
+        "review": None,
+        "repair_count": 0,
+        "max_review_repairs": MAX_REVIEW_REPAIRS,
+        "repair_feedback": None,
+        "review_history": [],
+        "failure_signatures": [],
+        "validation_issues": [],
+        "policy": policy,
+        "output": None,
+        "outputs": {},
+        "delivery_manifest": None,
+        "readback_reports": None,
+        "template_digests": dict(template_digests),
+        "digests": {
+            "manifest_digest": m_digest,
+            "template_digests": dict(template_digests),
+        },
+        "skills": {},
+        "blocked": None,
+        "waiting": None,
+    }
+
+
+def _failure_signature(differences: list[Any], declaration_digest: str) -> str:
+    normalized = sorted(
+        json.dumps(item, sort_keys=True, ensure_ascii=False, default=str)
+        for item in differences
+    )
+    return _canonical_digest({
+        "differences": normalized,
+        "declaration_digest": declaration_digest,
+    })
+
+
+def _jsonable(value: Any) -> Any:
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return _jsonable(to_dict())
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def _run_p2_ticket(
+    root: str | Path,
+    ticket_id: str,
+    source: str | Path | None,
+    *,
+    runner: Runner,
+    knowledge_repo: Any,
+    knowledge_revision: str | None,
+    timeout_seconds: float,
+    manifest: Sequence[Mapping[str, Any]] | None,
+    business_type: str | None,
+    references: Mapping[str, Any] | None,
+    confirmations: Mapping[str, dict] | None,
+    approved_rules: Iterable[str] | None,
+    risk_signals: Mapping[str, Any] | None,
+    limits: tuple[int, int] | None,
+    launch_limit: int | None,
+) -> dict[str, Any]:
+    """P2 multi-source declaration workflow with L1/L2/L3 review and repair loop."""
+    from . import adapter, template_readback
+
+    if manifest is None or business_type is None:
+        saved = _read_json(Path(root).absolute() / ticket_id / "workflow.json", None)
+        if isinstance(saved, Mapping) and saved.get("version") == 2:
+            if manifest is None:
+                manifest = saved.get("manifest")
+            if business_type is None:
+                business_type = saved.get("business_type")
+            if references is None:
+                references = saved.get("references")
+            if confirmations is None:
+                confirmations = saved.get("confirmations")
+            if approved_rules is None:
+                approved_rules = saved.get("approved_rules")
+            if risk_signals is None:
+                risk_signals = saved.get("risk_signals")
+
+    if business_type is None and source is not None and manifest is None:
+        business_type = "parts"
+    if business_type not in ("parts", "machine"):
+        raise ValueError("business_type must be 'parts' or 'machine' in P2 mode")
+    if manifest is None:
+        if source is None:
+            raise ValueError("manifest or source is required in P2 mode")
+        source_path = _validate_source(source)
+        manifest = [{
+            "file_id": "f1",
+            "path": str(source_path),
+            "filename": source_path.name,
+            "kind": "workbook",
+            "sha256": _sha256(source_path),
+            "ticket_id": ticket_id,
+            "input_revision": 1,
+        }]
+
+    manifest_entries = tuple(dict(entry) for entry in manifest)
+    m_digest = validator.manifest_digest(manifest_entries)
+    for entry in manifest_entries:
+        if str(entry.get("ticket_id") or "") != ticket_id:
+            raise ValueError(f"manifest file {entry.get('file_id')!r} belongs to a different ticket")
+    refs = dict(references or {})
+    confs = {str(key): dict(value) for key, value in (confirmations or {}).items()}
+    rules = tuple(sorted(str(rule) for rule in (approved_rules or ())))
+    signals = dict(risk_signals or {})
+    mount_map = _p2_mount_map(manifest_entries)
+    template_digests = dict(adapter.template_digests(business_type))
+    policy = compute_review_policy(business_type, signals)
+    effective_limits = limits if limits is not None else DEFAULT_LIMITS
+    effective_launch_limit = launch_limit if launch_limit is not None else DEFAULT_P2_LAUNCH_LIMIT
+    api_key = os.environ.get("DEEPSEEK_API_KEY")
+    root_path = Path(root).absolute()
+
+    with task_lock(root_path, ticket_id):
+        directory = ensure_real_dir(root_path / ticket_id)
+        state_file = directory / "workflow.json"
+        state = _read_json(state_file, None)
+        if state is not None and state.get("version") != 2:
+            raise ValueError("ticket was initialized with the P1 workflow")
+        if state is not None:
+            if state.get("manifest_digest") != m_digest:
+                return _blocked_result(
+                    state, "source_changed",
+                    "ticket is bound to a different source manifest digest",
+                )
+            if state.get("knowledge_revision") != knowledge_revision:
+                return _blocked_result(
+                    state, "knowledge_changed",
+                    "ticket is bound to a different knowledge revision",
+                )
+            if state.get("template_digests") != template_digests:
+                return _blocked_result(
+                    state, "template_changed",
+                    "templates differ from the ticket's bound digests",
+                )
+        else:
+            state = _initial_p2_state(
+                ticket_id, business_type, manifest_entries, m_digest, refs, confs,
+                rules, signals, knowledge_revision, template_digests, policy,
+                effective_limits, effective_launch_limit,
+            )
+            _write_json(state_file, state)
+
+        if state["stage"] == "complete":
+            return _verify_p2_complete(state_file, state, m_digest, template_digests)
+        if state["stage"] in ("blocked", "waiting_business"):
+            return _status(state)
+        if state["pending"] is not None:
+            pending = state["pending"]
+            reason = pending.get("stop_reason") or "unreconciled_run"
+            detail = pending.get("error") or "previous SDK run did not settle"
+            return _block(state_file, state, reason, detail)
+        for key in ("submission", "blind"):
+            if state[key] is not None and _canonical_digest(state[key]) != state["digests"].get(f"{key}_sha256"):
+                return _block(
+                    state_file, state, "checkpoint_mismatch",
+                    f"frozen {key} no longer matches its recorded digest",
+                )
+
+        generator_skills, knowledge_revision = _search_knowledge(
+            knowledge_repo, knowledge_revision, "generator",
+            f"{business_type} declaration workbook evidence",
+        )
+        reviewer_skills, knowledge_revision = _search_knowledge(
+            knowledge_repo, knowledge_revision, "reviewer",
+            f"{business_type} independent blind review comparison",
+        )
+        state["knowledge_revision"] = knowledge_revision
+        state["skills"] = {
+            "generator": [{"name": s["name"], "revision": s["revision"]} for s in generator_skills],
+            "reviewer": [{"name": s["name"], "revision": s["revision"]} for s in reviewer_skills],
+        }
+        _write_json(state_file, state)
+
+        mount_listing = _format_mount_listing(manifest_entries, mount_map)
+        while True:
+            round_no = state["repair_count"]
+            if state["submission"] is None:
+                policy = compute_review_policy(business_type, signals, repair_round=round_no)
+                state["policy"] = policy
+                _write_json(state_file, state)
+                prompt = _P2_GENERATOR_TEMPLATE.format(
+                    ticket_id=ticket_id,
+                    business_type=business_type,
+                    mount_listing=mount_listing,
+                    min_review_level=policy["min_level"],
+                    required_checks=", ".join(policy["required_checks"]),
+                    repair_feedback=_format_repair_feedback(state.get("repair_feedback")),
+                    knowledge=_format_knowledge(generator_skills),
+                    contract=(_P2_CONTRACT_PARTS if business_type == "parts" else _P2_CONTRACT_MACHINE).format(
+                        ticket_id=ticket_id, business_type=business_type
+                    ),
+                )
+                result, stopped = _run_sdk_step(
+                    directory=directory, state_file=state_file, state=state,
+                    runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
+                    step="generate", role="generator", prompt=prompt,
+                    resume=state["sessions"].get("generator"),
+                    source=None, candidate=None,
+                    workspace_name="generator", mount_map=mount_map,
+                )
+                if stopped is not None:
+                    return stopped
+                try:
+                    submission = _extract_json(result["text"])
+                    verified = validator.validate_declaration_package(
+                        submission, manifest_entries, references=refs,
+                        confirmations=confs, approved_rules=rules,
+                    )
+                    if verified.manifest_digest != m_digest:
+                        raise ValueError("source manifest changed during generation")
+                except validator.DeclarationValidationError as exc:
+                    state["validation_issues"] = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    return _block(state_file, state, "validation_failed", str(exc))
+                except ValueError as exc:
+                    return _block(state_file, state, "validation_failed", str(exc))
+                state["submission"] = json.loads(_canonical_bytes(submission))
+                state["digests"]["submission_sha256"] = _canonical_digest(submission)
+                state["digests"]["declaration_digest"] = verified.declaration_digest
+                state["stage"] = "generated"
+                state["step"] = "blind"
+                _write_json(state_file, state)
+
+            try:
+                verified = validator.validate_declaration_package(
+                    state["submission"], manifest_entries, references=refs,
+                    confirmations=confs, approved_rules=rules,
+                )
+            except ValueError as exc:
+                return _block(state_file, state, "source_changed", str(exc))
+            policy = compute_review_policy(
+                business_type, signals, declaration=verified.declaration, repair_round=round_no
+            )
+            state["policy"] = policy
+            if adapter.template_digests(business_type) != template_digests:
+                return _block(state_file, state, "template_changed", "templates changed during ticket")
+
+            # Blind phase: fresh blank reviewer session in a round-isolated directory.
+            reviewer_role = f"reviewer_r{round_no}"
+            if state["blind"] is None:
+                prompt = _P2_BLIND_TEMPLATE.format(
+                    ticket_id=ticket_id,
+                    business_type=business_type,
+                    mount_listing=mount_listing,
+                    min_review_level=policy["min_level"],
+                    required_checks=", ".join(policy["required_checks"]),
+                    knowledge=_format_knowledge(reviewer_skills),
+                    contract=(_P2_CONTRACT_PARTS if business_type == "parts" else _P2_CONTRACT_MACHINE).format(
+                        ticket_id=ticket_id, business_type=business_type
+                    ),
+                )
+                result, stopped = _run_sdk_step(
+                    directory=directory, state_file=state_file, state=state,
+                    runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
+                    step="blind", role="reviewer", workspace_name=reviewer_role,
+                    prompt=prompt, resume=None, source=None, candidate=None,
+                    mount_map=mount_map,
+                )
+                if stopped is not None:
+                    return stopped
+                session_id = result["session_id"]
+                forbidden = set(state["used_reviewer_sessions"])
+                if state["sessions"].get("generator"):
+                    forbidden.add(state["sessions"]["generator"])
+                if session_id in forbidden:
+                    return _block(
+                        state_file, state, "session_collision",
+                        "reviewer must start a fresh blank session distinct from the "
+                        "generator and all prior review rounds",
+                    )
+                state["used_reviewer_sessions"].append(session_id)
+                state["sessions"][reviewer_role] = session_id
+                try:
+                    blind = _extract_json(result["text"])
+                    validator.validate_declaration_package(
+                        blind, manifest_entries, references=refs,
+                        confirmations=confs, approved_rules=rules,
+                    )
+                except validator.DeclarationValidationError as exc:
+                    state["validation_issues"] = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    return _block(state_file, state, "validation_failed", str(exc))
+                except ValueError as exc:
+                    return _block(state_file, state, "validation_failed", str(exc))
+                state["blind"] = json.loads(_canonical_bytes(blind))
+                state["digests"]["blind_sha256"] = _canonical_digest(blind)
+                state["stage"] = "blind_frozen"
+                state["step"] = "compare"
+                _write_json(state_file, state)
+
+            # Compare phase: resume ONLY this round's reviewer session.
+            if state["review"] is None:
+                candidate = directory / "candidates" / f"submission_r{round_no}.json"
+                ensure_real_dir(candidate.parent)
+                temporary = candidate.with_suffix(".json.tmp")
+                temporary.write_bytes(_canonical_bytes(state["submission"]))
+                temporary.replace(candidate)
+                prompt = _P2_COMPARE_TEMPLATE.format(
+                    ticket_id=ticket_id,
+                    business_type=business_type,
+                    blind_sha256=state["digests"]["blind_sha256"],
+                    submission_sha256=state["digests"]["submission_sha256"],
+                    min_review_level=policy["min_level"],
+                    required_checks=", ".join(policy["required_checks"]),
+                )
+                result, stopped = _run_sdk_step(
+                    directory=directory, state_file=state_file, state=state,
+                    runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
+                    step="compare", role="reviewer", workspace_name=reviewer_role,
+                    prompt=prompt, resume=state["sessions"][reviewer_role],
+                    source=None, candidate=candidate, mount_map=mount_map,
+                )
+                if stopped is not None:
+                    return stopped
+                try:
+                    verdict = _extract_json(result["text"])
+                except ValueError as exc:
+                    return _block(state_file, state, "invalid_result", str(exc))
+                action, stopped = _handle_p2_verdict(
+                    state_file=state_file, state=state, verified=verified,
+                    verdict=verdict, policy=policy,
+                )
+                if stopped is not None:
+                    return stopped
+                if action == "repair":
+                    continue
+                if action == "publish":
+                    return _publish_p2_outputs(state_file, state, verified, directory, template_digests)
+                return _status(state)
+
+        # Unreachable: the loop exits via a terminal status or publication.
+
+
+def _handle_p2_verdict(
+    *,
+    state_file: Path,
+    state: dict[str, Any],
+    verified: validator.VerifiedDeclaration,
+    verdict: dict[str, Any],
+    policy: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    decision = str(verdict.get("verdict") or "").strip().lower()
+    if decision not in ("pass", "repair", "waiting_business", "tech_blocked", "reject"):
+        return "stop", _block(state_file, state, "invalid_review", f"unsupported verdict {decision!r}")
+
+    level = verdict.get("level")
+    reason = verdict.get("reason")
+    if level not in REVIEW_LEVEL_ORDER or not isinstance(reason, str) or not reason.strip():
+        return "stop", _block(
+            state_file, state, "invalid_review",
+            "verdict requires level L1/L2/L3 and a non-empty reason",
+        )
+    min_level = policy["min_level"]
+    if REVIEW_LEVEL_ORDER[level] < REVIEW_LEVEL_ORDER[min_level]:
+        return "stop", _block(
+            state_file, state, "review_level_too_low",
+            f"reviewer returned {level}, below mandatory minimum {min_level}",
+        )
+
+    effective_checks = required_checks_for_level(verified.business_type, level)
+    completed = verdict.get("checks_completed")
+    missing = [
+        check for check in effective_checks
+        if not isinstance(completed, list) or check not in completed
+    ]
+    differences = verdict.get("differences")
+    if differences is None:
+        differences = []
+    if not isinstance(differences, list):
+        return "stop", _block(state_file, state, "invalid_review", "differences must be a list")
+
+    upgraded = REVIEW_LEVEL_ORDER[level] > REVIEW_LEVEL_ORDER[min_level]
+    upgrade_reason = verdict.get("upgrade_reason")
+    if upgraded and (not isinstance(upgrade_reason, str) or not upgrade_reason.strip()):
+        upgrade_reason = reason.strip()
+    review_record: dict[str, Any] = {
+        "round": state["repair_count"],
+        "verdict": decision,
+        "level": level,
+        "min_level": min_level,
+        "required_checks": effective_checks,
+        "checks_completed": list(completed) if isinstance(completed, list) else [],
+        "reason": reason.strip(),
+        "differences": differences,
+        "upgraded": upgraded,
+        "upgraded_from": min_level if upgraded else None,
+        "upgrade_reason": upgrade_reason.strip() if upgraded else None,
+        "response_sha256": _canonical_digest(verdict),
+    }
+
+    if decision == "pass":
+        if missing:
+            return "stop", _block(
+                state_file, state, "incomplete_review_checks",
+                f"pass is missing required checks for {level}: {', '.join(missing)}",
+            )
+        if differences:
+            return "stop", _block(
+                state_file, state, "invalid_review", "pass requires empty differences"
+            )
+        evidence_summary = verdict.get("independent_evidence_summary")
+        coverage_scope = verdict.get("coverage_scope")
+        if not isinstance(evidence_summary, dict) or not evidence_summary:
+            return "stop", _block(
+                state_file, state, "invalid_review",
+                "pass requires a non-empty independent_evidence_summary object",
+            )
+        if not isinstance(coverage_scope, str) or not coverage_scope.strip():
+            return "stop", _block(
+                state_file, state, "invalid_review",
+                "pass requires a non-empty coverage_scope string",
+            )
+        try:
+            comparison = validator.compare_declaration_blind_review(verified, state["blind"])
+        except ValueError as exc:
+            return "stop", _block(state_file, state, "comparison_mismatch", str(exc))
+        review_record.update(
+            verdict="pass",
+            independent_evidence_summary=_jsonable(evidence_summary),
+            coverage_scope=coverage_scope.strip(),
+            blind_comparison=comparison,
+        )
+        state["review"] = review_record
+        state["review_history"].append(review_record)
+        state["stage"] = "approved"
+        state["step"] = "write"
+        _write_json(state_file, state)
+        return "publish", None
+
+    if decision == "waiting_business":
+        state["review"] = review_record
+        state["review_history"].append(review_record)
+        state["step"] = "waiting_business"
+        return "stop", _waiting_business(state_file, state, reason.strip())
+
+    if decision in ("tech_blocked", "reject"):
+        state["review"] = review_record
+        state["review_history"].append(review_record)
+        code = "tech_blocked" if decision == "tech_blocked" else "review_rejected"
+        return "stop", _block(state_file, state, code, reason.strip())
+
+    # decision == "repair"
+    instructions = verdict.get("repair_instructions")
+    if instructions is not None and not isinstance(instructions, (str, list, dict)):
+        return "stop", _block(
+            state_file, state, "invalid_review",
+            "repair_instructions must be text or structured JSON",
+        )
+    review_record["repair_instructions"] = instructions
+    signature = _failure_signature(differences, verified.declaration_digest)
+    if signature in state["failure_signatures"]:
+        state["review"] = review_record
+        state["review_history"].append(review_record)
+        return "stop", _block(
+            state_file, state, "repeated_failure",
+            "identical review failure repeated with no new evidence",
+        )
+    if state["repair_count"] >= MAX_REVIEW_REPAIRS:
+        state["review"] = review_record
+        state["review_history"].append(review_record)
+        return "stop", _block(
+            state_file, state, "max_repairs_exceeded",
+            f"review repair limit of {MAX_REVIEW_REPAIRS} reached; never starting a third repair",
+        )
+
+    state["failure_signatures"].append(signature)
+    state["review_history"].append(review_record)
+    state["repair_count"] += 1
+    state["repair_feedback"] = {
+        "round": state["repair_count"],
+        "differences": differences,
+        "repair_instructions": instructions,
+        "reason": reason.strip(),
+    }
+    state["submission"] = None
+    state["blind"] = None
+    state["review"] = None
+    state["digests"].pop("submission_sha256", None)
+    state["digests"].pop("blind_sha256", None)
+    state["stage"] = "received"
+    state["step"] = "generate"
+    _write_json(state_file, state)
+    return "repair", None
+
+
+def _publish_p2_outputs(
+    state_file: Path,
+    state: dict[str, Any],
+    verified: validator.VerifiedDeclaration,
+    directory: Path,
+    template_digests: dict,
+) -> dict[str, Any]:
+    from . import adapter
+
+    if adapter.template_digests(verified.business_type) != template_digests:
+        return _block(
+            state_file, state, "template_changed",
+            "templates changed before workbook publication",
+        )
+    review_digest = _canonical_digest(state["review"])
+    try:
+        written = adapter.write_and_verify(
+            verified, directory / "output", review_digest=review_digest
+        )
+    except (ValueError, OSError) as exc:
+        return _block(state_file, state, "write_failed", str(exc))
+
+    outputs = {str(key): str(path) for key, path in dict(written["outputs"]).items()}
+    primary = Path(str(written["primary_output"]))
+    written_templates = dict(written["template_digests"])
+    if written_templates != template_digests:
+        return _block(
+            state_file, state, "template_changed",
+            "published template digests differ from the ticket's bound digests",
+        )
+    for path in (*outputs.values(), str(primary)):
+        candidate = Path(path)
+        if not candidate.is_file() or candidate.is_symlink():
+            return _block(
+                state_file, state, "write_failed",
+                f"writer returned an invalid artifact: {candidate}",
+            )
+
+    state["outputs"] = outputs
+    state["output"] = str(primary)
+    state["delivery_manifest"] = _jsonable(written["delivery_manifest"])
+    state["readback_reports"] = _jsonable(written["readback_reports"])
+    state["template_digests"] = written_templates
+    state["digests"]["declaration_digest"] = verified.declaration_digest
+    state["digests"]["review_digest"] = review_digest
+    state["digests"]["template_digests"] = written_templates
+    state["digests"]["artifact_digests"] = {
+        spec_key: _sha256(Path(path)) for spec_key, path in outputs.items()
+    }
+    state["stage"] = "complete"
+    state["step"] = "done"
+    state["blocked"] = None
+    _write_json(state_file, state)
+    return _status(state)
+
+
+def _verify_p2_complete(
+    state_file: Path,
+    state: dict[str, Any],
+    m_digest: str,
+    template_digests: dict,
+) -> dict[str, Any]:
+    from . import adapter, template_readback
+
+    if m_digest != state["digests"].get("manifest_digest"):
+        return _block(state_file, state, "source_changed", "manifest digest changed")
+    if adapter.template_digests(state["business_type"]) != template_digests:
+        return _block(
+            state_file, state, "template_changed",
+            "templates differ from the ticket's bound digests",
+        )
+    if state["digests"].get("template_digests") != template_digests:
+        return _block(
+            state_file, state, "template_changed",
+            "recorded template digests differ from the ticket's bound digests",
+        )
+    issues = template_readback.verify_delivery_manifest(
+        state["delivery_manifest"],
+        expected_declaration_digest=state["digests"]["declaration_digest"],
+        expected_review_digest=state["digests"]["review_digest"],
+    )
+    if issues:
+        detail = "; ".join(f"{issue.code}: {issue.message}" for issue in issues)
+        return _block(state_file, state, "artifact_changed", detail)
+    return _status(state)
 
 
 def create_synthetic_parts_workbook(path: Path) -> Path:

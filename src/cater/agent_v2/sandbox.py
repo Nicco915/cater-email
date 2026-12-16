@@ -1,9 +1,10 @@
 """One-shot offline Docker sandbox for agent Python.
 
 Each call starts ``cater-agent-v2:p0`` with no network, a read-only root,
-and no host credentials. The only host mounts are the shipment workbook at
-``/input/shipment.xlsx`` (read-only) and, when a candidate is supplied,
-``/candidate/result.json`` (read-only). ``/work`` is an isolated tmpfs of
+and no host credentials. P0/P1 mounts the shipment workbook read-only at
+``/input/shipment.xlsx``. P2 may instead, or additionally, mount a manifest
+of read-only files at ``/input/<key>``. When a candidate is supplied it is
+mounted at ``/candidate/result.json`` (read-only). ``/work`` is an isolated tmpfs of
 fixed size, so agent writes are not stored on the host. The host role
 directory is checked and then left unmounted. The container is removed when
 the call ends. A timeout or output cap reports cleanup failure when removal
@@ -26,7 +27,9 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 IMAGE = "cater-agent-v2:p0"
 TIMEOUT_SECONDS = 30
@@ -45,6 +48,8 @@ WORK_TARGET = "/work"
 # macOS ships these three as symlinks. Every other link is refused.
 _SYSTEM_TOP_SYMLINKS = frozenset({"/tmp", "/var", "/etc"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+_MOUNT_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9_.-]")
 _UNAVAILABLE_TEXT = (
     "cannot connect to the docker daemon",
     "unable to find image",
@@ -58,6 +63,57 @@ _UNAVAILABLE_TEXT = (
 
 class SandboxError(ValueError):
     """The host refused to start a container."""
+
+
+def _is_safe_mount_key(key: object) -> bool:
+    """A mount key is one filename: no slash, dot-dot, comma, or space."""
+    if not isinstance(key, str) or _MOUNT_KEY_RE.fullmatch(key) is None:
+        return False
+    return ".." not in key
+
+
+def _safe_mount_key(key: object) -> str:
+    if not _is_safe_mount_key(key):
+        raise SandboxError("mount key is not safe")
+    return str(key)
+
+
+def sandbox_mount_map(manifest: Sequence[Mapping[str, Any]]) -> dict[str, Path]:
+    """Map a non-empty source manifest to ``/input`` filenames.
+
+    Each key is ``{file_id}_{safe_filename}``. Characters outside
+    ``[A-Za-z0-9_.-]`` in the filename become ``_``. ``file_id`` must already
+    be a safe mount key. Duplicate keys are refused.
+    """
+    if isinstance(manifest, (str, bytes)) or not isinstance(manifest, Sequence):
+        raise SandboxError("manifest is invalid")
+    if len(manifest) == 0:
+        raise SandboxError("manifest is empty")
+    mounted: dict[str, Path] = {}
+    for entry in manifest:
+        if not isinstance(entry, Mapping) or "file_id" not in entry or "path" not in entry:
+            raise SandboxError("manifest entry requires file_id and path")
+        file_id = entry["file_id"]
+        raw_path = entry["path"]
+        if not isinstance(file_id, str) or not _is_safe_mount_key(file_id):
+            raise SandboxError("file_id is not safe")
+        if isinstance(raw_path, bool) or not isinstance(raw_path, (str, Path)):
+            raise SandboxError("manifest entry requires file_id and path")
+        if isinstance(raw_path, str) and not raw_path.strip():
+            raise SandboxError("manifest entry requires file_id and path")
+        filename = entry.get("filename")
+        if filename is None:
+            filename = Path(str(raw_path)).name
+        if not isinstance(filename, str) or not filename.strip():
+            raise SandboxError("filename is not safe")
+        safe_name = _UNSAFE_FILENAME.sub("_", filename)
+        if not safe_name:
+            raise SandboxError("filename is not safe")
+        key = _safe_mount_key(f"{file_id}_{safe_name}")
+        if key in mounted:
+            raise SandboxError("duplicate mount key")
+        mounted[key] = Path(raw_path)
+    return mounted
 
 
 class _Bound(Exception):
@@ -142,13 +198,31 @@ def ensure_real_dir(path: Path) -> Path:
 
 
 class Sandbox:
-    """Run one Python program against a single shipment and workspace."""
+    """Run one Python program against a shipment workspace.
 
-    def __init__(self, source: Path, workspace: Path,
-                 candidate: Path | None = None) -> None:
-        self.source = Path(source)
+    P0/P1 passes one ``source`` workbook and leaves ``sources`` unset. P2
+    passes ``sources`` (and may leave ``source`` unset) to mount every
+    manifest file read-only under ``/input``.
+    """
+
+    def __init__(
+        self,
+        source: Path | None,
+        workspace: Path,
+        candidate: Path | None = None,
+        *,
+        sources: Mapping[str, Path | str] | None = None,
+    ) -> None:
+        self.source = None if source is None else Path(source)
         self.workspace = Path(workspace)
         self.candidate = None if candidate is None else Path(candidate)
+        if sources is None:
+            self.sources: dict[str, Path] | None = None
+        else:
+            if not isinstance(sources, Mapping):
+                raise SandboxError("sources must be a mapping")
+            self.sources = {key: Path(value) for key, value in sources.items()}
+        self._extra: dict[str, Path] = {}
 
     def docker_run_command(self, name: str) -> list[str]:
         """Argv for the one-shot container. Raises ``SandboxError`` if refused."""
@@ -223,6 +297,16 @@ class Sandbox:
         return _result(True, output, "")
 
     def _validate(self) -> None:
+        if self.sources is None:
+            if self.source is None:
+                raise SandboxError("source is required")
+            self._validate_single()
+            return
+        self._validate_multi()
+
+    def _validate_single(self) -> None:
+        if self.source is None:
+            raise SandboxError("source is required")
         source = _regular_file(self.source, "source")
         workspace = assert_existing_dir(self.workspace)
         candidate = None
@@ -240,6 +324,42 @@ class Sandbox:
         self._source = source
         self._workspace = workspace
         self._candidate = candidate
+        self._extra = {}
+
+    def _validate_multi(self) -> None:
+        source = None
+        if self.source is not None:
+            source = _regular_file(self.source, "source")
+        extra: dict[str, Path] = {}
+        assert self.sources is not None
+        for key, raw in self.sources.items():
+            safe = _safe_mount_key(key)
+            extra[safe] = _regular_file(raw, "source")
+        if source is not None and "shipment.xlsx" in extra:
+            raise SandboxError("duplicate mount target: shipment.xlsx")
+        if source is None and not extra:
+            raise SandboxError("source is required")
+        workspace = assert_existing_dir(self.workspace)
+        candidate = None
+        if self.candidate is not None:
+            candidate = _regular_file(self.candidate, "candidate")
+        mounted = [path for path in (source, *extra.values()) if path is not None]
+        for path in mounted:
+            if _inside(path, workspace):
+                raise SandboxError("source is inside workspace")
+        if candidate is not None and _inside(candidate, workspace):
+            raise SandboxError("candidate is inside workspace")
+        if candidate is not None:
+            for path in mounted:
+                if _same_file(path, candidate):
+                    raise SandboxError("source and candidate are the same file")
+        for path in (*mounted, candidate):
+            if path is not None and "," in path.as_posix():
+                raise SandboxError("path contains a mount delimiter")
+        self._source = source
+        self._workspace = workspace
+        self._candidate = candidate
+        self._extra = extra
 
     def _command(self, name: str) -> list[str]:
         if not _NAME_RE.fullmatch(name):
@@ -262,8 +382,14 @@ class Sandbox:
             "--user", _container_user(),
             "--tmpfs", _tmpfs("/tmp"),
             "--tmpfs", _tmpfs(WORK_TARGET),
-            "--mount", _mount(self._source, SOURCE_TARGET, readonly=True),
         ]
+        mounts: list[tuple[str, Path, str]] = []
+        if self._source is not None:
+            mounts.append(("shipment.xlsx", self._source, SOURCE_TARGET))
+        for key, path in self._extra.items():
+            mounts.append((key, path, f"/input/{key}"))
+        for _key, path, target in sorted(mounts, key=lambda item: item[0]):
+            command.extend(["--mount", _mount(path, target, readonly=True)])
         if self._candidate is not None:
             command.extend([
                 "--mount",
@@ -282,7 +408,11 @@ class Sandbox:
         return command
 
     def _stamps(self) -> dict[str, tuple]:
-        stamps = {"source": _stamp(self._source)}
+        stamps: dict[str, tuple] = {}
+        if self._source is not None:
+            stamps["source"] = _stamp(self._source)
+        for key in sorted(self._extra):
+            stamps[f"source:{key}"] = _stamp(self._extra[key])
         if self._candidate is not None:
             stamps["candidate"] = _stamp(self._candidate)
         return stamps
@@ -290,8 +420,11 @@ class Sandbox:
     def _postcheck(self, before: dict[str, tuple]) -> str:
         self._validate()
         after = self._stamps()
-        if after["source"] != before["source"]:
+        if "source" in before and after.get("source") != before["source"]:
             return "source mutated"
+        for key, stamp in before.items():
+            if key.startswith("source:") and after.get(key) != stamp:
+                return "source mutated"
         if "candidate" in before and after.get("candidate") != before["candidate"]:
             return "candidate mutated"
         return ""
