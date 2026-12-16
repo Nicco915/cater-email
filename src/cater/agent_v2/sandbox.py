@@ -393,16 +393,16 @@ def _sha256(path: Path) -> str:
     if nofollow:
         flags |= nofollow
     fd = os.open(path, flags)
-    try:
+    # Buffered reads handle short raw os.read results on Windows
+    # (Python 3.13.0 can otherwise report premature EOF on xlsx files).
+    with os.fdopen(fd, "rb") as stream:
         digest = hashlib.sha256()
         while True:
-            chunk = os.read(fd, 1 << 16)
+            chunk = stream.read(1 << 16)
             if not chunk:
                 break
             digest.update(chunk)
         return digest.hexdigest()
-    finally:
-        os.close(fd)
 
 
 def _exchange(proc: subprocess.Popen, payload: bytes) -> tuple[bytes, bytes]:

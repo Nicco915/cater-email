@@ -18,6 +18,7 @@ config/*.local.toml
 __pycache__/
 *.py[cod]
 .venv/
+.venv-p0/
 venv/
 .pytest_cache/
 .coverage

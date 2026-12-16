@@ -417,9 +417,18 @@ def test_code_limit_type_and_root_user(tmp_path, monkeypatch):
     assert result["error"] == "code exceeds limit"
     result = Sandbox(source, workspace).run(123)  # type: ignore[arg-type]
     assert result["error"] == "code must be a string"
-    monkeypatch.setattr(sandbox.os, "getuid", lambda: 0)
-    with pytest.raises(SandboxError, match="root"):
-        Sandbox(source, workspace).docker_run_command("cater-agent-v2-root")
+    if os.name != "nt":
+        # Windows always runs containers as 65534:65534 and has no os.getuid.
+        monkeypatch.setattr(sandbox.os, "getuid", lambda: 0)
+        with pytest.raises(SandboxError, match="root"):
+            Sandbox(source, workspace).docker_run_command("cater-agent-v2-root")
+
+
+def test_sha256_reads_entire_openpyxl_workbook(tmp_path):
+    source, _workspace = _shipment(tmp_path)
+    before = sandbox._stamp(source)
+    source.write_bytes(source.read_bytes() + b"tamper")
+    assert sandbox._stamp(source) != before
 
 
 def test_cleanup_treats_missing_container_as_removed(monkeypatch):
