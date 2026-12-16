@@ -1,0 +1,48 @@
+# P0 验收报告
+
+开发基线 `6b7a031`，包含计划提交 `256ae92`。Codex 负责接口、状态、联调和验收，Claude Code 负责 SDK，Grok 负责沙箱。测试素材由夹具生成。V2 通过独立的 `python -m cater.agent_v2.p0` 运行，未接入邮件、飞书或写表交付。
+
+## 环境与复跑
+
+macOS 14.6.1 arm64、Python 3.13.5、Docker 29.5.3。SDK 依赖见 [P0 锁定文件](requirements-p0.txt)。基础镜像固定为 Python 3.12.12 Alpine 3.23 的多平台 digest，应用镜像为 `cater-agent-v2:p0`，容器内 openpyxl 3.1.5。目标机步骤见 [Windows 实机验收](11-p0-windows-acceptance.md)。
+
+```sh
+PYTHONPATH=src python3 -m pytest -q tests/agent_v2
+PYTHONPATH=src python3 -m pytest -q tests/core tests/lite tests/golden
+```
+
+P0 测试为 35 通过，含三项实际 Docker 集成测试。Core、Lite、Golden 回归为 890 通过、2 失败。使用 `git archive 6b7a031 src templates config` 提取基线并用其源码复跑，得到同样的失败。
+
+- `test_recipe_binds_to_new_destination_answer_not_stale_journal_id` 仍读取旧 TGO。
+- `test_model_path_ignores_stale_journal_when_current_destination_is_fra` 未按预期拒绝旧答复。
+
+本阶段只消费 Python 标准输出。每次调用在有容量上限的 `/work` 和 `/tmp` 临时文件系统写入，结束后清除。宿主角色目录与 SDK 会话目录不挂载到容器。
+
+## W3 预算口径
+
+响应计数与 token 用量只覆盖 SDK 提供的观测范围。费用按 DeepSeek Flash 峰值费率估算，输入未命中、输入命中和输出分别按每百万 token 0.30、0.006 和 1.20 美元计算。按票持久化，生成和审核共用。待答重扫不启动 SDK，未结算运行中断后会阻止新一轮。账单对账需使用专用 API 凭据和独立测试窗口。[DeepSeek 计价](https://api-docs.deepseek.com/quick_start/pricing/)，[Anthropic 兼容用量](https://api-docs.deepseek.com/guides/anthropic_api/)
+
+SDK 回合上限不能证明每次运行的 HTTP 请求和重试数。当前按轮次之间观察到的计量做门控，单轮可能跨过限额。A9 的硬限制分项仍阻塞。先在 Windows 上确认固定版本是否提供可证明的请求上限和逐请求用量，估计半个工作日。若 SDK 缺少该能力，最小补救方案是评估仅针对固定 DeepSeek 端点的请求级预留与结算，预计另需 1–2 人日及一次 Windows 复验。
+
+## W1–W3 结果
+
+|场景|macOS 实测|Windows|
+|---|---|---|
+|W1|真实 DeepSeek，SDK 0.2.195 和 CLI 2.1.348。生成工具先返回注入错误，重试成功，读取 TEST-482 并复算 USD 55.90。Docker 测试强制超时，核对容器已删且下次执行成功。|待验。需核对 Windows 出站日志。|
+|W2|初始化工具只见 `mcp__cater__run_python`。同名 B 票独立取得 TEST-917、巴西、USD 32.00。实际容器检查邻票及生成私有结果读取、改原件、宿主凭据环境和网络访问均受阻。首次盲审复算 USD 55.90，第二阶段恢复审核 ID 后读取只读候选并拒绝 USD 56.90。Docker 缺失通过替身测试验证拒绝。|待验。需复验 Docker Desktop 文件共享、目录联接、宿主凭据标记和沙箱不可用。|
+|W3|两个独立进程重扫均返回 `waiting`。确认 COD 后生成 ID 保持一致，B 票状态文件逐字节一致。审核 ID 独立并可恢复。两张额外合成票分别触发 `response_budget` 与 `cost_budget`，重启和切换角色均被拦截。|会话与门控待验。硬预算阻塞。|
+
+五段成功联调的计量如下。计价为峰值估算，时间为 SDK 本轮墙钟耗时，不含 Docker 镜像构建、进程重扫和调试探针。
+
+|调用|观察到的响应|未命中输入|命中输入|输出|秒|
+|---|---:|---:|---:|---:|---:|
+|A 票生成|5|1,633|4,352|669|8.928|
+|B 票生成|6|1,817|6,016|923|10.546|
+|A 票生成恢复|1|193|1,664|70|2.117|
+|A 票盲审|4|2,446|3,968|1,167|10.934|
+|A 票审核恢复|2|275|6,784|225|3.606|
+|合计|18|6,364|22,784|3,054|36.131|
+
+五段合计约 USD 0.005711，缓存创建为 0。两个门控试验首轮分别观测到 4 和 5 条响应，估算 USD 0.001130 和 USD 0.001677，后续受阻的轮次没有继续计量。尚无独立账单对账，也未将这 18 条响应视作 HTTP 请求总数。
+
+联调先遇到 Docker 未接通 stdin，Python 无输出，SDK 用尽回合后停票。接通 stdin 后复测成功。生成会话两次续跑仍返回原文“刚果”，补上宿主确认优先权后按原 ID 输出 COD。失败探针不计入上表。Windows 环境验证预计另需 0.5–1 人日，硬预算补救工期如上。P0 保持待验。

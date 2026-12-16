@@ -1,6 +1,6 @@
 # P0 开发任务单 · Claude Agent SDK 接入 DeepSeek
 
-状态为待开发，预计 2–3 人日。新会话可直接按本页启动。先读[总纲](00-overview.md)、[阶段表](07-development-plan.md)和[隔离边界](06-security.md)。本阶段只交付 SDK 接入和三个验收场景，完成后报告结果。无需再次选型或进行十二项对照测试。
+P0 实现及验证结果见[验收报告](12-p0-report.md)，目标机检查见 [Windows 实机验收](11-p0-windows-acceptance.md)。Windows W1–W3 完成前保持 P0 验收待定。先读[总纲](00-overview.md)、[阶段表](07-development-plan.md)和[隔离边界](06-security.md)。本阶段只交付 SDK 接入和三个验收场景，完成后报告结果。无需再次选型或进行十二项对照测试。
 
 ## P0 并行分工
 
