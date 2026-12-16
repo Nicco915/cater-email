@@ -1,5 +1,7 @@
 # P0 实验单 · 现有执行器与 Windows 隔离
 
+[前置验证](10-executor-spike.md)已在 macOS 跑通原生执行器及 Claude Agent SDK。P0 直接使用原生路径，重点验证 Windows、跨票隔离与预算。
+
 限时目标 1–2 人日。先验证 lite/agent.py 的 DeepSeek 请求、消息恢复、工具循环和用量记录。只接入一个允许的离线 Python 工具和结构化提交，使用合成数据，关闭真实收件、群发与交付。P0 用测试驱动模拟挂起和唤醒，完整渠道在 P3 验证。
 
 ## 操作与判定
