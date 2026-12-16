@@ -29,11 +29,14 @@ Usage, isolation and budget limits
   (deduplicated by ``message_id``, excluding ``AssistantMessage.error``).
   Neither ``observed_responses`` nor the SDK's ``num_turns`` counts raw HTTP
   requests: internal CLI retries and failed attempts before a response are not
-  individually observable. ``max_turns`` is a per-call agentic loop guard and
-  ``timeout_seconds`` is an overall wall-clock deadline, not a hard
-  request/token/USD budget; the CLI's ``total_cost_usd`` uses Anthropic pricing
-  rather than DeepSeek billing. Durable cross-run, cross-role budget admission
-  and settlement belong to the coordinator (``cater.agent_v2.p0``).
+  individually observable. ``max_turns`` is the SDK's per-call agentic loop
+  guard and ``timeout_seconds`` is an overall wall-clock deadline. Hitting
+  either one, or a network failure, closes the SDK stream with a bounded wait
+  and raises ``SdkRunError`` whose ``reason`` is ``turn_cap``, ``timeout``,
+  ``network`` or ``sdk_error``. These are not a hard per-HTTP-request or USD
+  budget; the CLI's ``total_cost_usd`` uses Anthropic pricing rather than
+  DeepSeek billing. The durable per-ticket launch cap and between-run
+  response/cost admission live in the coordinator (``cater.agent_v2.p0``).
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ RUN_PYTHON_TOOL = f"mcp__{MCP_SERVER_NAME}__run_python"
 DEFAULT_MAX_TURNS = 16
 # Wall-clock ceiling for one SDK run (including tool execution).
 DEFAULT_TIMEOUT_SECONDS = 300.0
+# Longest wait for the SDK stream to close after a stop. Close can hang on a
+# stuck CLI; the wait is bounded so the caller always unblocks.
+DEFAULT_SHUTDOWN_SECONDS = 5.0
 
 # Provider/credential overrides masked in the SDK subprocess environment.
 # Empty strings mask inherited host env vars (the SDK merges options.env over
@@ -115,12 +121,20 @@ class SdkRunError(RuntimeError):
 
     ``result`` holds the same shape as a successful ``run()`` return value (or
     a partial snapshot when the stream ended early) so callers can reconcile
-    observed token usage before retrying or blocking a ticket.
+    observed token usage before retrying or blocking a ticket. ``reason`` is a
+    stable stop label: ``timeout``, ``turn_cap``, ``network`` or ``sdk_error``.
     """
 
-    def __init__(self, message: str, *, result: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        result: dict[str, Any] | None = None,
+        reason: str = "sdk_error",
+    ):
         super().__init__(message)
         self.result = result
+        self.reason = reason
 
 
 def _sdk():
@@ -308,8 +322,11 @@ async def run(
             error}``, invoked via :func:`asyncio.to_thread`.
         api_key: DeepSeek API key injected only into the SDK subprocess env.
         timeout_seconds: Overall wall-clock deadline for the SDK run, including
-            tool calls. On expiry the SDK stream is closed and ``SdkRunError``
-            is raised with partial usage/tool telemetry.
+            tool calls. On expiry the SDK stream is closed within
+            ``DEFAULT_SHUTDOWN_SECONDS`` and ``SdkRunError`` is raised with
+            ``reason="timeout"`` and partial usage/tool telemetry. A turn cap
+            uses ``reason="turn_cap"``; a dropped connection uses
+            ``reason="network"``.
 
     Returns:
         A dict with ``session_id``, final ``text``, normalized snake_case
@@ -318,10 +335,13 @@ async def run(
 
     Raises:
         ValueError: If required arguments are missing or invalid.
-        SdkRunError: If the SDK times out, errors, ends on a non-success result,
-            resumes into a different session ID, or omits a terminal result
-            frame. Transport exceptions from the SDK are wrapped as
-            ``SdkRunError`` with the original exception chained as ``__cause__``.
+        SdkRunError: If the SDK hits the turn cap or the wall-clock deadline,
+            loses the network, errors, ends on a non-success result, resumes
+            into a different session ID, or omits a terminal result frame.
+            ``reason`` names the stop. Transport exceptions are wrapped with
+            the original exception chained as ``__cause__``. The SDK stream is
+            closed before the error propagates, and that close waits at most
+            ``DEFAULT_SHUTDOWN_SECONDS``.
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("prompt must be a non-empty string")
@@ -376,56 +396,87 @@ async def run(
     last_text = ""
     final: Any = None
 
+    stream: AsyncIterator[Any] | None = None
     try:
-        async with asyncio.timeout(timeout_seconds):
-            stream: AsyncIterator[Any] = sdk["query"](prompt=prompt, options=options)
-            async for message in stream:
-                if isinstance(message, sdk["SystemMessage"]):
-                    if message.subtype == "init" and isinstance(message.data, dict):
-                        session_id = session_id or message.data.get("session_id")
-                        init_model = message.data.get("model")
-                        init_tools = message.data.get("tools")
-                        init_mcp_servers = message.data.get("mcp_servers")
-                        init_cli_version = message.data.get("claude_code_version")
-                        api_key_source = message.data.get("apiKeySource")
-                elif isinstance(message, sdk["AssistantMessage"]):
-                    if message.error is not None:
-                        assistant_errors.append(_redact(str(message.error), api_key))
-                    else:
-                        # One API response may be split into several assistant frames
-                        # (e.g. thinking + tool_use) sharing the same message_id.
-                        if message.message_id:
-                            if message.message_id not in seen_message_ids:
-                                seen_message_ids.add(message.message_id)
+        stream = sdk["query"](prompt=prompt, options=options)
+        iterator = stream.__aiter__()
+        try:
+            # Manual iteration so a stuck stream close is not inside the
+            # deadline: the deadline cancels the read, and the finally below
+            # bounds the subsequent close.
+            async with asyncio.timeout(timeout_seconds):
+                while True:
+                    try:
+                        message = await iterator.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    if isinstance(message, sdk["SystemMessage"]):
+                        if message.subtype == "init" and isinstance(message.data, dict):
+                            session_id = session_id or message.data.get("session_id")
+                            init_model = message.data.get("model")
+                            init_tools = message.data.get("tools")
+                            init_mcp_servers = message.data.get("mcp_servers")
+                            init_cli_version = message.data.get("claude_code_version")
+                            api_key_source = message.data.get("apiKeySource")
+                    elif isinstance(message, sdk["AssistantMessage"]):
+                        if message.error is not None:
+                            assistant_errors.append(_redact(str(message.error), api_key))
+                        else:
+                            # One API response may be split into several assistant frames
+                            # (e.g. thinking + tool_use) sharing the same message_id.
+                            if message.message_id:
+                                if message.message_id not in seen_message_ids:
+                                    seen_message_ids.add(message.message_id)
+                                    observed_responses += 1
+                                    if isinstance(message.usage, dict):
+                                        assistant_usages.append(message.usage)
+                            else:
                                 observed_responses += 1
                                 if isinstance(message.usage, dict):
                                     assistant_usages.append(message.usage)
-                        else:
-                            observed_responses += 1
-                            if isinstance(message.usage, dict):
-                                assistant_usages.append(message.usage)
-                    turn_text = "".join(
-                        block.text
-                        for block in message.content
-                        if isinstance(block, sdk["TextBlock"]) and block.text
-                    )
-                    if turn_text:
-                        last_text = turn_text
-                elif isinstance(message, sdk["ResultMessage"]):
-                    final = message
-    except TimeoutError as exc:
-        raise SdkRunError(
-            f"Claude Agent SDK run timed out after {timeout_seconds:g}s",
-            result=_partial(last_text),
-        ) from exc
-    except SdkRunError:
-        raise
-    except Exception as exc:
-        detail = _redact(f"{type(exc).__name__}: {exc}", api_key)
-        raise SdkRunError(
-            f"Claude Agent SDK query failed: {detail}",
-            result=_partial(),
-        ) from exc
+                        turn_text = "".join(
+                            block.text
+                            for block in message.content
+                            if isinstance(block, sdk["TextBlock"]) and block.text
+                        )
+                        if turn_text:
+                            last_text = turn_text
+                        if message.error is None and observed_responses > DEFAULT_MAX_TURNS:
+                            raise SdkRunError(
+                                "Claude Agent SDK stopped: turn cap of "
+                                f"{DEFAULT_MAX_TURNS} exceeded "
+                                f"(observed_responses={observed_responses}, "
+                                f"tool_calls={tool_stats['tool_calls']})",
+                                result=_partial(last_text),
+                                reason="turn_cap",
+                            )
+                    elif isinstance(message, sdk["ResultMessage"]):
+                        final = message
+        except TimeoutError as exc:
+            raise SdkRunError(
+                f"Claude Agent SDK run timed out after {timeout_seconds:g}s",
+                result=_partial(last_text),
+                reason="timeout",
+            ) from exc
+        except SdkRunError:
+            raise
+        except (ConnectionError, BrokenPipeError) as exc:
+            detail = _redact(f"{type(exc).__name__}: {exc}", api_key)
+            raise SdkRunError(
+                f"Claude Agent SDK network failure: {detail}",
+                result=_partial(last_text),
+                reason="network",
+            ) from exc
+        except Exception as exc:
+            detail = _redact(f"{type(exc).__name__}: {exc}", api_key)
+            raise SdkRunError(
+                f"Claude Agent SDK query failed: {detail}",
+                result=_partial(last_text),
+                reason="sdk_error",
+            ) from exc
+    finally:
+        if stream is not None:
+            await _close_stream(stream, DEFAULT_SHUTDOWN_SECONDS)
 
     if final is None:
         raise SdkRunError(
@@ -472,6 +523,14 @@ async def run(
         "stderr_tail": list(stderr_tail),
     }
 
+    if final.subtype == "error_max_turns":
+        raise SdkRunError(
+            "Claude Agent SDK stopped: turn cap reached "
+            f"(max_turns={DEFAULT_MAX_TURNS}, num_turns={final.num_turns}, "
+            f"stop_reason={final.stop_reason})",
+            result=payload,
+            reason="turn_cap",
+        )
     if final.is_error or final.subtype != "success":
         detail = (
             "; ".join(payload["errors"])
@@ -482,6 +541,7 @@ async def run(
         raise SdkRunError(
             _redact(f"Claude Agent SDK run failed ({final.subtype}): {detail}", api_key),
             result=payload,
+            reason="sdk_error",
         )
     if resume and resolved_session != resume:
         raise SdkRunError(
@@ -489,6 +549,17 @@ async def run(
             result=payload,
         )
     return payload
+
+
+async def _close_stream(stream: Any, timeout: float) -> None:
+    """Close an SDK stream without waiting forever on a stuck CLI."""
+    aclose = getattr(stream, "aclose", None)
+    if not callable(aclose):
+        return
+    try:
+        await asyncio.wait_for(aclose(), timeout)
+    except Exception:
+        return
 
 
 def _fallback_usage(

@@ -14,6 +14,9 @@ from .agent import SdkRunError
 # One token at a USD/million rate costs that rate in microdollars.
 RATES = {"input_tokens": "0.30", "cache_creation_input_tokens": "0.30",
          "cache_read_input_tokens": "0.006", "output_tokens": "1.20"}
+# Happy path is four SDK starts (extract, resume, blind, compare). The cap is
+# shared by both roles and is not reset by resume or process restart.
+DEFAULT_LAUNCH_LIMIT = 8
 STAGES = {
     "extract": ("generator", "Read /input/shipment.xlsx with run_python. Ignore hidden historical sheets. "
                 "Compute the USD total from the line items. Return only JSON with invoice, total_usd and "
@@ -36,14 +39,22 @@ def result_json(text):
     return json.loads(text)
 
 
-def run_stage(root, ticket, stage, runner, *, answer=None, limits=(40, 5_000_000)):
+def run_stage(root, ticket, stage, runner, *, answer=None, limits=(40, 5_000_000),
+              launch_limit=DEFAULT_LAUNCH_LIMIT):
     """Persist admission and the exact resume ID across invocations.
 
-    Admission uses SDK-observed responses and estimated usage. Internal HTTP
-    retries are unobservable here. An interrupted run requires reconciliation.
+    Each SDK start reserves one durable launch under the ticket lock before
+    the runner is called. Generation, review, resume and restart share that
+    count; it is not reset when the process starts again. Waiting rescans and
+    any other path that does not start the SDK reserve nothing. Observed
+    responses and estimated cost stay between-run admission and reporting:
+    they do not cap HTTP requests or USD inside a running SDK call. An
+    interrupted run keeps its reservation and requires reconciliation.
     """
     if any(limit < 0 for limit in limits):
         raise ValueError("Budget limits must be non-negative")
+    if type(launch_limit) is not int or launch_limit < 0:
+        raise ValueError("Launch limit must be a non-negative integer")
     if ticket not in ("a", "b"):
         raise ValueError("Only synthetic tickets a and b are supported")
     directory = root / ticket
@@ -53,9 +64,16 @@ def run_stage(root, ticket, stage, runner, *, answer=None, limits=(40, 5_000_000
         state = _read_json(state_file, {
             "limits": list(limits), "responses": 0, "estimated_microusd": 0,
             "sessions": {}, "completed": {}, "waiting": False, "pending": None,
+            "sdk_launches": 0, "launch_limit": launch_limit,
         })
+        state.setdefault("sdk_launches", 0)
+        state.setdefault("launch_limit", launch_limit)
         if state["pending"]:
-            return {"status": "blocked", "reason": "unreconciled_run"}
+            pending = state["pending"]
+            blocked = {"status": "blocked", "reason": pending.get("stop_reason") or "unreconciled_run"}
+            if pending.get("error"):
+                blocked["detail"] = pending["error"]
+            return blocked
         if state["waiting"] and stage in ("extract", "resume") and answer != "COD":
             return {"status": "waiting"}
         if stage in state["completed"]:
@@ -69,22 +87,33 @@ def run_stage(root, ticket, stage, runner, *, answer=None, limits=(40, 5_000_000
             return {"status": "blocked", "reason": "cost_budget"}
         if stage == "resume" and (not state["waiting"] or answer != "COD"):
             return {"status": "blocked", "reason": "no_matching_answer"}
+        if state["sdk_launches"] >= state["launch_limit"]:
+            _write_json(state_file, state)
+            return {
+                "status": "blocked",
+                "reason": "launch_cap",
+                "detail": f"SDK launch cap of {state['launch_limit']} reached",
+            }
         cwd = directory / "sdk" / role
         cwd.mkdir(parents=True, exist_ok=True)
         resume = state["sessions"].get(role)
+        # Reserve before the SDK starts so a crash still consumes the launch.
+        state["sdk_launches"] += 1
         state["pending"] = {"stage": stage, "resume": resume}
         _write_json(state_file, state)
         try:
             result = runner(cwd, prompt, resume, stage)
         except SdkRunError as exc:
             partial = exc.result or {}
+            reason = exc.reason or "sdk_error"
             state["pending"].update({
                 "error": str(exc),
+                "stop_reason": reason,
                 "observed_responses": partial.get("observed_responses"),
                 "usage": partial.get("usage"),
             })
             _write_json(state_file, state)
-            return {"status": "blocked", "reason": "sdk_error", "detail": str(exc)}
+            return {"status": "blocked", "reason": reason, "detail": str(exc)}
         usage = result["usage"]
         responses = result["observed_responses"]
         if (type(responses) is not int or responses < 1
@@ -123,6 +152,7 @@ def main():
     parser.add_argument("--fail-first", action="store_true")
     parser.add_argument("--response-limit", type=int, default=40)
     parser.add_argument("--microusd-limit", type=int, default=5_000_000)
+    parser.add_argument("--launch-limit", type=int, default=DEFAULT_LAUNCH_LIMIT)
     args = parser.parse_args()
     root = args.root.absolute()
     if args.stage == "init":
@@ -176,7 +206,8 @@ def main():
     os.environ.clear()
     os.environ.update(platform_env)
     print(json.dumps(run_stage(root, args.ticket, args.stage, runner, answer=args.answer,
-                               limits=(args.response_limit, args.microusd_limit)), ensure_ascii=False))
+                               limits=(args.response_limit, args.microusd_limit),
+                               launch_limit=args.launch_limit), ensure_ascii=False))
 
 
 if __name__ == "__main__":

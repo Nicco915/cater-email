@@ -404,8 +404,9 @@ def test_stream_without_result_and_transport_errors_raise_sdk_run_error(
         yield
 
     monkeypatch.setattr(sdk_module, "query", broken_query)
-    with pytest.raises(agent.SdkRunError, match="ConnectionError") as excinfo:
+    with pytest.raises(agent.SdkRunError, match="network failure") as excinfo:
         asyncio.run(agent.run(tmp_path, "extract", None, _ok_python, "sk-synthetic-p0-key"))
+    assert excinfo.value.reason == "network"
     assert isinstance(excinfo.value.__cause__, ConnectionError)
     assert "sk-synthetic-p0-key" not in str(excinfo.value)
 
@@ -664,5 +665,118 @@ def test_run_enforces_overall_timeout_with_partial_telemetry(tmp_path, sdk_modul
         asyncio.run(
             agent.run(tmp_path, "extract", None, _ok_python, "sk-test", timeout_seconds=0.05)
         )
+    assert excinfo.value.reason == "timeout"
     assert excinfo.value.result is not None
+    assert excinfo.value.result["session_id"] == "sess-1"
+
+
+def test_repeated_tool_calls_stop_at_turn_cap(tmp_path, sdk_module, monkeypatch):
+    calls = []
+
+    def run_python(code: str) -> dict[str, Any]:
+        calls.append(code)
+        return {"ok": True, "output": "ok", "error": ""}
+
+    async def looping(*, prompt: str, options: Any):
+        assert options.max_turns == agent.DEFAULT_MAX_TURNS
+        yield _init_frame()
+        for index in range(agent.DEFAULT_MAX_TURNS + 10):
+            run_python(f"call-{index}")
+            yield _make_assistant(f"tool {index}", message_id=f"msg-{index}")
+        yield _make_result(subtype="error_max_turns", is_error=True, num_turns=99)
+
+    monkeypatch.setattr(sdk_module, "query", looping)
+    with pytest.raises(agent.SdkRunError, match="turn cap of") as excinfo:
+        asyncio.run(agent.run(tmp_path, "extract", None, run_python, "sk-test"))
+
+    assert excinfo.value.reason == "turn_cap"
+    assert len(calls) == agent.DEFAULT_MAX_TURNS + 1
+    assert excinfo.value.result["observed_responses"] == agent.DEFAULT_MAX_TURNS + 1
+    assert excinfo.value.result["tool_calls"] == 0
+
+
+def test_sdk_max_turns_result_names_the_turn_cap(tmp_path, sdk_module, monkeypatch):
+    calls = []
+
+    def run_python(code: str) -> dict[str, Any]:
+        calls.append(code)
+        return {"ok": True, "output": "ok", "error": ""}
+
+    async def capped(*, prompt: str, options: Any):
+        assert options.max_turns == agent.DEFAULT_MAX_TURNS
+        yield _init_frame()
+        for index in range(options.max_turns):
+            run_python(f"call-{index}")
+            yield _make_assistant("using tool", message_id=f"msg-{index}")
+        yield _make_result(
+            subtype="error_max_turns",
+            is_error=True,
+            num_turns=options.max_turns,
+            stop_reason="tool_use",
+        )
+
+    monkeypatch.setattr(sdk_module, "query", capped)
+    with pytest.raises(agent.SdkRunError, match="turn cap reached") as excinfo:
+        asyncio.run(agent.run(tmp_path, "extract", None, run_python, "sk-test"))
+
+    assert excinfo.value.reason == "turn_cap"
+    assert f"max_turns={agent.DEFAULT_MAX_TURNS}" in str(excinfo.value)
+    assert "stop_reason=tool_use" in str(excinfo.value)
+    assert len(calls) == agent.DEFAULT_MAX_TURNS
+    assert excinfo.value.result["subtype"] == "error_max_turns"
+    assert excinfo.value.result["num_turns"] == agent.DEFAULT_MAX_TURNS
+
+
+def test_network_failure_keeps_partial_text_and_closes_stream(tmp_path, sdk_module, monkeypatch):
+    closed = {"count": 0}
+
+    async def fail(*, prompt: str, options: Any):
+        try:
+            yield _init_frame()
+            yield _make_assistant("partial text", message_id="msg-partial")
+            raise ConnectionError("SSL EOF")
+        finally:
+            closed["count"] += 1
+
+    monkeypatch.setattr(sdk_module, "query", fail)
+    with pytest.raises(agent.SdkRunError, match="network failure") as excinfo:
+        asyncio.run(agent.run(tmp_path, "extract", None, _ok_python, "sk-secret-value"))
+
+    assert excinfo.value.reason == "network"
+    assert isinstance(excinfo.value.__cause__, ConnectionError)
+    assert excinfo.value.result["text"] == "partial text"
+    assert excinfo.value.result["session_id"] == "sess-1"
+    assert "sk-secret-value" not in str(excinfo.value)
+    assert closed["count"] == 1
+
+
+def test_timeout_shutdown_is_bounded(tmp_path, sdk_module, monkeypatch):
+    import time
+
+    monkeypatch.setattr(agent, "DEFAULT_SHUTDOWN_SECONDS", 0.05)
+
+    class _HangingStream:
+        def __init__(self) -> None:
+            self.started = False
+
+        def __aiter__(self) -> "_HangingStream":
+            return self
+
+        async def __anext__(self) -> Any:
+            if not self.started:
+                self.started = True
+                return _init_frame()
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(sdk_module, "query", lambda **_: _HangingStream())
+    started = time.monotonic()
+    with pytest.raises(agent.SdkRunError, match="timed out after 0.05s") as excinfo:
+        asyncio.run(
+            agent.run(tmp_path, "extract", None, _ok_python, "sk-test", timeout_seconds=0.05)
+        )
+    assert time.monotonic() - started < 1.0
+    assert excinfo.value.reason == "timeout"
     assert excinfo.value.result["session_id"] == "sess-1"
