@@ -2,6 +2,15 @@
 
 状态为待开发，预计 2–3 人日。新会话可直接按本页启动。先读[总纲](00-overview.md)、[阶段表](07-development-plan.md)和[隔离边界](06-security.md)。本阶段只交付 SDK 接入和三个验收场景，完成后报告结果。无需再次选型或进行十二项对照测试。
 
+## P0 并行分工
+
+按[总纲中的开发分工原则](00-overview.md#开发分工原则)，Codex 先约定 run_python 的输入、返回值、错误和超时处理，再同时派发以下两项。具体模块归属可按实际依赖调整。
+
+- Claude Code 负责 SDK 接入 DeepSeek、MCP 工具注册、会话恢复和用量记录，编写对应测试。
+- Grok 负责断网 Python 容器、文件访问限制、超时清理和合成票夹具，编写对应测试。
+
+Codex 统一组织联调，按 W1–W3 核对证据，将缺陷交回对应开发方修复，复验后汇总报告。
+
 ## 实施范围
 
 1. 在 V2 独立入口直接使用 Python Claude Agent SDK。以[前置实测](10-executor-spike.md)中的 SDK 0.2.195、随附 CLI 2.1.348 和 deepseek-flash 为起点。使用 DeepSeek Anthropic 兼容端点，核对实际请求目标、模型与版本。Windows 验证通过后锁定依赖。禁止使用个人订阅或自动切换其他模型。
