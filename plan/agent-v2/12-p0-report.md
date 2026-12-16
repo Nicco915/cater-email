@@ -18,6 +18,10 @@ P0 测试为 35 通过，含三项实际 Docker 集成测试。Core、Lite、Gol
 
 本阶段只消费 Python 标准输出。每次调用在有容量上限的 `/work` 和 `/tmp` 临时文件系统写入，结束后清除。宿主角色目录与 SDK 会话目录不挂载到容器。
 
+Windows 实机复验于 2026-12-16 在 `b6b5cf8` 上执行，修复提交为 `47d7d7b`。环境为 Windows 11 Pro、Python 3.13.0、Docker Desktop 28.5.1（WSL2 Linux 容器），SDK 0.2.195 / CLI 2.1.348，镜像 digest 与上述一致。本机原 `daemon.json` 配置的失效镜像加速器已替换为可用镜像后完成构建。`tests/agent_v2` 为 32 通过、4 失败：4 项失败均在测试侧创建符号链接时触发 `WinError 1314`（未开启 Windows 开发者模式，属环境权限限制）；3 项真实 Docker 集成测试全部通过，另以 `New-Item -ItemType Junction` 复验目录联接拒绝通过。`tests/lite tests/golden` 回归为 267 通过、3 失败，其中 1 项同为 `WinError 1314`，另 2 项即上述旧 TGO 答复基线失败。
+
+复验中修复一处 Windows 真实缺陷：Python 3.13.0 裸 `os.read` 读取 openpyxl 生成的工作簿时可能仅返回前 121 字节即报 EOF，导致 `_sha256` 漏检文件末尾追加篡改；已改为 `os.fdopen` 缓冲读取并补充回归测试。沙箱超时清理后无残留容器，`/work` 与 `/tmp` 实测均为 64 MiB tmpfs；Docker 守护进程不可达时返回错误且未在宿主执行代码。完整证据保存在本机 `runtime/windows-acceptance/agent-v2-p0/`。
+
 ## W3 预算口径
 
 响应计数与 token 用量只覆盖 SDK 提供的观测范围。费用按 DeepSeek Flash 峰值费率估算，输入未命中、输入命中和输出分别按每百万 token 0.30、0.006 和 1.20 美元计算。按票持久化，生成和审核共用。待答重扫不启动 SDK，未结算运行中断后会阻止新一轮。账单对账需使用专用 API 凭据和独立测试窗口。[DeepSeek 计价](https://api-docs.deepseek.com/quick_start/pricing/)，[Anthropic 兼容用量](https://api-docs.deepseek.com/guides/anthropic_api/)
@@ -28,9 +32,9 @@ SDK 回合上限不能证明每次运行的 HTTP 请求和重试数。当前按�
 
 |场景|macOS 实测|Windows|
 |---|---|---|
-|W1|真实 DeepSeek，SDK 0.2.195 和 CLI 2.1.348。生成工具先返回注入错误，重试成功，读取 TEST-482 并复算 USD 55.90。Docker 测试强制超时，核对容器已删且下次执行成功。|待验。需核对 Windows 出站日志。|
-|W2|初始化工具只见 `mcp__cater__run_python`。同名 B 票独立取得 TEST-917、巴西、USD 32.00。实际容器检查邻票及生成私有结果读取、改原件、宿主凭据环境和网络访问均受阻。首次盲审复算 USD 55.90，第二阶段恢复审核 ID 后读取只读候选并拒绝 USD 56.90。Docker 缺失通过替身测试验证拒绝。|待验。需复验 Docker Desktop 文件共享、目录联接、宿主凭据标记和沙箱不可用。|
-|W3|两个独立进程重扫均返回 `waiting`。确认 COD 后生成 ID 保持一致，B 票状态文件逐字节一致。审核 ID 独立并可恢复。两张额外合成票分别触发 `response_budget` 与 `cost_budget`，重启和切换角色均被拦截。|会话与门控待验。硬预算阻塞。|
+|W1|真实 DeepSeek，SDK 0.2.195 和 CLI 2.1.348。生成工具先返回注入错误，重试成功，读取 TEST-482 并复算 USD 55.90。Docker 测试强制超时，核对容器已删且下次执行成功。|通过（2026-12-16）。工具结果依次为 `injected_error`、`ok`、`sandbox_error`（模型在单次容器中未重开工作簿，下一轮自行纠正）、`ok`，返回 TEST-482、USD 55.90 和“刚果”。SDK 子进程环境白名单仅注入 `https://api.deepseek.com/anthropic` 与 `deepseek-flash`，实测 `observed_model=deepseek-flash`（未另做出站抓包）。强制超时测试通过，无残留容器。|
+|W2|初始化工具只见 `mcp__cater__run_python`。同名 B 票独立取得 TEST-917、巴西、USD 32.00。实际容器检查邻票及生成私有结果读取、改原件、宿主凭据环境和网络访问均受阻。首次盲审复算 USD 55.90，第二阶段恢复审核 ID 后读取只读候选并拒绝 USD 56.90。Docker 缺失通过替身测试验证拒绝。|通过（2026-12-16）。可用工具仅 `mcp__cater__run_python`；B 票独立取得 TEST-917、巴西、USD 32.00；A 票盲审复算 USD 55.90 并定位旧页 `OLD-77`，`compare` 复用同一审核 ID 拒绝只读挂载的 USD 56.90。Docker Desktop 文件共享、Junction 拒绝、宿主凭据隔离及守护不可达拒绝均实测通过。|
+|W3|两个独立进程重扫均返回 `waiting`。确认 COD 后生成 ID 保持一致，B 票状态文件逐字节一致。审核 ID 独立并可恢复。两张额外合成票分别触发 `response_budget` 与 `cost_budget`，重启和切换角色均被拦截。|会话恢复与门控通过（2026-12-16）。两次独立进程重扫均返回 `waiting`（约 0.2 秒，无 SDK 调用）；确认 COD 后生成 ID `932208b5-…` 不变，B 票哈希不变。两个独立根首轮分别观测 4 次（USD 0.001079）和 3 次（USD 0.000808）响应后，`resume --answer COD` 与 `blind` 分别被 `response_budget`、`cost_budget` 拦截。硬预算上限仍阻塞。|
 
 五段成功联调的计量如下。计价为峰值估算，时间为 SDK 本轮墙钟耗时，不含 Docker 镜像构建、进程重扫和调试探针。
 
@@ -45,4 +49,17 @@ SDK 回合上限不能证明每次运行的 HTTP 请求和重试数。当前按�
 
 五段合计约 USD 0.005711，缓存创建为 0。两个门控试验首轮分别观测到 4 和 5 条响应，估算 USD 0.001130 和 USD 0.001677，后续受阻的轮次没有继续计量。尚无独立账单对账，也未将这 18 条响应视作 HTTP 请求总数。
 
-联调先遇到 Docker 未接通 stdin，Python 无输出，SDK 用尽回合后停票。接通 stdin 后复测成功。生成会话两次续跑仍返回原文“刚果”，补上宿主确认优先权后按原 ID 输出 COD。失败探针不计入上表。Windows 环境验证预计另需 0.5–1 人日，硬预算补救工期如上。P0 保持待验。
+Windows 五段成功调用的计量如下（同一计费口径，时间为 SDK 返回的 `duration_ms`，不含 Docker 构建、进程重扫和等待重扫）。
+
+|调用|观察到的响应|未命中输入|命中输入|输出|秒|
+|---|---:|---:|---:|---:|---:|
+|A 票生成|5|1,549|3,712|634|5.247|
+|B 票生成|2|984|896|234|2.104|
+|A 票盲审|3|1,134|2,048|1,181|5.883|
+|A 票审核恢复|2|439|4,224|354|2.552|
+|A 票生成恢复|1|257|1,408|29|0.430|
+|合计|13|4,363|12,288|2,432|16.216|
+
+Windows 五段合计约 USD 0.004303，缓存创建为 0。两次确认等待的 `resume` 重扫均未启动 SDK。
+
+联调先遇到 Docker 未接通 stdin，Python 无输出，SDK 用尽回合后停票。接通 stdin 后复测成功。生成会话两次续跑仍返回原文“刚果”，补上宿主确认优先权后按原 ID 输出 COD。失败探针不计入上表。Windows 环境验证已完成，功能场景 W1–W3 通过；SDK 0.2.195 仍未提供可证明的单轮 HTTP 请求数与费用硬上限，A9 硬限制及 P0 整体验收保持阻塞，补救工期如上。
