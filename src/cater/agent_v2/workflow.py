@@ -22,7 +22,10 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import nullcontext
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 from typing import Any
@@ -182,6 +185,29 @@ Return ONLY JSON:
   "coverage_scope": "<what you independently covered>",
   "upgrade_reason": "<required if level > {min_review_level}>",
   "repair_instructions": "<required if verdict == repair>"}}"""
+
+_P3_PRESCAN_NOTE = """
+Prescan protocol (CATER P3): before generating, check whether any required
+business fact is missing, ambiguous (e.g. an ambiguous country name such as
+"刚果" without an ISO alpha-3 code), or conflicting across sources.
+- If business clarification is required, return ONLY:
+  {"action": "ask_business", "question": "<merged concise question>",
+   "fields": ["destination", ...], "reason": "<why business input is needed>"}
+  For a single destination question, you may add "destination_candidate"
+  containing a country name or ISO alpha-3 code for the operator to confirm.
+- If the sources are readable and no business question blocks prescan, return
+  ONLY {"action": "ready_to_generate", "summary": "<brief prescan findings>"}
+  to yield the queue slot before the full generation pass.
+- If you can already extract the complete valid declaration JSON, you may
+  return it directly and the host will validate and advance normally.
+When resuming after a business reply, a verified answer from the business is
+included below and in the host confirmations; use it as confirmation evidence
+instead of re-asking the same question."""
+
+_BUSINESS_REPLY_HEADER = """
+Host-verified business reply (from Feishu question journal):
+{answer}
+"""
 
 _L2_TRIGGERS = (
     "new_layout", "new_tool", "fee_allocation", "abnormal_conversion", "spot_check_anomaly",
@@ -410,18 +436,110 @@ def _block(state_file: Path, state: dict[str, Any], reason: str, detail: str) ->
 
 def _waiting_business(state_file: Path, state: dict[str, Any], detail: str) -> dict[str, Any]:
     state["stage"] = "waiting_business"
-    state["waiting"] = {"reason": "waiting_business", "detail": detail, "step": state.get("step")}
+    waiting = state.get("waiting") or {}
+    waiting.setdefault("role", "generator")
+    waiting.setdefault("step", state.get("step"))
+    waiting.setdefault("reason", "waiting_business")
+    waiting["detail"] = detail
+    if state.get("version") == 2:
+        waiting.setdefault("input_revision", _manifest_input_revision(state.get("manifest") or ()))
+        waiting.setdefault("manifest_digest", state.get("manifest_digest", ""))
+    state["waiting"] = waiting
     _write_json(state_file, state)
     return _status(state)
+
+
+def _manifest_input_revision(manifest: Sequence[Mapping[str, Any]]) -> Any:
+    revisions = {
+        entry.get("input_revision") for entry in manifest
+        if isinstance(entry, Mapping) and entry.get("input_revision") is not None
+    }
+    if len(revisions) == 1:
+        return next(iter(revisions))
+    return sorted(revisions, key=str) if revisions else 1
+
+
+def _generator_wait_payload(
+    parsed: Mapping[str, Any],
+    *,
+    step: str,
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Structured ``waiting`` payload for a generator ``ask_business`` action."""
+    question = str(parsed.get("question") or parsed.get("reason") or "").strip()
+    if not question:
+        raise ValueError("ask_business requires a non-empty question")
+    fields = parsed.get("fields")
+    if fields is None:
+        fields = ["destination"]
+    if (not isinstance(fields, list)
+            or any(not isinstance(item, str) or not item.strip() for item in fields)):
+        raise ValueError("ask_business fields must be a list of field names")
+    candidate = parsed.get("destination_candidate")
+    if candidate is not None:
+        from cater.core.references import CountryIndex
+
+        if (fields != ["destination"] or not isinstance(candidate, str)
+                or not CountryIndex().resolve(candidate.strip())):
+            raise ValueError("destination_candidate requires one destination and a resolvable country")
+        candidate = candidate.strip()
+    return {
+        "role": "generator",
+        "step": step,
+        "question": question,
+        "fields": list(dict.fromkeys(item.strip() for item in fields)),
+        "destination_candidate": candidate,
+        "reason": str(parsed.get("reason") or "waiting_business").strip(),
+        "input_revision": _manifest_input_revision(state.get("manifest") or ()),
+        "manifest_digest": state.get("manifest_digest", ""),
+    }
+
+
+def _merge_confirmations(
+    existing: Mapping[str, Any] | None,
+    incoming: Mapping[str, Any] | None,
+    *,
+    manifest_digest: str,
+) -> dict[str, dict]:
+    """Merge confirmations bound to ``manifest_digest`` (new wins on conflict)."""
+    merged: dict[str, dict] = {}
+    for source in (existing or {}), (incoming or {}):
+        for key, value in source.items():
+            if not isinstance(value, Mapping):
+                continue
+            bound = value.get("manifest_digest")
+            if bound and manifest_digest and str(bound) != manifest_digest:
+                continue
+            merged[str(key)] = dict(value)
+    return merged
+
+
+def _append_business_reply(prompt: str, state: Mapping[str, Any]) -> str:
+    answer = state.get("pending_answer")
+    confirmations = state.get("confirmations")
+    if not answer and not confirmations:
+        return prompt
+    return prompt + _BUSINESS_REPLY_HEADER.format(
+        answer=json.dumps(_jsonable({
+            "latest_reply": answer, "verified_confirmations": confirmations,
+        }), ensure_ascii=False, indent=2)
+    )
 
 
 def _status(state: dict[str, Any]) -> dict[str, Any]:
     stage = state["stage"]
     status = (
         "complete" if stage == "complete"
+        else "prescanned" if stage in ("prescanned", "generated")
         else "waiting_business" if stage == "waiting_business"
         else "blocked"
     )
+    submission = state.get("submission") or {}
+    invoice = submission.get("invoice_no") if isinstance(submission, Mapping) else None
+    business_identity = invoice.get("value") if isinstance(invoice, Mapping) else None
+    review = state.get("review") or {}
+    policy = state.get("policy") or {}
+    review_level = review.get("level") or policy.get("min_level")
     payload: dict[str, Any] = {
         "status": status,
         "ticket_id": state["ticket_id"],
@@ -430,6 +548,14 @@ def _status(state: dict[str, Any]) -> dict[str, Any]:
         "observed_responses": state["responses"],
         "estimated_microusd": state["estimated_microusd"],
         "digests": dict(state["digests"]),
+        "business_identity": business_identity,
+        "review_level": review_level,
+        "usage": {
+            "sdk_launches": state["sdk_launches"],
+            "responses": state["responses"],
+            "estimated_microusd": state["estimated_microusd"],
+        },
+        "prescanned": bool(state.get("prescanned", False)),
     }
     if state.get("version") == 2:
         payload["repair_count"] = state.get("repair_count", 0)
@@ -453,9 +579,13 @@ def _status(state: dict[str, Any]) -> dict[str, Any]:
     elif stage == "waiting_business":
         waiting = state.get("waiting") or {}
         payload["reason"] = "waiting_business"
-        payload["detail"] = waiting.get("detail", "")
+        payload["detail"] = waiting.get("detail") or waiting.get("reason", "")
         payload["step"] = waiting.get("step") or state.get("step")
+        payload["waiting"] = dict(waiting)
         payload["review"] = state.get("review")
+        payload["sessions"] = dict(state["sessions"])
+    elif stage == "prescanned":
+        payload["step"] = state.get("step", "generate")
         payload["sessions"] = dict(state["sessions"])
     else:
         blocked = state.get("blocked") or {}
@@ -602,6 +732,12 @@ def run_ticket(
     risk_signals: Mapping[str, Any] | None = None,
     limits: tuple[int, int] | None = None,
     launch_limit: int | None = None,
+    ticket_dir: Path | None = None,
+    hold_lock: bool = True,
+    stop_after_prescan: bool = False,
+    resume_answer: Mapping[str, Any] | None = None,
+    resume_confirmations: Mapping[str, dict] | None = None,
+    changes_facts: bool = False,
 ) -> dict[str, Any]:
     """Run one local parts/machine ticket end to end without real delivery.
 
@@ -611,9 +747,20 @@ def run_ticket(
     flow runs unchanged. Otherwise the P2 multi-source declaration workflow
     runs with L1/L2/L3 dynamic review and up to ``MAX_REVIEW_REPAIRS`` repairs.
 
-    Returns ``{"status": "complete", ...}``, ``{"status": "waiting_business", ...}``
-    (P2 only), or ``{"status": "blocked", "reason": ..., "detail": ..., ...}``.
-    Re-entering a complete, waiting, or blocked ticket starts zero SDK runs.
+    P3 options (defaults preserve P1/P2 behavior):
+    - ``ticket_dir``: explicit ticket directory (e.g. ``mail-*/subtasks/t1``);
+      defaults to ``Path(root).absolute() / ticket_id``.
+    - ``hold_lock``: when ``False``, the caller already holds the parent task
+      lock and no nested ``.locks/`` entry is created.
+    - ``stop_after_prescan``: run one generator prescan step and yield the slot
+      (``status="prescanned"``) or park on an early business question.
+    - ``resume_answer`` / ``resume_confirmations`` / ``changes_facts``: resume a
+      ``waiting_business`` ticket with a landed business reply.
+
+    Returns ``{"status": "complete", ...}``, ``{"status": "prescanned", ...}``
+    (P3 prescan), ``{"status": "waiting_business", ...}`` (P2+), or
+    ``{"status": "blocked", ...}``. Re-entering a complete, waiting, or blocked
+    ticket without new input starts zero SDK runs.
     """
     if runner is None:
         from .agent import run as runner
@@ -624,17 +771,21 @@ def run_ticket(
     if (knowledge_repo is None) != (knowledge_revision is None):
         raise ValueError("knowledge_repo and knowledge_revision must be supplied together")
 
+    directory = Path(ticket_dir) if ticket_dir is not None else Path(root).absolute() / ticket_id
     p2_active = source is None or any(
         value is not None
         for value in (manifest, business_type, references, confirmations, approved_rules, risk_signals)
     )
     if not p2_active and source is not None:
-        existing = _read_json(Path(root).absolute() / ticket_id / "workflow.json", None)
+        existing = _read_json(directory / "workflow.json", None)
         if not (isinstance(existing, Mapping) and existing.get("version") == 2):
+            if resume_answer is not None or stop_after_prescan:
+                raise ValueError("P3 prescan/resume requires the P2 manifest workflow")
             return _run_p1_ticket(
                 root, ticket_id, source, runner=runner,
                 knowledge_repo=knowledge_repo, knowledge_revision=knowledge_revision,
                 timeout_seconds=timeout_seconds, limits=limits, launch_limit=launch_limit,
+                ticket_dir=directory, hold_lock=hold_lock,
             )
     return _run_p2_ticket(
         root, ticket_id, source, runner=runner,
@@ -643,6 +794,9 @@ def run_ticket(
         business_type=business_type, references=references,
         confirmations=confirmations, approved_rules=approved_rules,
         risk_signals=risk_signals, limits=limits, launch_limit=launch_limit,
+        ticket_dir=directory, hold_lock=hold_lock,
+        stop_after_prescan=stop_after_prescan, resume_answer=resume_answer,
+        resume_confirmations=resume_confirmations, changes_facts=changes_facts,
     )
 
 
@@ -657,6 +811,8 @@ def _run_p1_ticket(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     limits: tuple[int, int] | None = None,
     launch_limit: int | None = None,
+    ticket_dir: Path | None = None,
+    hold_lock: bool = True,
 ) -> dict[str, Any]:
     """Original P1 single-XLSX parts flow."""
     root_path = Path(root).absolute()
@@ -664,10 +820,11 @@ def _run_p1_ticket(
     source_sha256 = _sha256(source_path)
     api_key = os.environ.get("DEEPSEEK_API_KEY")
 
-    with task_lock(root_path, ticket_id):
+    lock_context = task_lock(root_path, ticket_id) if hold_lock else nullcontext()
+    with lock_context:
         from . import adapter
 
-        directory = ensure_real_dir(root_path / ticket_id)
+        directory = ensure_real_dir(ticket_dir if ticket_dir is not None else root_path / ticket_id)
         state_file = directory / "workflow.json"
         state = _read_json(state_file, None)
         template_sha256 = adapter.parts_template_sha256()
@@ -931,6 +1088,10 @@ def _initial_p2_state(
         "skills": {},
         "blocked": None,
         "waiting": None,
+        "prescanned": False,
+        "business_regeneration_count": 0,
+        "revision_history": [],
+        "pending_answer": None,
     }
 
 
@@ -973,12 +1134,20 @@ def _run_p2_ticket(
     risk_signals: Mapping[str, Any] | None,
     limits: tuple[int, int] | None,
     launch_limit: int | None,
+    ticket_dir: Path | None = None,
+    hold_lock: bool = True,
+    stop_after_prescan: bool = False,
+    resume_answer: Mapping[str, Any] | None = None,
+    resume_confirmations: Mapping[str, dict] | None = None,
+    changes_facts: bool = False,
 ) -> dict[str, Any]:
-    """P2 multi-source declaration workflow with L1/L2/L3 review and repair loop."""
+    """P2/P3 multi-source declaration workflow with L1/L2/L3 review and repair loop."""
     from . import adapter, template_readback
 
+    root_path = Path(root).absolute()
+    directory = Path(ticket_dir) if ticket_dir is not None else root_path / ticket_id
     if manifest is None or business_type is None:
-        saved = _read_json(Path(root).absolute() / ticket_id / "workflow.json", None)
+        saved = _read_json(directory / "workflow.json", None)
         if isinstance(saved, Mapping) and saved.get("version") == 2:
             if manifest is None:
                 manifest = saved.get("manifest")
@@ -1017,7 +1186,7 @@ def _run_p2_ticket(
         if str(entry.get("ticket_id") or "") != ticket_id:
             raise ValueError(f"manifest file {entry.get('file_id')!r} belongs to a different ticket")
     refs = dict(references or {})
-    confs = {str(key): dict(value) for key, value in (confirmations or {}).items()}
+    confs = _merge_confirmations(None, confirmations, manifest_digest=m_digest)
     rules = tuple(sorted(str(rule) for rule in (approved_rules or ())))
     signals = dict(risk_signals or {})
     mount_map = _p2_mount_map(manifest_entries)
@@ -1026,10 +1195,10 @@ def _run_p2_ticket(
     effective_limits = limits if limits is not None else DEFAULT_LIMITS
     effective_launch_limit = launch_limit if launch_limit is not None else DEFAULT_P2_LAUNCH_LIMIT
     api_key = os.environ.get("DEEPSEEK_API_KEY")
-    root_path = Path(root).absolute()
 
-    with task_lock(root_path, ticket_id):
-        directory = ensure_real_dir(root_path / ticket_id)
+    lock_context = task_lock(root_path, ticket_id) if hold_lock else nullcontext()
+    with lock_context:
+        directory = ensure_real_dir(directory)
         state_file = directory / "workflow.json"
         state = _read_json(state_file, None)
         if state is not None and state.get("version") != 2:
@@ -1050,6 +1219,9 @@ def _run_p2_ticket(
                     state, "template_changed",
                     "templates differ from the ticket's bound digests",
                 )
+            # Same-evidence restart: reuse confirmations already persisted on
+            # the ticket and merge any newly supplied ones for this digest.
+            confs = _merge_confirmations(state.get("confirmations"), confs, manifest_digest=m_digest)
         else:
             state = _initial_p2_state(
                 ticket_id, business_type, manifest_entries, m_digest, refs, confs,
@@ -1057,10 +1229,21 @@ def _run_p2_ticket(
                 effective_limits, effective_launch_limit,
             )
             _write_json(state_file, state)
+        if confs != state.get("confirmations"):
+            state["confirmations"] = confs
+            _write_json(state_file, state)
 
         if state["stage"] == "complete":
             return _verify_p2_complete(state_file, state, m_digest, template_digests)
-        if state["stage"] in ("blocked", "waiting_business"):
+        if state["stage"] == "waiting_business" and resume_answer is not None:
+            state = _apply_business_resume(
+                state,
+                answer_payload=resume_answer,
+                confirmations=resume_confirmations,
+                changes_facts=changes_facts,
+            )
+            _write_json(state_file, state)
+        elif state["stage"] in ("blocked", "waiting_business"):
             return _status(state)
         if state["pending"] is not None:
             pending = state["pending"]
@@ -1096,6 +1279,12 @@ def _run_p2_ticket(
                 policy = compute_review_policy(business_type, signals, repair_round=round_no)
                 state["policy"] = policy
                 _write_json(state_file, state)
+                is_prescan = (
+                    stop_after_prescan
+                    and state["stage"] == "received"
+                    and not state.get("prescanned", False)
+                )
+                step_name = "prescan" if is_prescan else "generate"
                 prompt = _P2_GENERATOR_TEMPLATE.format(
                     ticket_id=ticket_id,
                     business_type=business_type,
@@ -1108,10 +1297,19 @@ def _run_p2_ticket(
                         ticket_id=ticket_id, business_type=business_type
                     ),
                 )
+                if is_prescan:
+                    prompt += _P3_PRESCAN_NOTE
+                elif resume_answer is not None or state.get("prescanned"):
+                    prompt += (
+                        '\nGenerate the declaration JSON now. If a business fact is still missing, '
+                        'return {"action":"ask_business","question":"...","fields":["..."],'
+                        '"reason":"..."}. Use any verified business replies below.'
+                    )
+                prompt = _append_business_reply(prompt, state)
                 result, stopped = _run_sdk_step(
                     directory=directory, state_file=state_file, state=state,
                     runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
-                    step="generate", role="generator", prompt=prompt,
+                    step=step_name, role="generator", prompt=prompt,
                     resume=state["sessions"].get("generator"),
                     source=None, candidate=None,
                     workspace_name="generator", mount_map=mount_map,
@@ -1120,6 +1318,26 @@ def _run_p2_ticket(
                     return stopped
                 try:
                     submission = _extract_json(result["text"])
+                except ValueError as exc:
+                    return _block(state_file, state, "validation_failed", str(exc))
+                action = str(submission.get("action") or "").strip().lower()
+                if action == "ask_business":
+                    try:
+                        waiting = _generator_wait_payload(submission, step=step_name, state=state)
+                    except ValueError as exc:
+                        return _block(state_file, state, "invalid_result", str(exc))
+                    state["waiting"] = waiting
+                    state["step"] = step_name
+                    return _waiting_business(state_file, state, waiting["question"])
+                if action == "ready_to_generate" and is_prescan:
+                    state["prescanned"] = True
+                    state["pending_answer"] = None
+                    state["stage"] = "prescanned"
+                    state["step"] = "generate"
+                    state["blocked"] = None
+                    _write_json(state_file, state)
+                    return _status(state)
+                try:
                     verified = validator.validate_declaration_package(
                         submission, manifest_entries, references=refs,
                         confirmations=confs, approved_rules=rules,
@@ -1131,12 +1349,16 @@ def _run_p2_ticket(
                     return _block(state_file, state, "validation_failed", str(exc))
                 except ValueError as exc:
                     return _block(state_file, state, "validation_failed", str(exc))
+                state["prescanned"] = True
+                state["pending_answer"] = None
                 state["submission"] = json.loads(_canonical_bytes(submission))
                 state["digests"]["submission_sha256"] = _canonical_digest(submission)
                 state["digests"]["declaration_digest"] = verified.declaration_digest
                 state["stage"] = "generated"
                 state["step"] = "blind"
                 _write_json(state_file, state)
+                if is_prescan:
+                    return _status(state)
 
             try:
                 verified = validator.validate_declaration_package(
@@ -1219,6 +1441,7 @@ def _run_p2_ticket(
                     min_review_level=policy["min_level"],
                     required_checks=", ".join(policy["required_checks"]),
                 )
+                prompt = _append_business_reply(prompt, state)
                 result, stopped = _run_sdk_step(
                     directory=directory, state_file=state_file, state=state,
                     runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
@@ -1232,6 +1455,7 @@ def _run_p2_ticket(
                     verdict = _extract_json(result["text"])
                 except ValueError as exc:
                     return _block(state_file, state, "invalid_result", str(exc))
+                state["pending_answer"] = None
                 action, stopped = _handle_p2_verdict(
                     state_file=state_file, state=state, verified=verified,
                     verdict=verdict, policy=policy,
@@ -1256,6 +1480,8 @@ def _handle_p2_verdict(
     policy: dict[str, Any],
 ) -> tuple[str, dict[str, Any] | None]:
     decision = str(verdict.get("verdict") or "").strip().lower()
+    if decision == "ask_business":
+        decision = "waiting_business"
     if decision not in ("pass", "repair", "waiting_business", "tech_blocked", "reject"):
         return "stop", _block(state_file, state, "invalid_review", f"unsupported verdict {decision!r}")
 
@@ -1346,7 +1572,23 @@ def _handle_p2_verdict(
     if decision == "waiting_business":
         state["review"] = review_record
         state["review_history"].append(review_record)
-        state["step"] = "waiting_business"
+        question = str(verdict.get("question") or reason.strip()).strip()
+        fields = verdict.get("fields")
+        if fields is None:
+            joined = f"{question} {' '.join(str(d) for d in differences)}".casefold()
+            fields = [name for name in ("destination", "invoice_no", "invoice_total",
+                                        "gross_weight", "packages")
+                      if name in joined or (name == "destination" and "目的国" in joined)]
+        state["waiting"] = {
+            "role": f"reviewer_r{state['repair_count']}",
+            "step": "compare",
+            "question": question,
+            "fields": list(fields) if isinstance(fields, list) else [],
+            "reason": reason.strip(),
+            "input_revision": verified.input_revision,
+            "manifest_digest": state["manifest_digest"],
+        }
+        state["step"] = "compare"
         return "stop", _waiting_business(state_file, state, reason.strip())
 
     if decision in ("tech_blocked", "reject"):
@@ -1397,6 +1639,213 @@ def _handle_p2_verdict(
     state["step"] = "generate"
     _write_json(state_file, state)
     return "repair", None
+
+
+def _apply_business_resume(
+    state: dict[str, Any],
+    *,
+    answer_payload: Mapping[str, Any],
+    confirmations: Mapping[str, dict] | None,
+    changes_facts: bool,
+) -> dict[str, Any]:
+    """Transition a ``waiting_business`` ticket back to its resumable stage."""
+    if state.get("stage") != "waiting_business":
+        raise ValueError("ticket is not in waiting_business")
+    if not isinstance(answer_payload, Mapping) or not answer_payload:
+        raise ValueError("answer_payload must be a non-empty mapping")
+    waiting = dict(state.get("waiting") or {})
+    role = str(waiting.get("role") or "generator")
+    m_digest = str(state.get("manifest_digest") or "")
+    if confirmations:
+        state["confirmations"] = _merge_confirmations(
+            state.get("confirmations"), confirmations, manifest_digest=m_digest,
+        )
+    state["pending_answer"] = json.loads(_canonical_bytes(dict(answer_payload)))
+    state["waiting"] = None
+    state["blocked"] = None
+
+    if role == "generator" or state.get("blind") is None:
+        step = str(waiting.get("step") or state.get("step") or "generate")
+        state["submission"] = None
+        if step == "prescan" and not state.get("prescanned"):
+            state["stage"] = "received"
+            state["step"] = "prescan"
+        else:
+            state["stage"] = "prescanned"
+            state["step"] = "generate"
+        return state
+
+    # Reviewer wait: optionally regenerate facts, otherwise resume compare.
+    if changes_facts:
+        state["business_regeneration_count"] = int(state.get("business_regeneration_count", 0)) + 1
+        state["submission"] = None
+        state["blind"] = None
+        state["review"] = None
+        state["repair_count"] = 0
+        state["repair_feedback"] = None
+        state["failure_signatures"] = []
+        state["output"] = None
+        state["outputs"] = {}
+        state["delivery_manifest"] = None
+        state["readback_reports"] = None
+        state["prescanned"] = True
+        for key in ("submission_sha256", "blind_sha256", "declaration_digest", "review_digest"):
+            state["digests"].pop(key, None)
+        state["stage"] = "prescanned"
+        state["step"] = "generate"
+    else:
+        state["review"] = None
+        state["stage"] = "blind_frozen"
+        state["step"] = "compare"
+    return state
+
+
+def resume_business_wait(
+    root: str | Path,
+    ticket_id: str,
+    *,
+    answer_payload: Mapping[str, Any],
+    confirmations: Mapping[str, dict] | None = None,
+    changes_facts: bool = False,
+    ticket_dir: Path | None = None,
+    hold_lock: bool = True,
+) -> dict[str, Any]:
+    """Apply a landed business reply to a ``waiting_business`` ticket (zero SDK).
+
+    Keeps ``sessions["generator"]`` for targeted resume and never resets the
+    cumulative SDK launch/response/cost budget.
+    """
+    root_path = Path(root).absolute()
+    directory = Path(ticket_dir) if ticket_dir is not None else root_path / ticket_id
+    state_file = directory / "workflow.json"
+    lock_context = task_lock(root_path, ticket_id) if hold_lock else nullcontext()
+    with lock_context:
+        state = _read_json(state_file, None)
+        if not isinstance(state, dict):
+            raise ValueError(f"ticket {ticket_id!r} has no workflow.json")
+        state = _apply_business_resume(
+            state, answer_payload=answer_payload,
+            confirmations=confirmations, changes_facts=changes_facts,
+        )
+        _write_json(state_file, state)
+        (directory / "blocked.json").unlink(missing_ok=True)
+        payload = _status(state)
+        if state["stage"] == "received":
+            payload["status"] = "resumed"
+        return payload
+
+
+def invalidate_ticket_revision(
+    root: str | Path,
+    ticket_id: str,
+    new_manifest: Sequence[Mapping[str, Any]],
+    *,
+    reason: str,
+    new_confirmations: Mapping[str, dict] | None = None,
+    preserve_questions: bool = False,
+    ticket_dir: Path | None = None,
+    hold_lock: bool = True,
+) -> dict[str, Any]:
+    """Invalidate stale outputs/review after a supplement or correction (A6).
+
+    Already-delivered tickets are refused (``ValueError``) and must be handled
+    manually. Cumulative SDK usage is never reset.
+    """
+    from . import qa
+
+    root_path = Path(root).absolute()
+    directory = Path(ticket_dir) if ticket_dir is not None else root_path / ticket_id
+    entries = tuple(dict(entry) for entry in new_manifest)
+    if not entries:
+        raise ValueError("new_manifest must contain at least one source file")
+    for entry in entries:
+        if str(entry.get("ticket_id") or "") != ticket_id:
+            raise ValueError(f"manifest file {entry.get('file_id')!r} belongs to a different ticket")
+    new_digest = validator.manifest_digest(entries)
+    new_revision = _manifest_input_revision(entries)
+
+    lock_context = task_lock(root_path, ticket_id) if hold_lock else nullcontext()
+    with lock_context:
+        state_file = directory / "workflow.json"
+        state = _read_json(state_file, None)
+        if not isinstance(state, dict):
+            raise ValueError(f"ticket {ticket_id!r} has no workflow.json")
+        receipt_files = [directory / "delivery.json", directory / "output" / "delivery.json"]
+        if directory.parent.name == "subtasks":
+            receipt_files.append(directory.parent.parent / "delivery.json")
+        for receipt_file in receipt_files:
+            receipt = _read_json(receipt_file, None)
+            if isinstance(receipt, Mapping) and (receipt.get("mail") or receipt.get("feishu")):
+                raise ValueError(f"ticket {ticket_id!r} is already delivered and cannot be reopened")
+        if state.get("delivered") is True:
+            raise ValueError(f"ticket {ticket_id!r} is already delivered and cannot be reopened")
+
+        old_outputs = dict(state.get("outputs") or {})
+        if state.get("output") and state["output"] not in old_outputs.values():
+            old_outputs["primary"] = state["output"]
+        history = list(state.get("revision_history") or [])
+        history.append({
+            "old_manifest_digest": state.get("manifest_digest"),
+            "old_declaration_digest": state["digests"].get("declaration_digest"),
+            "old_review_digest": state["digests"].get("review_digest"),
+            "old_outputs": old_outputs,
+            "reason": str(reason),
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        })
+        state["revision_history"] = history
+
+        # Move stale published workbooks aside out of output/ so they can never
+        # be picked up for delivery while remaining auditable.
+        output_dir = directory / "output"
+        if output_dir.is_dir() and old_outputs:
+            aside = output_dir / "superseded" / f"rev-{len(history)}"
+            for raw_path in dict.fromkeys(old_outputs.values()):
+                candidate = Path(raw_path)
+                if candidate.is_symlink():
+                    continue
+                try:
+                    resolved = candidate.resolve()
+                    if (resolved.is_file()
+                            and resolved.is_relative_to(output_dir.resolve())):
+                        ensure_real_dir(aside)
+                        shutil.move(str(resolved), str(aside / resolved.name))
+                except OSError:
+                    continue
+
+        state["submission"] = None
+        state["blind"] = None
+        state["review"] = None
+        state["output"] = None
+        state["outputs"] = {}
+        state["delivery_manifest"] = None
+        state["readback_reports"] = None
+        state["repair_count"] = 0
+        state["repair_feedback"] = None
+        state["failure_signatures"] = []
+        state["waiting"] = None
+        state["blocked"] = None
+        state["pending"] = None
+        state["pending_answer"] = None
+        state["prescanned"] = False
+        state["sessions"] = {}
+        for key in ("submission_sha256", "blind_sha256", "declaration_digest",
+                    "review_digest", "artifact_digests", "artifact_sha256"):
+            state["digests"].pop(key, None)
+        state["manifest"] = [dict(entry) for entry in entries]
+        state["manifest_digest"] = new_digest
+        state["digests"]["manifest_digest"] = new_digest
+        state["confirmations"] = _merge_confirmations(
+            state.get("confirmations"), new_confirmations, manifest_digest=new_digest,
+        )
+        state["stage"] = "received"
+        state["step"] = "generate"
+
+        if not preserve_questions:
+            qa.invalidate_open_questions(directory, reason=str(reason), new_input_revision=new_revision)
+        for marker in ("done.json", "blocked.json", "processing.json"):
+            (directory / marker).unlink(missing_ok=True)
+        _write_json(state_file, state)
+        return _status(state)
 
 
 def _publish_p2_outputs(

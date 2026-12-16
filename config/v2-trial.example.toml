@@ -1,0 +1,44 @@
+# Copy to config/v2-trial.local.toml. Remote channels require explicit opt-in
+# and CATER_ENV_FILE pointing to dedicated V2 credentials.
+
+[runtime]
+dir = "runtime/v2-trial"
+
+[mail]
+folder = "INBOX"
+sent_folder = "Sent"
+poll_interval_seconds = 60
+first_run_new_only = true
+
+[allowlist]
+mode = "test"
+test = ["operator@example.com"]
+production = ["operator@example.com"]
+
+[sending]
+enabled = false
+dry_run = true
+
+[web]
+host = "127.0.0.1"
+port = 8781
+
+[logging]
+retention_days = 90
+task_file_retention_days = 365
+backup_retention = 30
+
+[v2]
+local_enabled = true
+sdk_enabled = false
+mail_enabled = false
+feishu_enabled = false
+fixed_mail_recipient = "operator@example.com"
+feishu_delivery_target = ""
+allowed_feishu_targets = []
+p0_sdk_version = "0.2.195"
+p0_cli_version = "2.1.348"
+p0_model = "deepseek-flash"
+p0_endpoint = "https://api.deepseek.com/anthropic"
+p0_docker_image = "cater-agent-v2:p0"
+dashboard_port = 8781

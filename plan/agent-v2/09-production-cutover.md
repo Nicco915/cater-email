@@ -1,6 +1,12 @@
 # Windows 试单、切换及回退计划
 
-本页为 P3 实施要求。具体启动文件、配置项和目录名在开发后用 Windows 实测值补齐。现有操作参考 [Lite 切换手册](../lite/windows-ticket-conversation-production-cutover.md)。
+本页列出 P3 的试单步骤。Windows 合并验收和实单待执行。[P3 合成验收](17-p3-report.md) · [Lite 切换手册](../lite/windows-ticket-conversation-production-cutover.md)
+
+## V2 试单入口
+
+在隔离的 Windows V2 克隆中，准备 `.venv\Scripts\python.exe`、应用依赖及 P0 锁定的 SDK 和 Docker 镜像。用 `python -m pip check` 验证实际组合，并保存版本清单。复制 `config/v2-trial.example.toml` 为 `config/v2-trial.local.toml`，双击 `start-v2-trial.bat` 或运行 `scripts/start-v2-trial.ps1`。运行根为 `runtime/v2-trial`，本地投递目录为其下的 `local-input`，看板位于环回端口 8781，复用的页面标题仍显示 CATER Lite。默认只开本地收件。模拟渠道回归使用 `python -m pytest -q tests/agent_v2 -k p3`。
+
+真实模型验收时，由操作员在启动进程中注入 `DEEPSEEK_API_KEY` 并设置 `[v2].sdk_enabled = true`。试单渠道启用前，设置 `CATER_ENV_FILE` 指向 V2 专用凭据，确认进程环境没有 Lite 的账号配置覆盖该文件，再分别启用 `[v2].mail_enabled` 或 `[v2].feishu_enabled`。已批准的参考数据可经 `references_json` 配置，批准技能快照用配对的 `knowledge_repo`、`knowledge_revision`，批准规则由 `approved_rules` 给出。独立记录邮件首扫水位和飞书首次启动时间。核对固定邮箱和个人飞书会话后，再同时启用 `[sending].enabled` 并关闭 `dry_run`。两项开关也控制飞书问题及附件发送。业务群和个人会话必须使用不同的会话 ID。
 
 ## 试单前
 
@@ -21,3 +27,5 @@
 发现串票、误发、错误申报通过、重复发送、预算失控或隔离失效时，关闭 V2 新接单和发送，保存事件与状态。已发送、结果未知、待答和未开始分别对账。结果未知先查询已发送记录或对应渠道回执。已交付票不得回灌 Lite。
 
 只将明确未交付且已解除 V2 所有权的来件交回 Lite，保留原件和有效答复，核实新旧系统游标衔接。无法映射的 V2 在途会话保留待处理。恢复单一消费者，确认没有漏单或重复发送。记录回退依据和每张未结票的负责人。
+
+先在隔离根使用 `cater.agent_v2.daemon.stop_and_reconcile(root, reason=..., operator=...)` 写入暂停开关及 `rollback-reconciliation.json`，关闭 V2 窗口后再次对账，核对任何在途回执。对运维逐票确认可映射且未交付的任务，使用 `execute_rollback_handoff(root, lite_root, ticket_names=[...], operator=..., reason=...)`，检查 `rollback-handoff-report.json`、原件、问答和释放标记。已有 Lite 游标由操作员核实衔接。飞书发送状态不明时，按个人会话和待发送记录对账，保留未决状态直至人工确认。
