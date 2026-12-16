@@ -6,7 +6,7 @@
 |---|---|---|
 |接入与交付|白名单、下载、分票、补件、业务消息、附件和回执|复用 lite/mailintake.py、feishu.py、localintake.py、deliver.py。现有 thread_reply 从原邮件取收件人，V2 需在最终信封和邮件头强制核对本人地址。|
 |调度器|票身份、排队、版本、预算、恢复、交付资格|借用 lite/ops.py 的任务锁、wakeup.py 的待答门控、events.py 与 archive.py。邮件父组保留一次合并回复。|
-|执行适配器|创建、接续、挂起、终止指定会话，返回用量和工具事件|优先复用 lite/agent.py 的 DeepSeek 请求、工具循环与恢复逻辑。按角色限制工具，队列和发送凭据留在宿主。|
+|执行适配器|创建、接续、挂起、终止指定会话，返回用量和工具事件|由 Claude Agent SDK 管理模型循环、工具调用、事件和会话历史。Lite 生产入口保持原样。按角色限制工具，队列和发送凭据留在宿主。|
 |生成与审核|预审、临时程序、候选数据、独立取证、审核意见|原 lite/recipes.py 和 config/lite-recipes 可包装为受控工具。取消命中配方直接交付的捷径。|
 |事实核验|原始值回读、明细覆盖、计算、规则版本和答复有效性|拆用 lite/checker.py、standard.py 的通用逻辑。具体标签、工作表名、列号留在适用的工具内。|
 |出表|已核验数据转为 PartsParseResult 或 MachineWorkbookResult，连同邮件行进入 core.api.process_standard|该函数依赖调用方完成来源核验。先写临时目录，回读成功后发布附件清单。|
@@ -14,9 +14,11 @@
 
 ## 最少新增代码
 
-建议在 agent_v2 下用 agent.py 组装角色上下文，workflow.py 驱动票阶段，sandbox.py 调用容器，validator.py 做检查，adapter.py 对接已有数据类型与渠道，prompts/ 存放角色指令。以上是职责划分，已有函数能直接调用就不再封装。复用工具循环时显式列出允许的工具，排除 Lite 直接交付及旧版式强制校验入口。
+建议在 agent_v2 下用 agent.py 组装角色上下文，workflow.py 驱动票阶段，sandbox.py 调用容器，validator.py 做检查，adapter.py 对接已有数据类型与渠道，prompts/ 存放角色指令。以上是职责划分，已有函数能直接调用就不再封装。agent.py 直接调用 SDK，显式列出允许的 MCP 工具，排除 Lite 直接交付及旧版式强制校验入口。
 
 先用现有看板状态显示处理中、待答、失败和完成，角色、等级与原因写入现有事件详情。看板只读展示沿用原路径，操作仍须遵守票锁与版本检查。
+
+SDK 已提供且在 DeepSeek 上验证可用的通用能力直接使用。禁止并行维护第二套执行器、通用会话引擎或自研上下文压缩。SDK 只报告执行结果。票据状态、业务答复、预算、核验和发送资格由 CATER 判定，SDK 正常结束不能直接触发交付。
 
 ## 交接契约
 
