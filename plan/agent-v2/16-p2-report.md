@@ -77,3 +77,12 @@ PYTHONPATH=src python3 -m pytest -q tests/core/test_template_writer.py -k 'stora
 ### 修复后的真实模型复验
 
 macOS 使用固定 SDK、DeepSeek 和断网 Docker，对两张陌生版式合成票执行生成、独立盲审、比对和出表回读。配件通过并生成 1 份工作簿，3 次 SDK 启动、13 次响应，峰值估算 USD 0.018082。整机最终版本通过并生成 2 份工作簿，3 次启动、14 次响应，峰值估算 USD 0.036843。两张票的成功运行均没有返修。整机此前也通过过一次含返修的运行。保留 Windows 实机复验及真实模型错页负例待验。
+
+### Windows 实机复验（2026-12-17，提交 `7475264`）
+
+在 Windows 11 Pro（Python 3.13.0、Docker Desktop 28.5.1、SDK 0.2.195 / CLI 2.1.348）重跑通过：
+
+- `parts_unfamiliar_layout`：`status=complete`，3 次 SDK 启动、0 次返修、14 次响应，峰值估算约 USD 0.020121，生成 1 份 `出口台账表体.xlsx`。
+- `machine_unfamiliar_layout`：`status=complete`，3 次 SDK 启动、0 次返修、11 次响应，峰值估算约 USD 0.023422，生成 2 份双表（`企业物料 上传.xlsx`、`SEM发运沟通表 上传.xlsx`）。
+- 三份工作簿经 openpyxl 与 LibreOffice Calc 重开核对通过：配件料号 `0012-SYN-A1`/`SYN-A1-B`、数量 3/1、单价 5/8.4、HS `0843149990`/`8484900000`、目的国 ARE；整机 MSO `SYN-MSO-U1`/`U2`、HS `8429510091`/`8429520091`、机型申报要素及净重 12,000 kg 均正确。
+- 本轮成功路径未触发返修；真实模型下的错页负例、缺件自愈及两次返修上限仍待实机补测。

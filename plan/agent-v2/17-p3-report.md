@@ -52,3 +52,11 @@ PYTHONPATH=src python3 -m pytest -q tests/agent_v2/test_p3_daemon_rollback.py te
 结果：48 通过，耗时 3.71 秒。渠道失败用例使用内存双端，并抛出 `ConnectionResetError`、`TimeoutError` 和 `PermissionError`（winerror 32）。没有连接生产邮箱、飞书或真实网卡。
 
 Windows 复验需重跑 P3 专项和 V2 全套。已将符号链接用例接入权限适配。WinError 1314 时目录用例走真实 Junction，文件链接单独标记跳过，路径穿越等独立用例继续执行。真实飞书群历史权限、错邮箱、实网断开及 A10 仍待实机证据，A10 需要试单授权。
+
+### Windows 复验结果（2026-12-17，提交 `7475264`）
+
+- **V2 全套**：`tests/agent_v2` 为 **268 通过、10 跳过、0 失败**（124.30 秒）。原 11 项 `WinError 1314` 失败已全部消除：目录链接用例在真实 Junction 下通过，10 项文件符号链接用例因未开开发者模式按权限缺口明确跳过。
+- **A4 长步骤独立收件**：`test_p3_scheduler.py -k a4_long_step_persists_reply` 通过；P3 调度、渠道与回退加 P0 测试合计 57 通过、1 跳过。长 SDK 步骤期间独立收件的合成路径已在 Windows 验证；真实飞书群历史权限、错邮箱与实网断开仍待授权渠道实测。
+- **P0 启动封顶复测**：`--launch-limit 1` 下待答重扫返回 `waiting`，`resume --answer COD` 与 `blind` 均被 `launch_cap` 阻断。
+- **P2 真实 DeepSeek**：陌生配件与陌生整机两票均 `complete`（各 3 次启动、0 次返修），生成 1 份配件表与 2 份整机表，openpyxl 与 LibreOffice 重开核对通过（详见 [P2 报告](16-p2-report.md)）。
+- **一键启停**：`start-v2-trial.bat` 正常拉起守护与 `127.0.0.1:8781` 看板，重复启动拒绝，验证后 V2 进程已全部停止。A10 实单仍待操作员授权。
