@@ -131,17 +131,22 @@ def test_manifest_rejects_unregistered_and_cross_ticket_file_id(tmp_path):
     assert issues[0].code == "FILE_NOT_IN_MANIFEST"
 
 
-def test_manifest_rejects_symlink_and_path_traversal(tmp_path):
+def test_manifest_rejects_symlink(tmp_path, portable_symlink):
     real = tmp_path / "real.xlsx"
     _save_xlsx(real, {"Invoice": [["abc"]]})
     link = tmp_path / "link.xlsx"
-    link.symlink_to(real)
+    portable_symlink(link, real)
     with pytest.raises((ManifestError, SandboxError)):
         SourceManifest([{
             "file_id": "link", "path": str(link), "filename": "link.xlsx",
             "kind": "workbook", "sha256": _sha256(real),
             "ticket_id": "T-PARTS", "input_revision": 1,
         }])
+
+
+def test_manifest_rejects_path_traversal(tmp_path):
+    real = tmp_path / "real.xlsx"
+    _save_xlsx(real, {"Invoice": [["abc"]]})
     with pytest.raises(ManifestError) as excinfo:
         SourceManifest([{
             "file_id": "trav", "path": "../outside.xlsx", "filename": "outside.xlsx",
@@ -151,11 +156,11 @@ def test_manifest_rejects_symlink_and_path_traversal(tmp_path):
     assert excinfo.value.code == "SOURCE_PATH_TRAVERSAL"
 
 
-def test_validate_declaration_reports_manifest_symlink_as_blocking(tmp_path):
+def test_validate_declaration_reports_manifest_symlink_as_blocking(tmp_path, portable_symlink):
     real = tmp_path / "real.xlsx"
     entry = _save_xlsx(real, {"Invoice": [["abc"]]})
     link = tmp_path / "link.xlsx"
-    link.symlink_to(real)
+    portable_symlink(link, real)
     entry["path"] = str(link)
     report = validate_declaration(_parts_declaration(entry), [entry])
     assert not report.ok

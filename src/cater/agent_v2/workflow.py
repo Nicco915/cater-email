@@ -48,6 +48,21 @@ DEFAULT_LAUNCH_LIMIT = 8
 # P2 allows up to 2 repairs (3 rounds x 3 SDK calls) without hitting the P1 cap.
 DEFAULT_P2_LAUNCH_LIMIT = 12
 MAX_REVIEW_REPAIRS = 2
+_REPAIRABLE_GENERATION_ISSUES = frozenset({
+    "GENERATION_JSON_INVALID",
+    "INVALID_FIELD_ENVELOPE", "MISSING_FIELD", "MISSING_EVIDENCE",
+    "EVIDENCE_VALUE_MISMATCH", "EVIDENCE_RAW_MISMATCH", "CELL_EMPTY",
+    "INVALID_CELL_COORDINATE", "MISSING_CROSS_SOURCE_EVIDENCE",
+    "WEIGHT_GROUP_QTY_MISMATCH", "WEIGHT_RECOMPUTE_MISMATCH",
+    "SUMMARY_TOTAL_MISMATCH",
+    "SCHEMA_INVALID", "INVALID_NUMBER", "INVALID_HS_CODE",
+    "INVALID_COVERAGE", "MISSING_COVERAGE", "SHEET_NOT_FOUND",
+    "COVERAGE_OUT_OF_RANGE", "CROSS_ROW_MISMATCH", "MISSING_SUMMARY",
+    "INVALID_DERIVED_SPEC", "DERIVED_VALUE_MISMATCH",
+    "EVIDENCE_SLICE_INVALID", "EVIDENCE_SLICE_OUT_OF_BOUNDS",
+    "INVALID_MAIL_ADDRESS", "REFERENCE_VERSION_MISMATCH",
+    "REFERENCE_VALUE_MISMATCH", "CONFIRMATION_VALUE_MISMATCH",
+})
 REVIEW_LEVEL_ORDER = {"L1": 1, "L2": 2, "L3": 3}
 DEFAULT_LIMITS = (40, 5_000_000)
 MAX_SKILL_CHARS = 6000
@@ -105,23 +120,39 @@ Return ONLY a single JSON object (no markdown fences) with:
   "business_type": {business_type!r},
   "invoice_no": {{"value": ..., "evidence": [...]}},
   "destination": {{"value": "<3-letter ISO alpha3>", "name": ..., "evidence": [...]}},
-Every summary, item and machine field (except source_row and summary.machine_count)
-MUST be an envelope object {{"value": ..., "evidence": [...]}}, never a bare scalar.
-Every field envelope has "value" and a non-empty "evidence" list of atoms:
-  workbook: {{"kind": "workbook", "file_id": ..., "sheet": ..., "cell": "B1",
-              "raw": <cell value>, "operation": "exact"}}
-    (or "operation": "extract_text", "start": <0-based>, "end": <exclusive>)
-  mail_html: {{"kind": "mail_html", "file_id": ..., "table_index": <0-based>,
-               "row": <1-based>, "col": <1-based>, "raw": ..., "operation": "exact"}}
-  confirmation: {{"kind": "confirmation", "question_id": ..., "message_id": ...,
-                  "field": ..., "input_revision": ...}}
-  reference: {{"kind": "reference", "db_kind": "machine_library"|"country_index",
-               "db_version": ..., "match_key": ..., "destination_scope": ..., "field": ...}}
-  derived: {{"kind": "derived", "operation": "multiply"|"divide"|"add"|"subtract"|"sum"|"round_half_up"|"allocate_by_weight"|"normalize_so",
-             "inputs": [{{"name": ..., "value": ..., "evidence": [...]}}],
-             "unit": ..., "precision": <int>, "rule_version": ...}}
-Never evaluate expressions or use hidden historical sheets as current evidence.
-Preserve leading zeros in identifiers (part codes, HS codes, serials, SOs).
+Every summary, item and machine field (except source_row, summary.rule_id and
+summary.machine_count) MUST be an envelope object {{"value": ..., "evidence": [...]}},
+never a bare scalar. Every field envelope has "value" and a non-empty "evidence"
+list of atoms (copy exact IDs/versions from the Ticket context below):
+  workbook exact: {{"kind": "workbook", "file_id": "f1", "sheet": "<sheet>",
+                    "cell": "B3", "raw": <exact cell value>, "operation": "exact"}}
+  workbook slice: {{"kind": "workbook", "file_id": "f1", "sheet": "<sheet>",
+                    "cell": "B3", "raw": <exact full cell text>,
+                    "operation": "extract_text", "start": <0-based int>, "end": <exclusive int>}}
+  mail_html:      {{"kind": "mail_html", "file_id": "m1", "table_index": <0-based>,
+                     "row": <1-based>, "col": <1-based>, "raw": <exact cell text>, "operation": "exact"}}
+  confirmation:   {{"kind": "confirmation", "question_id": ..., "message_id": ...,
+                     "field": "destination", "input_revision": ...}}
+  reference:      {{"kind": "reference", "db_kind": "machine_library", "db_version": ...,
+                     "match_key": "<material/model>", "destination_scope": "default|<alpha3>",
+                     "field": "model|hs_code|product_name|declaration"}}
+  derived:        {{"kind": "derived", "operation": "multiply|divide|add|subtract|sum|round_half_up|allocate_by_weight|normalize_so",
+                     "inputs": [{{"name": "...", "value": ..., "unit": "...", "evidence": [<atoms>]}}],
+                     "unit": "USD|KG|QTY|IDENTIFIER", "precision": <int>, "rule_version": "<non-empty>"}}
+Extraction rules for unfamiliar layouts:
+1. Enumerate every worksheet and its sheet_state plus every mail table with
+   run_python. Use ONLY visible current declaration sheets and non-quoted mail
+   tables (never <blockquote> history). Never cite header rows, merged titles,
+   or label cells as a field value: cite the cell holding the actual value,
+   including the value cell of an offset label/value pair (e.g. label in A1,
+   value in D3).
+2. Verify every raw value, 0-based [start, end) slice, and arithmetic total in
+   Python before answering. Preserve leading zeros in part_code, hs_code,
+   serial_number and order/SO (use derived normalize_so if an SO needs padding).
+3. If a required business fact is missing or ambiguous across sources (e.g.
+   "刚果" without a verified confirmation), return ONLY
+   {{"action": "ask_business", "question": "...", "fields": ["destination"], "reason": "..."}}
+   instead of guessing. Do not wrap JSON in markdown fences.
 """
 
 _P2_CONTRACT_PARTS = _P2_CONTRACT_COMMON + """For parts additionally provide:
@@ -132,7 +163,17 @@ _P2_CONTRACT_PARTS = _P2_CONTRACT_COMMON + """For parts additionally provide:
               "line_amount": envelope, "net_weight": envelope, "coo": envelope, "hs_code": envelope,
               "product_name": envelope, "spec": envelope}}],
   "summary": {{"source_invoice_total": envelope, "declared_total": envelope,
-               "total_qty": envelope, "total_net_weight": envelope, "rule_id": ...}}
+               "total_qty": envelope, "total_net_weight": envelope, "rule_id": "<rule id>"}}
+All item cells must come from the same worksheet row. List blank spacer rows
+inside the covered range in coverage.excluded_rows (or start first_row at the
+first data row). Recompute line_amount = qty * unit_price and every summary
+total in Python. For a recorded line_amount, cite its value cell directly;
+if absent, derive it with multiply using qty and unit_price source cells,
+unit USD, precision 2 and rule_version "line_amount_v1".
+For summary totals use one sum atom each: declared_total uses rule_version
+"declared_total_v1" (USD, precision 2), total_qty uses "total_qty_v1" (QTY,
+precision 5), and total_net_weight uses "total_net_v1" (KG, precision 5).
+Use each item's exact existing evidence for the corresponding sum input.
 """
 
 _P2_CONTRACT_MACHINE = _P2_CONTRACT_COMMON + """For machine additionally provide:
@@ -144,12 +185,39 @@ _P2_CONTRACT_MACHINE = _P2_CONTRACT_COMMON + """For machine additionally provide
                       "net_weight": envelope, "gross_weight": envelope}}],
   "summary": {{"machine_count": <int>, "total_sales_price": envelope,
                "total_net_weight": envelope}}
-When both a workbook and mail are present, serial_number MUST cite both sources.
+Cross-check the workbook and active mail table when both exist. Use the same
+source precedence in generation and independent review:
+- serial_number MUST cite both the workbook serial cell and the active mail
+  table serial cell when both files exist.
+- mso, pin, engine, dealer_code, dealer_order, order and total_sales_price
+  each cite only the workbook data cell if present, otherwise the active
+  mail data cell. Do not add duplicate corroborating atoms when sources agree.
+  If sources disagree substantively, request business confirmation.
+- model, hs_code, product_name and declaration cite only the machine_library
+  reference atom matching the destination scope (destination-specific row
+  wins over default). Use workbook and mail data to identify the lookup key,
+  without including those duplicate data cells in the field evidence list.
+For each weight group: msos cite the MSO cells, qty cites the quantity cell
+(e.g. "2 UNITS" exact match), and net_weight / gross_weight cite the group
+weight cells. An MSO identifies a machine and a count such as "2 UNITS" is a
+quantity, never a weight. When the group quantity cell contains text, preserve
+the full text as both the group qty value and the raw exact evidence.
+Each machine's net_weight uses one derived divide atom with rule_version
+"weight_split_v1", unit KG and precision 5. Name the inputs dividend and divisor,
+in that order. The dividend is the group net weight, and the divisor is the
+numeric count from the group quantity cell. For a textual quantity use a
+workbook extract_text atom for the numeric substring only (e.g. [0,1) of
+"2 UNITS"), keeping the full text in raw.
+Use a derived sum for total_sales_price with rule_version "machine_price_v1"
+(USD, precision 4) and total_net_weight with "machine_net_v1" (KG, precision 5).
+Use each machine field's exact existing evidence for its sum input.
 """
 
 _P2_GENERATOR_TEMPLATE = """You are the CATER P2 {business_type} declaration generator for ticket {ticket_id}.
 Read-only source files (use ONLY the run_python tool to inspect and compute):
 {mount_listing}
+Ticket context (host-verified IDs, revisions, confirmations and reference metadata):
+{ticket_context}
 Minimum independent review level: {min_review_level}
 Required review checks: {required_checks}
 {repair_feedback}
@@ -160,6 +228,8 @@ _P2_BLIND_TEMPLATE = """You are the independent CATER P2 {business_type} reviewe
 for ticket {ticket_id}. You have NOT been given any generator output.
 Independently read the read-only source files using ONLY the run_python tool:
 {mount_listing}
+Ticket context (host-verified IDs, revisions, confirmations and reference metadata):
+{ticket_context}
 Minimum review level: {min_review_level}
 Required review checks: {required_checks}
 Identify the current active declaration sheet/table (ignore hidden archive sheets
@@ -175,6 +245,10 @@ Use run_python to read /candidate/result.json and compare every key fact and
 source coordinate against your own independent extraction from the read-only
 sources. Check for wrong sheets, missed/duplicate rows, altered prices, weights,
 serials or destinations. Do NOT change your earlier findings to agree.
+Use "pass" only when all key facts and source coordinates match, and then
+return an empty "differences": [] list. Put supporting observations in
+"independent_evidence_summary". If you found a correctable discrepancy,
+return "repair" with the specific differences and repair instructions.
 Minimum review level: {min_review_level}
 Required review checks: {required_checks}
 Return ONLY JSON:
@@ -201,7 +275,9 @@ business fact is missing, ambiguous (e.g. an ambiguous country name such as
   ONLY {"action": "ready_to_generate", "summary": "<brief prescan findings>"}
   to yield the queue slot before the full generation pass.
 - If you can already extract the complete valid declaration JSON, you may
-  return it directly and the host will validate and advance normally.
+  return it directly. If that shortcut has correctable envelope or cell
+  errors, the host records the validator findings and yields to the full
+  generation pass with that feedback rather than starting blind review.
 When resuming after a business reply, a verified answer from the business is
 included below and in the host confirmations; use it as confirmation evidence
 instead of re-asking the same question."""
@@ -306,16 +382,102 @@ def _format_mount_listing(manifest: Sequence[Mapping[str, Any]], mount_map: Mapp
         entry = by_path.get(Path(path), {})
         lines.append(
             f"  /input/{key}: file_id={entry.get('file_id')!r}, "
-            f"kind={entry.get('kind')!r}, sha256={str(entry.get('sha256') or '').lower()}"
+            f"kind={entry.get('kind')!r}, input_revision={entry.get('input_revision')!r}, "
+            f"sha256={str(entry.get('sha256') or '').lower()}"
         )
     return "\n".join(lines)
+
+
+def _format_p2_ticket_context(
+    ticket_id: str,
+    manifest: Sequence[Mapping[str, Any]],
+    references: Mapping[str, Any],
+    confirmations: Mapping[str, Mapping[str, Any]],
+    approved_rules: Iterable[str],
+) -> str:
+    """Expose non-secret ticket IDs/versions so atoms cite exact host metadata."""
+    machines = list(references.get("machines") or [])
+    context = {
+        "ticket_id": ticket_id,
+        "input_revision": _manifest_input_revision(manifest),
+        "approved_rules": list(approved_rules),
+        "business_confirmations": [
+            {
+                key: record.get(key)
+                for key in ("question_id", "message_id", "field", "raw",
+                            "resolved_value", "resolved_name", "input_revision", "status")
+            }
+            for record in confirmations.values()
+            if isinstance(record, Mapping)
+        ],
+        "reference_db_version": references.get("db_version"),
+        "machine_reference_rows": machines[:40],
+        "machine_reference_total": len(machines),
+        "machine_aliases": dict(references.get("machine_aliases") or {}),
+    }
+    return json.dumps(context, ensure_ascii=False, indent=2)
+
+
+def _validation_failure_signature(issues: Sequence[Mapping[str, Any]], submission: Any) -> str:
+    return _canonical_digest({
+        "kind": "validation",
+        "issues": sorted(
+            f"{issue.get('code')}@{issue.get('field_path')}" for issue in issues
+        ),
+        "submission": submission,
+    })
+
+
+def _validation_repair_decision(
+    state: Mapping[str, Any],
+    issues: Sequence[Mapping[str, Any]],
+    submission: Any,
+    round_no: int,
+) -> str:
+    """Return ``repair``, ``repeated_failure`` or ``block`` within the shared cap."""
+    if not issues or round_no >= MAX_REVIEW_REPAIRS:
+        return "block"
+    if not all(issue.get("code") in _REPAIRABLE_GENERATION_ISSUES for issue in issues):
+        return "block"
+    if _validation_failure_signature(issues, submission) in state.get("failure_signatures", ()):
+        return "repeated_failure"
+    return "repair"
+
+
+def _record_validation_repair(
+    state: dict[str, Any],
+    issues: Sequence[Mapping[str, Any]],
+    submission: Any,
+    *,
+    origin: str,
+) -> None:
+    state["failure_signatures"].append(_validation_failure_signature(issues, submission))
+    state["repair_count"] += 1
+    state["repair_feedback"] = {
+        "round": state["repair_count"],
+        "origin": origin,
+        "validation_issues": list(issues),
+        "repair_instructions": (
+            "Reopen the cited source cells/tables with run_python and compare "
+            "expected vs actual for every listed issue. Correct only your field "
+            "envelopes, cell coordinates, units and derived calculations; never "
+            "invent facts or change source data. If a business fact is genuinely "
+            "missing or ambiguous, return an ask_business action instead."
+        ),
+    }
+    state["validation_issues"] = list(issues)
 
 
 def _format_repair_feedback(feedback: Mapping[str, Any] | None) -> str:
     if not feedback:
         return "Repair round: none (initial generation)."
+    origin = (
+        str(feedback["origin"]) if feedback.get("origin")
+        else "the validator's" if "validation_issues" in feedback
+        else "the independent reviewer's"
+    )
     return (
-        f"Repair round {feedback.get('round')}: address the independent reviewer's "
+        f"Repair round {feedback.get('round')}: address {origin} "
         "previous findings below without altering source facts:\n"
         + json.dumps(dict(feedback), ensure_ascii=False, indent=2)
     )
@@ -1275,6 +1437,9 @@ def _run_p2_ticket(
         _write_json(state_file, state)
 
         mount_listing = _format_mount_listing(manifest_entries, mount_map)
+        ticket_context = _format_p2_ticket_context(
+            ticket_id, manifest_entries, refs, confs, rules
+        )
         while True:
             round_no = state["repair_count"]
             if state["submission"] is None:
@@ -1291,6 +1456,7 @@ def _run_p2_ticket(
                     ticket_id=ticket_id,
                     business_type=business_type,
                     mount_listing=mount_listing,
+                    ticket_context=ticket_context,
                     min_review_level=policy["min_level"],
                     required_checks=", ".join(policy["required_checks"]),
                     repair_feedback=_format_repair_feedback(state.get("repair_feedback")),
@@ -1301,10 +1467,10 @@ def _run_p2_ticket(
                 )
                 if is_prescan:
                     prompt += _P3_PRESCAN_NOTE
-                elif resume_answer is not None or state.get("prescanned"):
+                else:
                     prompt += (
-                        '\nGenerate the declaration JSON now. If a business fact is still missing, '
-                        'return {"action":"ask_business","question":"...","fields":["..."],'
+                        '\nGenerate the declaration JSON now. If a business fact is missing or '
+                        'ambiguous, return {"action":"ask_business","question":"...","fields":["..."],'
                         '"reason":"..."}. Use any verified business replies below.'
                     )
                 prompt = _append_business_reply(prompt, state)
@@ -1318,41 +1484,94 @@ def _run_p2_ticket(
                 )
                 if stopped is not None:
                     return stopped
+                submission: dict[str, Any] | None = None
                 try:
-                    submission = _extract_json(result["text"])
-                except ValueError as exc:
-                    return _block(state_file, state, "validation_failed", str(exc))
-                action = str(submission.get("action") or "").strip().lower()
-                if action == "ask_business":
-                    try:
-                        waiting = _generator_wait_payload(submission, step=step_name, state=state)
-                    except ValueError as exc:
-                        return _block(state_file, state, "invalid_result", str(exc))
-                    state["waiting"] = waiting
-                    state["step"] = step_name
-                    return _waiting_business(state_file, state, waiting["question"])
-                if action == "ready_to_generate" and is_prescan:
-                    state["prescanned"] = True
-                    state["pending_answer"] = None
-                    state["stage"] = "prescanned"
-                    state["step"] = "generate"
-                    state["blocked"] = None
-                    _write_json(state_file, state)
-                    return _status(state)
-                try:
+                    parsed = _extract_json(result["text"])
+                    action = str(parsed.get("action") or "").strip().lower()
+                    if action == "ask_business":
+                        try:
+                            waiting = _generator_wait_payload(parsed, step=step_name, state=state)
+                        except ValueError as exc:
+                            return _block(state_file, state, "invalid_result", str(exc))
+                        state["waiting"] = waiting
+                        state["step"] = step_name
+                        return _waiting_business(state_file, state, waiting["question"])
+                    if action == "ready_to_generate" and is_prescan:
+                        state["prescanned"] = True
+                        state["pending_answer"] = None
+                        state["stage"] = "prescanned"
+                        state["step"] = "generate"
+                        state["blocked"] = None
+                        _write_json(state_file, state)
+                        return _status(state)
+                    if action in ("ask_business", "ready_to_generate"):
+                        return _block(
+                            state_file, state, "invalid_result",
+                            f"unexpected generator action {action!r} at step {step_name}",
+                        )
+                    submission = parsed
                     verified = validator.validate_declaration_package(
                         submission, manifest_entries, references=refs,
                         confirmations=confs, approved_rules=rules,
                     )
                     if verified.manifest_digest != m_digest:
-                        raise ValueError("source manifest changed during generation")
+                        return _block(
+                            state_file, state, "source_changed",
+                            "source manifest changed during generation",
+                        )
                 except validator.DeclarationValidationError as exc:
-                    state["validation_issues"] = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    issues = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    decision = _validation_repair_decision(state, issues, submission, round_no)
+                    if decision == "repair":
+                        _record_validation_repair(
+                            state, issues, submission, origin="the validator's"
+                        )
+                        state["digests"].pop("declaration_digest", None)
+                        if is_prescan:
+                            # Yield the slot after a flawed full-declaration shortcut;
+                            # the next tick runs full generation with validator feedback.
+                            state["prescanned"] = True
+                            state["stage"] = "prescanned"
+                            state["step"] = "generate"
+                            _write_json(state_file, state)
+                            return _status(state)
+                        _write_json(state_file, state)
+                        continue
+                    state["validation_issues"] = issues
+                    if decision == "repeated_failure":
+                        return _block(
+                            state_file, state, "repeated_failure",
+                            "identical generation validation failure repeated: " + str(exc),
+                        )
                     return _block(state_file, state, "validation_failed", str(exc))
                 except ValueError as exc:
+                    if submission is not None:
+                        return _block(state_file, state, "validation_failed", str(exc))
+                    issues = [{
+                        "code": "GENERATION_JSON_INVALID", "severity": "blocking",
+                        "field_path": "declaration", "message": str(exc),
+                        "expected": None, "actual": None, "correctable": True,
+                    }]
+                    decision = _validation_repair_decision(state, issues, None, round_no)
+                    if decision == "repair":
+                        _record_validation_repair(
+                            state, issues, None, origin="the validator's"
+                        )
+                        if is_prescan:
+                            state["prescanned"] = True
+                            state["stage"] = "prescanned"
+                            state["step"] = "generate"
+                            _write_json(state_file, state)
+                            return _status(state)
+                        _write_json(state_file, state)
+                        continue
+                    if decision == "repeated_failure":
+                        return _block(state_file, state, "repeated_failure", str(exc))
                     return _block(state_file, state, "validation_failed", str(exc))
                 state["prescanned"] = True
                 state["pending_answer"] = None
+                state["validation_issues"] = []
+                state["repair_feedback"] = None
                 state["submission"] = json.loads(_canonical_bytes(submission))
                 state["digests"]["submission_sha256"] = _canonical_digest(submission)
                 state["digests"]["declaration_digest"] = verified.declaration_digest
@@ -1383,6 +1602,7 @@ def _run_p2_ticket(
                     ticket_id=ticket_id,
                     business_type=business_type,
                     mount_listing=mount_listing,
+                    ticket_context=ticket_context,
                     min_review_level=policy["min_level"],
                     required_checks=", ".join(policy["required_checks"]),
                     knowledge=_format_knowledge(reviewer_skills),
@@ -1390,6 +1610,16 @@ def _run_p2_ticket(
                         ticket_id=ticket_id, business_type=business_type
                     ),
                 )
+                feedback = state.get("repair_feedback") or {}
+                if feedback.get("origin") == "the blind reviewer's validator":
+                    fields = ", ".join(
+                        f"{issue['code']} at {issue['field_path']}"
+                        for issue in feedback["validation_issues"]
+                    )
+                    prompt += (
+                        "\nOn this independent attempt, check the JSON contract and "
+                        f"replay evidence for these fields before responding: {fields}."
+                    )
                 result, stopped = _run_sdk_step(
                     directory=directory, state_file=state_file, state=state,
                     runner=runner, api_key=api_key, timeout_seconds=timeout_seconds,
@@ -1411,6 +1641,7 @@ def _run_p2_ticket(
                     )
                 state["used_reviewer_sessions"].append(session_id)
                 state["sessions"][reviewer_role] = session_id
+                blind: dict[str, Any] | None = None
                 try:
                     blind = _extract_json(result["text"])
                     validator.validate_declaration_package(
@@ -1418,9 +1649,42 @@ def _run_p2_ticket(
                         confirmations=confs, approved_rules=rules,
                     )
                 except validator.DeclarationValidationError as exc:
-                    state["validation_issues"] = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    issues = [issue.to_dict() for issue in exc.report.blocking_issues]
+                    decision = _validation_repair_decision(state, issues, blind, round_no)
+                    if decision == "repair":
+                        _record_validation_repair(
+                            state, issues, blind, origin="the blind reviewer's validator"
+                        )
+                        # The generated package passed validation. Retry only the
+                        # independent blind step in a fresh reviewer session.
+                        _write_json(state_file, state)
+                        continue
+                    state["validation_issues"] = issues
+                    if decision == "repeated_failure":
+                        return _block(
+                            state_file, state, "repeated_failure",
+                            "identical blind validation failure repeated: " + str(exc),
+                        )
                     return _block(state_file, state, "validation_failed", str(exc))
                 except ValueError as exc:
+                    if blind is not None:
+                        return _block(state_file, state, "validation_failed", str(exc))
+                    issues = [{
+                        "code": "GENERATION_JSON_INVALID", "severity": "blocking",
+                        "field_path": "declaration", "message": str(exc),
+                        "expected": None, "actual": None, "correctable": True,
+                    }]
+                    decision = _validation_repair_decision(state, issues, None, round_no)
+                    if decision == "repair":
+                        _record_validation_repair(
+                            state, issues, None, origin="the blind reviewer's validator"
+                        )
+                        # The generated package passed validation. Retry only the
+                        # independent blind step in a fresh reviewer session.
+                        _write_json(state_file, state)
+                        continue
+                    if decision == "repeated_failure":
+                        return _block(state_file, state, "repeated_failure", str(exc))
                     return _block(state_file, state, "validation_failed", str(exc))
                 state["blind"] = json.loads(_canonical_bytes(blind))
                 state["digests"]["blind_sha256"] = _canonical_digest(blind)
@@ -1637,6 +1901,7 @@ def _handle_p2_verdict(
     state["review"] = None
     state["digests"].pop("submission_sha256", None)
     state["digests"].pop("blind_sha256", None)
+    state["digests"].pop("declaration_digest", None)
     state["stage"] = "received"
     state["step"] = "generate"
     _write_json(state_file, state)

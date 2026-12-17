@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -346,3 +347,217 @@ def test_second_consumer_rejected_and_retry_backoff_zero_sdk(p2_harness, tmp_pat
     summary = first.run_cycle(max_steps=5)
     assert summary["executed"] == 0
     assert runner.calls == []
+
+
+def test_pause_check_finishes_the_current_step_only(p2_harness, tmp_path):
+    root = tmp_path / "root"
+    bundle = make_ticket(root, p2_harness, 0, staged_at=1)
+    runner = ScriptedRunner([
+        {"action": "ready_to_generate", "summary": "ready"},
+        bundle["expected_declaration"],
+    ])
+    sched = scheduler.SerialScheduler(root, runner=runner, confirmations={
+        "om_t00": bundle["confirmations"],
+    })
+    summary = sched.run_cycle(
+        max_steps=4,
+        collect=False,
+        pause_check=lambda: len(runner.calls) >= 1,
+    )
+    assert summary["executed"] == 1
+    assert summary["paused"] is True
+    assert len(runner.calls) == 1
+
+
+def test_consume_resumed_replies_leaves_a_newer_correction(tmp_path):
+    ticket = tmp_path / "om_t00"
+    journal = qa.journal_path(ticket)
+    qa._write_journal(journal, {"entries": [{
+        "question_id": "Q1",
+        "answer": {"answer": "COD", "reply_id": "r1"},
+        "corrections": [{"answer": "COG", "reply_id": "r2"}],
+        "correction_pending": True,
+    }]})
+    matched = scheduler._consume_resumed_replies(ticket, {"replies": [
+        {"question_id": "Q1", "reply_id": "r1", "answer": "COD"},
+    ]})
+    assert matched == []
+    entry = qa._read_journal(journal)["entries"][0]
+    assert entry["correction_pending"] is True
+    assert entry["answer"].get("consumed") is not True
+    assert entry["corrections"][0].get("consumed") is not True
+
+    qa._write_journal(journal, {"entries": [{
+        "question_id": "Q1",
+        "answer": {"answer": "COD", "reply_id": "r1"},
+    }]})
+    matched = scheduler._consume_resumed_replies(ticket, {"replies": [
+        {"question_id": "Q1", "reply_id": "r1", "answer": "COD"},
+    ]})
+    assert matched == ["Q1"]
+    assert qa._read_journal(journal)["entries"][0]["answer"]["consumed"] is True
+
+
+class BlockingRunner:
+    """Holds the first SDK call until the test releases it."""
+
+    def __init__(self):
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.lock = threading.Lock()
+        self.calls: list[str] = []
+        self.inflight = 0
+        self.max_seen = 0
+
+    async def __call__(self, cwd, prompt, resume=None, run_python=None, **kwargs):
+        assert run_python("print('ok')")["ok"] is True
+        ticket_id = Path(cwd).parents[1].name
+        with self.lock:
+            self.inflight += 1
+            self.max_seen = max(self.max_seen, self.inflight)
+            self.calls.append(ticket_id)
+            first = len(self.calls) == 1
+        try:
+            if first:
+                self.entered.set()
+                assert self.release.wait(20), "long step was not released"
+            return {
+                "session_id": resume or f"sess-{ticket_id}",
+                "text": json.dumps({
+                    "action": "ask_business",
+                    "question": "请确认目的国",
+                    "fields": ["destination"],
+                }, ensure_ascii=False),
+                "observed_responses": 1,
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            }
+        finally:
+            with self.lock:
+                self.inflight -= 1
+
+
+def _answer_text(ticket_dir: Path) -> str | None:
+    for entry in qa._read_journal(qa.journal_path(ticket_dir)).get("entries", []):
+        answer = qa.effective_answer(entry)
+        if answer and answer.get("answer"):
+            return str(answer["answer"])
+    return None
+
+
+def test_a4_long_step_persists_reply_and_new_ticket_without_a_second_slot(p2_harness, tmp_path):
+    root = tmp_path / "runtime"
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    make_ticket(root, p2_harness, 0, staged_at=1)
+    make_ticket(root, p2_harness, 1, staged_at=2)
+    waiting = root / "om_t01"
+    entries, revision = channels.build_ticket_manifest(waiting, ticket_id="om_t01")
+    digest = channels.source_manifest_digest(entries)
+    group = FakeFeishuGroup()
+    published = qa.publish_question(
+        group, waiting, ticket_id="om_t01", role="generator",
+        question="请确认目的国", fields=["destination"],
+        input_revision=revision, manifest_digest=digest,
+    )
+    (waiting / "workflow.json").write_text(json.dumps({
+        "stage": "waiting_business",
+        "prescanned": True,
+        "business_type": "parts",
+        "manifest_digest": digest,
+        "waiting": {
+            "question": "请确认目的国",
+            "question_id": published["question_id"],
+            "fields": ["destination"],
+            "input_revision": revision,
+            "manifest_digest": digest,
+            "role": "generator",
+        },
+    }, ensure_ascii=False), encoding="utf-8")
+    runner = BlockingRunner()
+    policy = channels.V2DeliveryPolicy(
+        fixed_mail_recipient="operator@example.com",
+        sending_enabled=False,
+        dry_run=True,
+    )
+    instance = daemon.build_v2_daemon(
+        root, local_input=watch, runner=runner, policy=policy,
+        feishu_group_client=group, collect_interval=0.05,
+    )
+    box: dict = {}
+
+    def cycle():
+        try:
+            with ops.task_lock(root, daemon.CONSUMER_LOCK):
+                box["result"] = instance.run_cycle()
+        except Exception as exc:  # noqa: BLE001 — the test reports the cycle failure
+            box["error"] = exc
+
+    thread = threading.Thread(target=cycle, name="v2-cycle-test")
+    thread.start()
+    local_dir = None
+    payload = b""
+    try:
+        if not runner.entered.wait(20):
+            runner.release.set()
+            thread.join(30)
+            log = ""
+            log_path = root / "daemon.log"
+            if log_path.is_file():
+                log = log_path.read_text(encoding="utf-8")[-2000:]
+            pytest.fail(f"long step did not start: {box.get('error')}\n{log}")
+        payload = (root / "om_t00" / "input" / "parts.xlsx").read_bytes()
+        (watch / "extra.xlsx").write_bytes(payload)
+        group.reply("COD", parent_id=published["message_id"])
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            matches = list(root.glob("local-*/input/extra.xlsx"))
+            if matches and _answer_text(waiting) == "COD":
+                local_dir = matches[0].parents[1]
+                break
+            time.sleep(0.05)
+        assert local_dir is not None, box.get("error")
+        with runner.lock:
+            assert runner.inflight == 1
+            assert runner.max_seen == 1
+            assert runner.calls == ["om_t00"]
+        assert not (local_dir / "processing.json").exists()
+        with pytest.raises(ops.OpRefused):
+            daemon.execute_rollback_handoff(
+                root, tmp_path / "lite-busy", ticket_names=[local_dir.name],
+            )
+        daemon.write_control(root, intake_enabled=False)
+        ledger = root / daemon.INTAKE_LEDGER
+        seen_skip = False
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if ledger.is_file() and any(
+                '"status": "skipped"' in line for line in ledger.read_text(encoding="utf-8").splitlines()
+            ):
+                seen_skip = True
+                break
+            time.sleep(0.05)
+        assert seen_skip, ledger.read_text(encoding="utf-8") if ledger.is_file() else "no ledger"
+        (watch / "later.xlsx").write_bytes(b"later-bytes-not-staged")
+        time.sleep(0.4)
+        assert list(root.glob("local-*/input/later.xlsx")) == []
+    finally:
+        runner.release.set()
+        thread.join(30)
+    assert not thread.is_alive()
+    assert "error" not in box, box.get("error")
+    with runner.lock:
+        assert runner.calls == ["om_t00"]
+        assert runner.max_seen == 1
+    saved = qa._read_journal(qa.journal_path(waiting))["entries"][0]
+    assert qa.effective_answer(saved)["answer"] == "COD"
+    assert saved["answer"].get("consumed") is not True
+    assert local_dir is not None
+    assert (local_dir / "input" / "extra.xlsx").read_bytes() == payload
+    assert not (local_dir / "workflow.json").exists()
+    report = daemon.stop_and_reconcile(root, reason="after long step")
+    buckets = {item["name"]: item["bucket"] for item in report["tickets"]}
+    assert buckets[local_dir.name] == "not_started"
+    lite = tmp_path / "lite"
+    daemon.execute_rollback_handoff(root, lite, ticket_names=[local_dir.name])
+    assert (lite / local_dir.name / "input" / "extra.xlsx").read_bytes() == payload
+    assert (local_dir / "input" / "extra.xlsx").read_bytes() == payload

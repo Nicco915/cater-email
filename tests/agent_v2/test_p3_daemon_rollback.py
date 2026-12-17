@@ -1,5 +1,7 @@
 """P3 daemon heartbeat, secret redaction, dashboard reuse, and rollback."""
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,10 @@ from fastapi.testclient import TestClient
 from cater.agent_v2.channels import V2DeliveryPolicy, load_v2_policy
 from cater.agent_v2.daemon import (
     CONSUMER_LOCK,
+    INTAKE_LEDGER,
+    INTAKE_LOCK,
     P0_LOCK,
+    IntakeCollector,
     assert_p0_locked,
     create_v2_dashboard_app,
     execute_rollback_handoff,
@@ -349,3 +354,106 @@ def test_trial_scripts_target_v2_root_port_and_mutex():
     assert "start-v2-trial.ps1" in bat
     assert "8781" in bat
     assert "Start-ScheduledTask" not in bat and "Stop-ScheduledTask" not in bat
+
+
+def test_intake_channel_error_does_not_drop_the_other_channel(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+
+    def collect_mail(_task_root):
+        raise ConnectionResetError("simulated nic drop")
+
+    def collect_local(task_root):
+        (Path(task_root) / "local-landed").mkdir()
+        return []
+
+    collector = IntakeCollector(
+        root, [("mail", collect_mail), ("local", collect_local)], logger=None,
+    )
+    outcome = collector.collect_once()
+    assert outcome["errors"] == 1
+    assert outcome["sources"]["mail"]["last_result"] == "error"
+    assert outcome["sources"]["local"]["last_result"] == "ok"
+    assert (root / "local-landed").is_dir()
+    assert collector.errors == 1
+    ledger = (root / INTAKE_LEDGER).read_text(encoding="utf-8")
+    assert '"source": "mail"' in ledger and '"status": "error"' in ledger
+    assert '"source": "local"' in ledger and '"status": "ok"' in ledger
+
+
+def test_intake_busy_lock_does_not_call_callbacks(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    called = []
+    collector = IntakeCollector(root, [("local", lambda _task_root: called.append("local"))])
+    with ops.task_lock(root, INTAKE_LOCK):
+        outcome = collector.collect_once()
+    assert outcome["busy"] is True
+    assert outcome["errors"] == 0
+    assert called == []
+
+
+def test_intake_stop_waits_for_the_in_flight_pass(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    inside = threading.Event()
+    release = threading.Event()
+    calls = []
+    marker = root / "landed.txt"
+
+    def callback(_task_root):
+        calls.append("local")
+        inside.set()
+        assert release.wait(5)
+        marker.write_text("landed", encoding="utf-8")
+        return []
+
+    collector = IntakeCollector(root, [("local", callback)], interval=0.05)
+    collector.start()
+    assert inside.wait(5)
+    stopped = threading.Event()
+
+    def stopper():
+        collector.stop(final=False)
+        stopped.set()
+
+    thread = threading.Thread(target=stopper)
+    thread.start()
+    time.sleep(0.2)
+    assert not stopped.is_set()
+    release.set()
+    assert stopped.wait(5)
+    thread.join(5)
+    assert calls == ["local"]
+    time.sleep(0.3)
+    assert calls == ["local"]
+    assert marker.read_text(encoding="utf-8") == "landed"
+
+
+def test_portable_symlink_creates_file_link(tmp_path, portable_symlink):
+    target = tmp_path / "target.txt"
+    target.write_text("ok", encoding="utf-8")
+    link = tmp_path / "link.txt"
+    assert portable_symlink(link, target) == "symlink"
+    assert link.read_text(encoding="utf-8") == "ok"
+
+
+def test_portable_symlink_skips_only_the_windows_privilege_error(tmp_path, portable_symlink, monkeypatch):
+    target = tmp_path / "target.txt"
+    target.write_text("ok", encoding="utf-8")
+
+    def refuse(self, target, target_is_directory=False):
+        error = OSError(13, "A required privilege is not held by the client")
+        error.winerror = 1314
+        raise error
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    with pytest.raises(pytest.skip.Exception, match="1314"):
+        portable_symlink(tmp_path / "file-link", target)
+
+    def disk_full(self, target, target_is_directory=False):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(Path, "symlink_to", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        portable_symlink(tmp_path / "full", target)

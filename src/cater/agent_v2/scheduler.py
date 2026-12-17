@@ -5,6 +5,9 @@ ticket step executing at any instant. New tickets get an early generator
 prescan; after ``max_consecutive_prescans`` prescans the oldest continuable
 ticket takes the slot so continuous arrivals cannot starve older tickets.
 Parked tickets are gated by local files only and start zero SDK runs.
+``during_step`` may persist intake while that one step is inside the SDK.
+It must not start another ticket. A ``pause_check`` that becomes true
+finishes the current step and does not start the next one.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +93,35 @@ def _enqueue_time(directory: Path, state: Mapping[str, Any] | None, parent_dir: 
         return time.time()
 
 
+def _consume_resumed_replies(ticket_dir: Path, resume_answer: Mapping[str, Any]) -> list[str]:
+    """Mark only the replies this step actually resumed.
+
+    A correction or a new reply that landed while the SDK call was in
+    progress has a different ``reply_id`` and stays unconsumed, so the next
+    step still sees it.
+    """
+    expected: dict[str, Any] = {}
+    for reply in resume_answer.get("replies") or []:
+        question_id = reply.get("question_id")
+        if question_id:
+            expected[str(question_id)] = reply.get("reply_id")
+    if not expected:
+        return []
+    journal = qa._read_journal(qa.journal_path(ticket_dir))
+    matched: list[str] = []
+    for entry in journal.get("entries", []):
+        question_id = str(entry.get("question_id") or "")
+        if question_id not in expected:
+            continue
+        answer = qa.effective_answer(entry)
+        if not answer or answer.get("reply_id") != expected[question_id]:
+            continue
+        matched.append(question_id)
+    if matched:
+        qa.mark_answers_consumed(ticket_dir, matched)
+    return matched
+
+
 def _waiting_answer_payload(ticket_dir: Path, state: Mapping[str, Any]) -> dict[str, Any] | None:
     journal = qa._read_journal(qa.journal_path(ticket_dir))
     pending = []
@@ -135,6 +167,7 @@ class SerialScheduler:
         on_question: Callable[[Path, dict[str, Any]], Any] | None = None,
         on_collect: Callable[[], Any] | None = None,
         on_slot: Callable[[str, str], Any] | None = None,
+        during_step: Callable[[], Any] | None = None,
         manifest_provider: Callable[[Path, dict[str, Any] | None], Sequence[Mapping[str, Any]] | None] | None = None,
         use_consumer_lock: bool = True,
     ) -> None:
@@ -154,6 +187,7 @@ class SerialScheduler:
         self.on_question = on_question
         self.on_collect = on_collect
         self.on_slot = on_slot
+        self.during_step = during_step
         self.manifest_provider = manifest_provider
         self.use_consumer_lock = bool(use_consumer_lock)
 
@@ -595,29 +629,31 @@ class SerialScheduler:
         try:
             if self.on_slot is not None:
                 self.on_slot(ticket_id, role)
-            result = workflow.run_ticket(
-                self.root,
-                ticket_id,
-                runner=self.runner,
-                knowledge_repo=self.knowledge_repo,
-                knowledge_revision=self.knowledge_revision,
-                manifest=manifest,
-                business_type=business_type,
-                references=self.references,
-                confirmations=confirmations,
-                approved_rules=self.approved_rules,
-                risk_signals=self.risk_signals,
-                ticket_dir=ticket_dir,
-                hold_lock=False,
-                stop_after_prescan=is_prescan,
-                resume_answer=resume_answer,
-                resume_confirmations=confirmations,
-                changes_facts=bool(resume_answer and any(
-                    reply.get("correction") for reply in resume_answer["replies"]
-                )),
-            )
+            overlap = self.during_step() if self.during_step is not None else nullcontext()
+            with overlap:
+                result = workflow.run_ticket(
+                    self.root,
+                    ticket_id,
+                    runner=self.runner,
+                    knowledge_repo=self.knowledge_repo,
+                    knowledge_revision=self.knowledge_revision,
+                    manifest=manifest,
+                    business_type=business_type,
+                    references=self.references,
+                    confirmations=confirmations,
+                    approved_rules=self.approved_rules,
+                    risk_signals=self.risk_signals,
+                    ticket_dir=ticket_dir,
+                    hold_lock=False,
+                    stop_after_prescan=is_prescan,
+                    resume_answer=resume_answer,
+                    resume_confirmations=confirmations,
+                    changes_facts=bool(resume_answer and any(
+                        reply.get("correction") for reply in resume_answer["replies"]
+                    )),
+                )
             if resume_answer is not None:
-                qa.mark_answers_consumed(ticket_dir)
+                _consume_resumed_replies(ticket_dir, resume_answer)
             self._mirror_result(entry, result)
 
             sched_state["consecutive_prescans"] = (
@@ -684,9 +720,15 @@ class SerialScheduler:
         *,
         max_steps: int = 20,
         collect: bool = True,
+        pause_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
-        """Collect (optional), run up to ``max_steps`` serially, deliver ready."""
+        """Collect (optional), run up to ``max_steps`` serially, deliver ready.
+
+        ``pause_check`` is read between steps. A true result leaves the step
+        that is already inside the SDK to finish, then stops the cycle.
+        """
         steps: list[dict[str, Any]] = []
+        paused = False
         with self.hold_consumer_lock():
             collected = None
             if collect:
@@ -697,6 +739,9 @@ class SerialScheduler:
             if self.client is not None:
                 self._recover_question_publications()
             for _ in range(max(0, int(max_steps))):
+                if pause_check is not None and pause_check():
+                    paused = True
+                    break
                 step = self.run_next()
                 if step is None:
                     break
@@ -710,6 +755,7 @@ class SerialScheduler:
                 "consecutive_prescans": sched_state.get("consecutive_prescans", 0),
                 "max_concurrency_observed": self.max_concurrency_observed,
                 "collected": collected,
+                "paused": paused,
             }
             events.record(self.root, "v2_cycle_done", executed=len(steps),
                           delivered=delivered,

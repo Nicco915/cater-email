@@ -198,6 +198,81 @@ def test_a1_machine_unfamiliar_layout_end_to_end(tmp_path: Path) -> None:
         wb.close()
 
 
+def test_a1_windows_extraction_slips_recover_via_bounded_validation_feedback(tmp_path: Path) -> None:
+    """Simulate the Windows DeepSeek slips: header cited as value, '2 UNITS' as net
+    weight, and MSO cell cited for weight-group qty; validator feedback repairs them."""
+    fixtures_root = tmp_path / "fx"
+    fixtures_root.mkdir()
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    bundle = build_machine_unfamiliar_layout(fixtures_root)
+    honest = bundle["expected_declaration"]
+
+    flawed = copy.deepcopy(honest)
+    flawed["invoice_no"] = "SYN-M-A1-001"  # bare scalar -> INVALID_FIELD_ENVELOPE
+    flawed["weight_groups"][0]["net_weight"] = {
+        "value": "2 UNITS",
+        "evidence": [{
+            "kind": "workbook", "file_id": "f1", "sheet": "Weight_Summary",
+            "cell": "D4", "raw": "2 UNITS", "operation": "exact",
+        }],
+    }
+    flawed["weight_groups"][0]["qty"] = {
+        "value": "SYN-MSO-U1",
+        "evidence": [{
+            "kind": "workbook", "file_id": "f1", "sheet": "Weight_Summary",
+            "cell": "B4", "raw": "SYN-MSO-U1", "operation": "exact",
+        }],
+    }
+    runner = _ScriptedRunner(
+        generates=[flawed, honest],
+        blinds=[honest],
+        compares=[_pass_verdict("machine", "L2")],
+    )
+    result = workflow.run_ticket(
+        run_root,
+        bundle["ticket_id"],
+        runner=runner,
+        manifest=bundle["manifest"],
+        business_type="machine",
+        references=bundle["references"],
+        confirmations=bundle["confirmations"],
+        risk_signals={"new_layout": True},
+    )
+    assert result["status"] == "complete", result
+    assert result["repair_count"] == 1
+    assert [c["role_dir"] for c in runner.calls] == ["generator", "generator", "reviewer_r1", "reviewer_r1"]
+    repair_prompt = runner.calls[1]["prompt"]
+    assert "INVALID_FIELD_ENVELOPE" in repair_prompt
+    assert "expected" in repair_prompt and "actual" in repair_prompt
+    assert set(result["outputs"]) == {"machine_materials", "machine_comm"}
+
+
+def test_p2_prompts_expose_ticket_context_and_unfamiliar_layout_rules(tmp_path: Path) -> None:
+    fx = tmp_path / "fx"
+    fx.mkdir()
+    bundle = build_machine_unfamiliar_layout(fx)
+    decl = bundle["expected_declaration"]
+    runner = _ScriptedRunner(
+        generates=[decl], blinds=[decl], compares=[_pass_verdict("machine", "L2")]
+    )
+    result = workflow.run_ticket(
+        tmp_path / "run", bundle["ticket_id"], runner=runner,
+        manifest=bundle["manifest"], business_type="machine",
+        references=bundle["references"], confirmations=bundle["confirmations"],
+    )
+    assert result["status"] == "complete"
+    for call in runner.calls[:2]:
+        prompt = call["prompt"]
+        assert '"input_revision": "rev-1"' in prompt
+        assert "q-syn-machine-a1-dest" in prompt
+        assert "msg-syn-machine-a1-dest" in prompt
+        assert '"syn-ref-v1"' in prompt
+        assert '"SYN915F-ALIAS": "SYN915F"' in prompt
+        assert "never a bare scalar" in prompt
+        assert "extract_text" in prompt
+
+
 # ---------------------------------------------------------------------------
 # A2: Planted errors & arithmetically-valid wrong visible sheet (blind audit)
 # ---------------------------------------------------------------------------
@@ -250,7 +325,7 @@ def test_a2_parts_and_machine_planted_errors_zero_output(tmp_path: Path) -> None
     for name in ("wrong_serial_number", "missing_weight_group_mso", "wrong_destination_ambiguous"):
         bundle = machine_cases[name]
         decl = bundle["expected_declaration"]
-        runner = _ScriptedRunner(generates=[decl], blinds=[], compares=[])
+        runner = _ScriptedRunner(generates=[decl] * 3, blinds=[], compares=[])
         res = workflow.run_ticket(
             run_root,
             bundle["ticket_id"],
@@ -261,7 +336,8 @@ def test_a2_parts_and_machine_planted_errors_zero_output(tmp_path: Path) -> None
             confirmations=bundle["confirmations"],
         )
         assert res["status"] == "blocked", f"{name}: {res}"
-        assert res["reason"] == "validation_failed"
+        # Identical repeated serial defect stops early on round 1 instead of a 3rd SDK call.
+        assert res["reason"] in ("validation_failed", "repeated_failure"), f"{name}: {res}"
         assert _output_files(run_root, bundle["ticket_id"]) == []
 
 
@@ -675,3 +751,84 @@ def test_p2_real_docker_multi_file_sandbox_read_only(tmp_path: Path) -> None:
     assert outcome["ok"] is True, outcome
     data = json.loads(outcome["output"].strip())
     assert data == {"inv": "SYN-M-2001", "has_mso": True, "ro_blocked": True}
+
+
+def test_p2_real_docker_unfamiliar_machine_repairs_extraction_slip(tmp_path: Path) -> None:
+    """End-to-end P2 repair loop with real Docker run_python reads on unfamiliar layout."""
+    from cater.agent_v2.sandbox import IMAGE
+
+    probe = subprocess.run(
+        ["docker", "image", "inspect", IMAGE], capture_output=True, check=False,
+    )
+    if probe.returncode != 0:
+        pytest.skip(f"fixed image {IMAGE} is not built")
+
+    fx = tmp_path / "fx"
+    fx.mkdir()
+    bundle = build_machine_unfamiliar_layout(fx)
+    honest = bundle["expected_declaration"]
+    flawed = copy.deepcopy(honest)
+    flawed["invoice_no"] = "SYN-M-A1-001"
+    flawed["weight_groups"][0]["net_weight"] = {
+        "value": "2 UNITS",
+        "evidence": [{
+            "kind": "workbook", "file_id": "f1", "sheet": "Weight_Summary",
+            "cell": "D4", "raw": "2 UNITS", "operation": "exact",
+        }],
+    }
+    run_root = tmp_path / "run"
+
+    async def docker_sdk(cwd, prompt, resume=None, run_python=None, **kwargs):
+        role_dir = Path(cwd).name
+        if role_dir == "generator":
+            probed = run_python(
+                "import json, openpyxl\n"
+                "wb = openpyxl.load_workbook('/input/f1_machine.xlsx', data_only=True)\n"
+                "ws = wb['Weight_Summary']\n"
+                "print(json.dumps({'d4': ws['D4'].value, 'e4': ws['E4'].value}))\n"
+            )
+            assert probed["ok"] is True, probed
+            cells = json.loads(probed["output"])
+            assert cells == {"d4": "2 UNITS", "e4": 24000}
+            if "validation_issues" in prompt:
+                text = json.dumps(honest, ensure_ascii=False)
+            else:
+                text = json.dumps(flawed, ensure_ascii=False)
+        elif resume is None:
+            probed = run_python(
+                "import json, openpyxl\n"
+                "wb = openpyxl.load_workbook('/input/f1_machine.xlsx', data_only=True)\n"
+                "print(json.dumps({'inv': wb['Unit_Manifest']['B3'].value}))\n"
+            )
+            assert probed["ok"] is True, probed
+            assert json.loads(probed["output"]) == {"inv": "SYN-M-A1-001"}
+            text = json.dumps(honest, ensure_ascii=False)
+        else:
+            probed = run_python(
+                "import json\n"
+                "from pathlib import Path\n"
+                "print(Path('/candidate/result.json').read_text(encoding='utf-8'))\n"
+            )
+            assert probed["ok"] is True, probed
+            assert json.loads(probed["output"])["invoice_no"]["value"] == "SYN-M-A1-001"
+            text = json.dumps(_pass_verdict("machine", "L2"), ensure_ascii=False)
+        return {
+            "session_id": resume or f"docker-{role_dir}-{len(prompt)}",
+            "text": text,
+            "observed_responses": 1,
+            "usage": {"input_tokens": 10, "output_tokens": 10},
+        }
+
+    result = workflow.run_ticket(
+        run_root, bundle["ticket_id"], runner=docker_sdk,
+        manifest=bundle["manifest"], business_type="machine",
+        references=bundle["references"], confirmations=bundle["confirmations"],
+        risk_signals={"new_layout": True},
+    )
+    assert result["status"] == "complete", result
+    assert result["repair_count"] == 1
+    assert template_readback.verify_delivery_manifest(
+        result["delivery_manifest"],
+        expected_declaration_digest=result["digests"]["declaration_digest"],
+        expected_review_digest=result["digests"]["review_digest"],
+    ) == []

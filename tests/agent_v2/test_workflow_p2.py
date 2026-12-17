@@ -297,6 +297,17 @@ def test_validate_declaration_package_parts_machine_and_order_independence(tmp_p
     assert matched["blind_digest"] == evidence.canonical_declaration_digest(reversed_items)
     assert "items" in matched["checked_fields"]
 
+    # Independent reviewers may use different descriptive names for the
+    # same sum operands. The rule version and cited workbook cells still bind.
+    renamed = copy.deepcopy(parts["expected_declaration"])
+    atoms = renamed["summary"]["declared_total"]["evidence"]
+    for index, operand in enumerate(atoms[0]["inputs"]):
+        operand["name"] = f"review_line_{index}"
+    assert compare_declaration_blind_review(verified, renamed)["matched"] is True
+    atoms[0]["rule_version"] = "different-sum-rule-v1"
+    with pytest.raises(ValueError, match="summary.declared_total"):
+        compare_declaration_blind_review(verified, renamed)
+
     machine = synthetic_p2.build_machine_normal(tmp_path)
     mv = validate_declaration_package(
         machine["expected_declaration"], machine["manifest"],
@@ -701,6 +712,149 @@ def test_p2_budget_shared_across_repairs(p2_env, tmp_path, limits, launch_limit,
     assert len(runner.calls) == expected_calls
     assert result["sdk_launches"] == expected_calls
     assert not (tmp_path / "run" / bundle["ticket_id"] / "output").exists()
+
+
+def test_p2_generator_repairs_invalid_envelope_before_blind_review(p2_env, tmp_path):
+    bundle = _register(p2_env, synthetic_p2.build_parts_normal(tmp_path))
+    valid = bundle["expected_declaration"]
+    invalid = copy.deepcopy(valid)
+    invalid["items"][0]["part_code"] = "000123"
+    runner = P2Runner(bundle, submissions=[invalid, valid], verdicts=[_pass_verdict("L2")])
+    result = _run_p2(tmp_path / "run", bundle, runner)
+    assert result["status"] == "complete"
+    assert [call["phase"] for call in runner.calls] == ["generate", "generate", "blind", "compare"]
+    assert "INVALID_FIELD_ENVELOPE" in runner.calls[1]["prompt"]
+    assert runner.calls[1]["resume"] == "s-gen"
+
+
+def test_validator_rejects_missing_summary_fields_and_matches_alpha3(tmp_path):
+    bundle = synthetic_p2.build_parts_normal(tmp_path)
+    incomplete = copy.deepcopy(bundle["expected_declaration"])
+    del incomplete["summary"]["total_qty"]
+    del incomplete["summary"]["total_net_weight"]
+    with pytest.raises(DeclarationValidationError) as exc:
+        validate_declaration_package(
+            incomplete, bundle["manifest"],
+            references=bundle["references"], confirmations=bundle["confirmations"],
+        )
+    assert "MISSING_SUMMARY" in exc.value.codes
+    paths = {i.field_path for i in exc.value.report.blocking_issues if i.code == "MISSING_SUMMARY"}
+    assert paths == {"summary.total_qty", "summary.total_net_weight"}
+
+    verified = validate_declaration_package(
+        bundle["expected_declaration"], bundle["manifest"],
+        references=bundle["references"], confirmations=bundle["confirmations"],
+    )
+    english_name = copy.deepcopy(bundle["expected_declaration"])
+    english_name["destination"]["name"] = "United Arab Emirates"
+    assert compare_declaration_blind_review(verified, english_name)["matched"] is True
+
+    wrong_alpha3 = copy.deepcopy(bundle["expected_declaration"])
+    wrong_alpha3["destination"]["value"] = "SAU"
+    with pytest.raises(ValueError, match="destination"):
+        compare_declaration_blind_review(verified, wrong_alpha3)
+
+
+def test_p2_malformed_json_repairs_and_repeated_failure_stops_early(p2_env, tmp_path):
+    # 1. Malformed JSON on first attempt -> validator feedback -> valid JSON completes.
+    bundle = _register(p2_env, synthetic_p2.build_parts_normal(tmp_path))
+    valid = bundle["expected_declaration"]
+
+    class RawTextRunner(P2Runner):
+        async def __call__(self, cwd, prompt, resume=None, **kwargs):
+            result = await super().__call__(cwd, prompt, resume=resume, **kwargs)
+            if len(self.calls) == 1:
+                result["text"] = "Here is the declaration: {not valid json"
+            return result
+
+    runner = RawTextRunner(bundle, verdicts=[_pass_verdict("L2")])
+    ok = _run_p2(tmp_path / "run_ok", bundle, runner)
+    assert ok["status"] == "complete"
+    assert [c["phase"] for c in runner.calls] == ["generate", "generate", "blind", "compare"]
+    assert "GENERATION_JSON_INVALID" in runner.calls[1]["prompt"]
+
+    # 2. Identical validation failure twice -> repeated_failure on 2nd launch (saves 3rd).
+    bad = copy.deepcopy(valid)
+    bad["items"][0]["part_code"] = "bare-scalar"
+    rep_runner = P2Runner(bundle, submissions=[bad, bad, valid], verdicts=[_pass_verdict("L2")])
+    stopped = _run_p2(tmp_path / "run_repeat", bundle, rep_runner)
+    assert stopped["status"] == "blocked"
+    assert stopped["reason"] == "repeated_failure"
+    assert stopped["repair_count"] == 1
+    assert len(rep_runner.calls) == 2
+    assert not (tmp_path / "run_repeat" / bundle["ticket_id"] / "output").exists()
+
+    # 3. Distinct validation failures on every attempt -> bounded at 3 generate calls.
+    bad2 = copy.deepcopy(valid)
+    bad2["items"][1]["hs_code"]["value"] = "abc"  # different field -> different signature
+    bad3 = copy.deepcopy(valid)
+    bad3["packages"] = "2"  # third distinct failure -> hits MAX_REVIEW_REPAIRS
+    cap_runner = P2Runner(bundle, submissions=[bad, bad2, bad3], verdicts=[_pass_verdict("L2")])
+    capped = _run_p2(tmp_path / "run_cap", bundle, cap_runner)
+    assert capped["status"] == "blocked"
+    assert capped["reason"] == "validation_failed"
+    assert capped["repair_count"] == 2
+    assert len(cap_runner.calls) == 3
+    assert not (tmp_path / "run_cap" / bundle["ticket_id"] / "output").exists()
+
+
+def test_p2_prescan_full_declaration_repair_yields_then_completes(p2_env, tmp_path):
+    bundle = _register(p2_env, synthetic_p2.build_parts_normal(tmp_path))
+    valid = bundle["expected_declaration"]
+    flawed = copy.deepcopy(valid)
+    flawed["gross_weight"] = "8.5"  # bare scalar -> INVALID_FIELD_ENVELOPE
+
+    # Prescan shortcut with a correctable error yields the slot without blocking or blind.
+    runner = P2Runner(bundle, submissions=[flawed, valid], verdicts=[_pass_verdict("L2")])
+    first = _run_p2(tmp_path / "run", bundle, runner, stop_after_prescan=True)
+    assert first["status"] == "prescanned"
+    assert first["stage"] == "prescanned"
+    assert first["repair_count"] == 1
+    assert len(runner.calls) == 1
+    assert runner.calls[0]["phase"] == "generate"
+    assert "Prescan protocol" in runner.calls[0]["prompt"]
+
+    # Next scheduler tick runs full generation with validator feedback and completes.
+    second = _run_p2(tmp_path / "run", bundle, runner, stop_after_prescan=True)
+    assert second["status"] == "complete"
+    assert second["repair_count"] == 1
+    assert [c["phase"] for c in runner.calls] == ["generate", "generate", "blind", "compare"]
+    assert "INVALID_FIELD_ENVELOPE" in runner.calls[1]["prompt"]
+    assert "Prescan protocol" not in runner.calls[1]["prompt"]
+
+    # Non-repairable policy defect during prescan blocks immediately with zero output.
+    six = _register(p2_env, synthetic_p2.build_parts_care_kit_boundary(tmp_path, residual_cents=6))
+    ck_runner = P2Runner(six)
+    blocked = _run_p2(
+        tmp_path / "run_ck", six, ck_runner,
+        approved_rules={"care_kit_2dp_v1"}, stop_after_prescan=True,
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "validation_failed"
+    assert len(ck_runner.calls) == 1
+    assert not (tmp_path / "run_ck" / six["ticket_id"] / "output").exists()
+
+
+def test_p2_blind_extraction_slip_uses_bounded_repair_round(p2_env, tmp_path):
+    bundle = _register(p2_env, synthetic_p2.build_machine_normal(tmp_path))
+    valid = bundle["expected_declaration"]
+    flawed_blind = copy.deepcopy(valid)
+    flawed_blind["machines"][0]["serial_number"] = "SYN-SN-915A"
+    runner = P2Runner(
+        bundle,
+        submissions=[valid],
+        blinds=[flawed_blind, valid],
+        verdicts=[_pass_verdict("L2", business_type="machine")],
+    )
+    result = _run_p2(tmp_path / "run", bundle, runner)
+    assert result["status"] == "complete"
+    assert result["repair_count"] == 1
+    assert [c["phase"] for c in runner.calls] == [
+        "generate", "blind", "blind", "compare",
+    ]
+    assert "INVALID_FIELD_ENVELOPE" in runner.calls[2]["prompt"]
+    assert runner.calls[2]["resume"] is None
+    assert not runner.calls[2]["candidate_mounted"]
 
 
 def test_p2_generation_validation_failure_blocks_without_output(p2_env, tmp_path):

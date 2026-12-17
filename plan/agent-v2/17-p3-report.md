@@ -32,3 +32,23 @@ V2 全套 248 项通过、1 项跳过，耗时 137.36 秒。真实 Docker 沙箱
 4. **P2 实际 DeepSeek（未通过）**：陌生配件与陌生整机两票首轮均因提示词示例未标明明细/整机字段的 envelope 包装而触发 `INVALID_FIELD_ENVELOPE`（`bf2f1a7` 已修正提示词）。复测整机票暴露模型语义提取错误，以 `validation_failed` 阻断且零产物；首轮生成校验失败目前直接定格，不自动回灌返修，真实模型 A1–A3、A9 仍待通过。
 5. **P3 Windows 启停与回退（通过，含一处脚本修复）**：修复 `start-v2-trial.ps1` 未兼容 venv 转发启动器子进程 PID 的问题（`bf2f1a7`）后，一键启动 11.05 秒完成守护心跳与 `127.0.0.1:8781` 看板（HTTP 200），重复启动拒绝，试验后 V2 进程全部清理。离线配置（`sdk_enabled/mail_enabled/feishu_enabled=false`）下 `stop_and_reconcile` 与五桶回退演练通过：已交付、结果不明、在途不可映射票拒绝移交，消费者持锁拒绝移交，仅 `local-fresh` 与 `local-waiting` 移交并保留游标。
 6. **A4 与 A10（保留阻塞/待验）**：A4 的“长 SDK 步骤期间独立收集和持久化新来件、答复”尚未实现，缺证保留阻塞；真实飞书群历史权限与错收件/断网实机演练未展开。A10 新订单未经操作员授权，保留待验。
+
+## 后续：长步骤独立收件（未在 2026-12-16 实机复验）
+
+上文表格和 Windows 第 6 条记录的是 2026-12-16 当时的代码：守护在每轮调度前收集一次，长 SDK 步骤期间没有独立收件。其后在本工作树补上重叠收件。2026-12-16 的 237 通过、11 失败、1 跳过保持原记录。
+
+- `IntakeCollector` 使用 `v2-intake-collect`，只在 `workflow.run_ticket` 执行期间由后台线程收集。调度器仍是单执行槽，收件不启动下一张票。
+- 本地、邮件、飞书回调在持久化之后才移动游标。一个渠道失败时其余渠道继续。收件锁被占用时记 busy，不调用回调。
+- 停机先等在途收件结束。`intake_enabled` 为假时不再做收尾收集。当前 SDK 步骤跑完后，`pause_check` 不再启动后续步骤。
+- 步骤成功后只标记本步骤已经读到的 `reply_id`。步骤进行中新落到日志里的更新答复保持未消费。
+- 回退移交在消费者锁占用时拒绝。已落盘且无工作流的本地票归入 `not_started`。移交复制该票，源目录保留。
+
+本机合成命令：
+
+```sh
+PYTHONPATH=src python3 -m pytest -q tests/agent_v2/test_p3_daemon_rollback.py tests/agent_v2/test_p3_scheduler.py tests/agent_v2/test_p3_channels_delivery.py
+```
+
+结果：48 通过，耗时 3.71 秒。渠道失败用例使用内存双端，并抛出 `ConnectionResetError`、`TimeoutError` 和 `PermissionError`（winerror 32）。没有连接生产邮箱、飞书或真实网卡。
+
+Windows 复验需重跑 P3 专项和 V2 全套。已将符号链接用例接入权限适配。WinError 1314 时目录用例走真实 Junction，文件链接单独标记跳过，路径穿越等独立用例继续执行。真实飞书群历史权限、错邮箱、实网断开及 A10 仍待实机证据，A10 需要试单授权。

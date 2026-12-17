@@ -490,18 +490,17 @@ def _drift_verdict(monkeypatch, adapter, original):
     return {"verdict": "pass", "level": "L1", "reason": "matched", "differences": []}
 
 
-def test_non_xlsx_and_symlink_sources_refused(tmp_path):
+def test_non_xlsx_source_refused(tmp_path):
     text_file = tmp_path / "notes.txt"
     text_file.write_text("not a workbook", encoding="utf-8")
     with pytest.raises(ValueError, match="XLSX"):
         workflow.run_ticket(tmp_path / "run", "t1", text_file, runner=FakeRunner(tmp_path, "t1"))
 
+
+def test_symlink_source_refused(tmp_path, portable_symlink):
     workbook_path = workflow.create_synthetic_parts_workbook(tmp_path / "real.xlsx")
     link = tmp_path / "link.xlsx"
-    try:
-        link.symlink_to(workbook_path)
-    except OSError:
-        pytest.skip("symlink creation not permitted")
+    portable_symlink(link, workbook_path)
     with pytest.raises(ValueError, match="symlink"):
         workflow.run_ticket(tmp_path / "run", "t1", link, runner=FakeRunner(tmp_path, "t1"))
 

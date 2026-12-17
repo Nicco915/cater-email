@@ -261,6 +261,18 @@ def test_single_source_command_matches_p0(tmp_path: Path):
     assert left[-6:] == ["cater-agent-v2:p0", "python", "-I", "-B", "-u", "-"]
 
 
+def test_multi_source_refuses_linked_mount(tmp_path: Path, portable_symlink):
+    workspace = _workspace(tmp_path)
+    other = tmp_path / "other.xlsx"
+    other.write_bytes(b"other")
+    linked = tmp_path / "linked.xlsx"
+    portable_symlink(linked, other)
+    with pytest.raises(SandboxError, match="symlink refused"):
+        Sandbox(None, workspace, sources={"f1_linked.xlsx": linked}).docker_run_command(
+            "cater-agent-v2-refuse"
+        )
+
+
 def test_multi_source_refuses_unsafe_mounts(tmp_path: Path):
     workspace = _workspace(tmp_path)
     source = tmp_path / "shipment.xlsx"
@@ -268,11 +280,6 @@ def test_multi_source_refuses_unsafe_mounts(tmp_path: Path):
     source.write_bytes(b"ship")
     other.write_bytes(b"other")
     name = "cater-agent-v2-refuse"
-
-    linked = tmp_path / "linked.xlsx"
-    linked.symlink_to(other)
-    with pytest.raises(SandboxError, match="symlink refused"):
-        Sandbox(None, workspace, sources={"f1_linked.xlsx": linked}).docker_run_command(name)
 
     dotted = other.parent / ".." / other.parent.name / other.name
     with pytest.raises(SandboxError, match=r"path contains \.\."):
@@ -486,13 +493,13 @@ def test_publication_blocks_leave_zero_files(tmp_path: Path):
     assert _xlsx(machine_dest) == []
 
 
-def test_manifest_symlink_is_not_published(tmp_path: Path):
+def test_manifest_symlink_is_not_published(tmp_path: Path, portable_symlink):
     source = tmp_path / "src"
     source.mkdir()
     bundle = build_parts_normal(source)
     verified = _verified(bundle)
     link = tmp_path / "linked.xlsx"
-    link.symlink_to(verified.manifest[0]["path"])
+    portable_symlink(link, verified.manifest[0]["path"])
     verified.manifest = [dict(verified.manifest[0], path=str(link))]
     dest = tmp_path / "out"
     with pytest.raises(ValueError, match="source changed before workbook publication"):

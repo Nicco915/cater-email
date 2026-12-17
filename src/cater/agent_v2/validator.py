@@ -277,6 +277,70 @@ def _report_failure(report: evidence.ValidationReport) -> DeclarationValidationE
     return DeclarationValidationError(summary or "declaration validation failed", report)
 
 
+def _drop_cascading_weight_coverage_issue(
+    report: evidence.ValidationReport, declaration: Mapping[str, Any]
+) -> None:
+    """evidence skips recording a group's MSOs when qty/net/gross fails checks.
+
+    When the declared MSO union actually matches the machines, the resulting
+    union WEIGHT_GROUP_COVERAGE_MISMATCH is a cascade of the field-level error,
+    not a real coverage conflict.
+    """
+    if report.business_type != "machine" or not report.blocking_issues:
+        return
+    codes = {issue.code for issue in report.blocking_issues}
+    if not codes & {"WEIGHT_GROUP_QTY_MISMATCH", "INVALID_NUMBER", "MISSING_WEIGHT_GROUP"}:
+        return
+    if "WEIGHT_GROUP_COVERAGE_MISMATCH" not in codes:
+        return
+    machines = declaration.get("machines")
+    groups = declaration.get("weight_groups")
+    if not isinstance(machines, list) or not isinstance(groups, list):
+        return
+    machine_msos = {
+        str(m["mso"]["value"]).strip()
+        for m in machines
+        if isinstance(m, Mapping) and isinstance(m.get("mso"), Mapping)
+        and m["mso"].get("value") is not None
+    }
+    grouped_list = [
+        str(env["value"]).strip()
+        for group in groups if isinstance(group, Mapping)
+        for env in (group.get("msos") or [])
+        if isinstance(env, Mapping) and env.get("value") is not None
+    ]
+    if machine_msos and machine_msos == set(grouped_list) and len(grouped_list) == len(set(grouped_list)):
+        report.blocking_issues = [
+            issue for issue in report.blocking_issues
+            if not (issue.code == "WEIGHT_GROUP_COVERAGE_MISMATCH" and issue.field_path == "weight_groups")
+        ]
+
+
+def _missing_required_summary_issues(
+    declaration: Mapping[str, Any], business_type: str | None
+) -> list[evidence.ValidationIssue]:
+    """Catch omitted summary fields that per-key arithmetic checks skip."""
+    required = (
+        ("source_invoice_total", "declared_total", "total_qty", "total_net_weight")
+        if business_type == "parts"
+        else ("machine_count", "total_sales_price", "total_net_weight")
+        if business_type == "machine"
+        else ()
+    )
+    summary = declaration.get("summary")
+    return [
+        evidence.ValidationIssue(
+            code="MISSING_SUMMARY",
+            severity="blocking",
+            field_path=f"summary.{key}",
+            message=f"summary 缺少必需字段 {key}",
+            correctable=True,
+        )
+        for key in required
+        if not isinstance(summary, Mapping) or key not in summary
+    ]
+
+
 def validate_declaration_package(
     declaration: dict,
     manifest: Sequence[Mapping[str, Any]],
@@ -295,6 +359,13 @@ def validate_declaration_package(
         approved_rules=approved_rules,
         allow_hidden_sheets=allow_hidden_sheets,
     )
+    if report.ok:
+        missing_summary = _missing_required_summary_issues(declaration, report.business_type)
+        if missing_summary:
+            report.ok = False
+            report.blocking_issues.extend(missing_summary)
+    if not report.ok:
+        _drop_cascading_weight_coverage_issue(report, declaration)
     if not report.ok:
         raise _report_failure(report)
 
@@ -446,16 +517,22 @@ def _canonical_atom(atom: Any) -> tuple:
             str(atom.get("destination_scope") or ""), str(atom.get("field")),
         )
     if kind == "derived":
-        inputs = sorted(
+        operation = str(atom.get("operation"))
+        # Input labels for these operations are descriptive, not operands.
+        ignore_names = operation in {"sum", "add", "multiply"}
+        inputs = [
             (
-                str(inp.get("name")) if isinstance(inp, Mapping) else "",
-                _canonical_scalar(inp.get("value")) if isinstance(inp, Mapping) else None,
+                str(inp.get("name")) if isinstance(inp, Mapping) and not ignore_names else "",
+                _canonical_scalar(
+                    inp.get("value"), numeric=ignore_names,
+                ) if isinstance(inp, Mapping) else None,
                 _canonical_atoms(inp) if isinstance(inp, Mapping) else (),
             )
             for inp in atom.get("inputs") or []
-        )
+        ]
+        inputs.sort(key=repr)
         return (
-            "derived", str(atom.get("operation")), str(atom.get("rule_version")),
+            "derived", operation, str(atom.get("rule_version")),
             atom.get("precision", 2), str(atom.get("unit") or ""), tuple(inputs),
         )
     return (str(kind), json.dumps(dict(atom), sort_keys=True, default=str))
@@ -557,7 +634,7 @@ def _compare_parts_declarations(verified: VerifiedDeclaration, reviewed: Verifie
         (str((left.get("coverage") or {}).get("sheet") or ""), ()),
         (str((right.get("coverage") or {}).get("sheet") or ""), ()),
     )
-    if verified.destination != reviewed.destination:
+    if verified.destination.get("alpha3") != reviewed.destination.get("alpha3"):
         diffs.append(
             f"destination.resolved: generator={verified.destination!r} vs blind={reviewed.destination!r}"
         )
@@ -616,7 +693,7 @@ def _compare_machine_declarations(verified: VerifiedDeclaration, reviewed: Verif
         numeric = path.rsplit(".", 1)[-1] in _MACHINE_NUMERIC
         _compare_field(diffs, path, _signature(_nested(left, path), numeric=numeric),
                        _signature(_nested(right, path), numeric=numeric))
-    if verified.destination != reviewed.destination:
+    if verified.destination.get("alpha3") != reviewed.destination.get("alpha3"):
         diffs.append(
             f"destination.resolved: generator={verified.destination!r} vs blind={reviewed.destination!r}"
         )

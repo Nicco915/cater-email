@@ -15,7 +15,7 @@ from cater.app.config import AllowlistConfig, MailConfig
 from cater.app.mail.gateway import build_outbound_email
 from cater.app.mail.simulator import SimulatorMailGateway
 from cater.app.util import normalize_email
-from cater.lite import archive, events, feishu, mailintake, ops
+from cater.lite import archive, events, feishu, localintake, mailintake, ops
 
 from cater.agent_v2.channels import (
     DeliveryTargetError,
@@ -751,3 +751,117 @@ def test_idle_recovery_does_not_traverse_historical_archive_dirs(monkeypatch, tm
     assert resumed["ticket-new"] == "archived"
     assert calls == []
     assert (historical / "old.txt").is_file()
+
+
+# --- synthetic Windows channel failures (no network, no production) -------
+
+
+def test_mail_scan_reset_leaves_the_uid_watermark(tmp_path):
+    root = tmp_path / "root"
+    key = f"{MONITOR}|INBOX"
+    _dump(root / "mail-state.json", {
+        key: {"last_uid": 7, "uid_validity": 3, "first_scan_completed": True},
+    })
+
+    class DroppedGateway:
+        def scan(self, account, folder, last_uid=None, uid_validity=None):
+            raise ConnectionResetError("simulated nic drop")
+
+    with pytest.raises(ConnectionResetError):
+        collect_mail(mail_config(), DroppedGateway(), root)
+    assert _cursor(root)[key]["last_uid"] == 7
+
+
+def test_feishu_history_timeout_does_not_write_a_cursor(tmp_path):
+    class TimingOut:
+        chat_id = "oc_p3_test"
+
+        def history(self, start_time):
+            raise TimeoutError("history timed out")
+
+    with pytest.raises(TimeoutError):
+        collect_feishu(TimingOut(), tmp_path)
+    assert not (tmp_path / "feishu-cursor.json").exists()
+
+
+def test_local_sharing_violation_retries_without_recording_the_fingerprint(monkeypatch, tmp_path):
+    root = tmp_path / "root"
+    watch = tmp_path / "watch"
+    _write(watch / "free.xlsx", b"free-bytes")
+    _write(watch / "open.xlsx", b"open-bytes")
+    real = localintake.shutil.copyfile
+
+    def sharing_violation(src, dst, *args, **kwargs):
+        if Path(src).name == "open.xlsx":
+            error = PermissionError(13, "The process cannot access the file")
+            error.winerror = 32
+            raise error
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(localintake.shutil, "copyfile", sharing_violation)
+    with pytest.raises(PermissionError):
+        collect_local(watch, root)
+    assert json.loads((root / "local-state.json").read_text(encoding="utf-8"))["files"] == {}
+    monkeypatch.setattr(localintake.shutil, "copyfile", real)
+    collect_local(watch, root)
+    free = list(root.glob("local-*/input/free.xlsx"))
+    opened = list(root.glob("local-*/input/open.xlsx"))
+    assert len(free) == 1 and free[0].read_bytes() == b"free-bytes"
+    assert len(opened) == 1 and opened[0].read_bytes() == b"open-bytes"
+    state = json.loads((root / "local-state.json").read_text(encoding="utf-8"))
+    assert len(state["files"]) == 2
+
+
+def test_smtp_reset_keeps_the_sending_marker_and_does_not_resend(tmp_path):
+    root = tmp_path / "root"
+    group = build_group(root)
+    seal_subtask(group, "t1", identity="BEE-1", artifact=b"ledger-bytes")
+
+    class ResetGateway:
+        def __init__(self):
+            self.account = MONITOR
+            self.sent_folder = "Sent"
+            self.sends = 0
+
+        def find_sent(self, account, sent_folder, message_id):
+            return None
+
+        def send(self, message, *, from_address):
+            self.sends += 1
+            raise ConnectionResetError("simulated nic drop")
+
+    gateway = ResetGateway()
+    with pytest.raises(ConnectionResetError):
+        deliver(group, live_policy(), gateway, root=root)
+    receipts = json.loads((group / "delivery.json").read_text(encoding="utf-8"))
+    assert "sending" in receipts
+    second = deliver(group, live_policy(), gateway, root=root)
+    assert second["code"] == "SEND_UNKNOWN"
+    assert gateway.sends == 1
+
+
+def test_feishu_sharing_violation_does_not_upload_twice(tmp_path):
+    root = tmp_path / "root"
+    ticket = _ready_single(root, "om_locked")
+
+    class LockedFeishu(PersonalFeishu):
+        def send_file(self, path, request_id=None, target=None):
+            self.files.append({"path": path, "request_id": request_id, "target": target})
+            error = PermissionError(13, "The process cannot access the file")
+            error.winerror = 32
+            raise error
+
+    client = LockedFeishu()
+    policy = V2DeliveryPolicy(
+        fixed_mail_recipient=None,
+        allowed_feishu_targets=("ou_operator",),
+        feishu_delivery_target="ou_operator",
+        sending_enabled=True,
+        dry_run=False,
+    )
+    first = deliver_single_ticket(ticket, policy, feishu_delivery_client=client, root=root)
+    assert first["status"] == "send_unknown"
+    assert len(client.files) == 1
+    second = deliver_single_ticket(ticket, policy, feishu_delivery_client=client, root=root)
+    assert second["status"] == "send_unknown"
+    assert len(client.files) == 1

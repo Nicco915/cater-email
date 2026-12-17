@@ -140,36 +140,41 @@ def test_fixtures_create_two_different_synthetic_shipments(tmp_path: Path):
     assert books["b"]["Dispatch"]["F5"].value != "TEST-482"
 
 
-def test_create_refuses_symlink_root_and_symlink_workbook(tmp_path: Path):
+def test_create_refuses_linked_root(tmp_path: Path, portable_symlink):
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    portable_symlink(link, real, target_is_directory=True)
     with pytest.raises(SandboxError, match="symlink refused"):
         create(link)
     assert not (real / "a").exists()
 
+
+def test_create_refuses_linked_workbook(tmp_path: Path, portable_symlink):
     create(tmp_path)
     target = tmp_path / "a" / "source" / "shipment.xlsx"
     outside = tmp_path / "outside.xlsx"
     outside.write_bytes(b"leave-me")
     target.unlink()
-    target.symlink_to(outside)
+    portable_symlink(target, outside)
     with pytest.raises(SandboxError, match="symlink refused"):
         create(tmp_path)
     assert outside.read_bytes() == b"leave-me"
 
 
-def test_create_refuses_parent_symlink_and_dotdot(tmp_path: Path):
+def test_create_refuses_linked_parent(tmp_path: Path, portable_symlink):
     create(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
     linked = tmp_path / "linked"
     linked.mkdir()
-    (linked / "a").symlink_to(outside, target_is_directory=True)
+    portable_symlink(linked / "a", outside, target_is_directory=True)
     with pytest.raises(SandboxError, match="symlink refused"):
         create(linked)
     assert not (outside / "source").exists()
+
+
+def test_create_refuses_dotdot(tmp_path: Path):
     nested = tmp_path / "nested"
     nested.mkdir()
     with pytest.raises(SandboxError, match="path contains"):
@@ -245,23 +250,30 @@ def test_blind_run_does_not_mount_candidate(tmp_path):
     assert "--interactive" in command
 
 
-def test_refuses_symlinks_same_file_and_workspace_escape(tmp_path, monkeypatch):
+def test_refuses_linked_source(tmp_path, monkeypatch, portable_symlink):
     source, workspace = _shipment(tmp_path)
     calls, _removed = _patch_docker(monkeypatch, missing=True)
     outside = tmp_path / "secret.xlsx"
     outside.write_bytes(b"secret")
     linked = tmp_path / "linked.xlsx"
-    linked.symlink_to(outside)
+    portable_symlink(linked, outside)
     result = Sandbox(linked, workspace).run("print(1)")
     assert result["ok"] is False
     assert "symlink refused" in result["error"]
     assert calls == []
 
+
+def test_refuses_linked_workspace(tmp_path, portable_symlink):
+    source, workspace = _shipment(tmp_path)
     linked_work = tmp_path / "linked-work"
-    linked_work.symlink_to(workspace, target_is_directory=True)
+    portable_symlink(linked_work, workspace, target_is_directory=True)
     result = Sandbox(source, linked_work).run("print(1)")
     assert "symlink refused" in result["error"]
 
+
+def test_refuses_same_file_and_workspace_escape(tmp_path, monkeypatch):
+    source, workspace = _shipment(tmp_path)
+    calls, _removed = _patch_docker(monkeypatch, missing=True)
     inside = workspace / "shipment.xlsx"
     inside.write_bytes(source.read_bytes())
     result = Sandbox(inside, workspace).run("print(1)")
@@ -395,11 +407,15 @@ def test_timeout_output_cap_and_mutation(tmp_path, monkeypatch):
     assert "force-removed" not in result["error"]
 
 
-def test_host_role_directory_is_not_mounted(tmp_path, monkeypatch):
+@pytest.mark.parametrize("contains_symlink", [False, True])
+def test_host_role_directory_is_not_mounted(
+    tmp_path, monkeypatch, portable_symlink, contains_symlink,
+):
     source, workspace = _shipment(tmp_path)
     marker = workspace / "generator-private.txt"
     marker.write_text("GENERATOR-PRIVATE-MARKER", encoding="utf-8")
-    (workspace / "escape").symlink_to(source)
+    if contains_symlink:
+        portable_symlink(workspace / "escape", source)
     calls, _removed = _patch_docker(monkeypatch, missing=True)
     result = Sandbox(source, workspace).run("print(1)")
     assert result["error"] == "sandbox unavailable: docker not found"
@@ -407,7 +423,8 @@ def test_host_role_directory_is_not_mounted(tmp_path, monkeypatch):
     assert workspace.as_posix() not in joined
     assert str(marker) not in joined
     assert marker.read_text(encoding="utf-8") == "GENERATOR-PRIVATE-MARKER"
-    assert (workspace / "escape").is_symlink()
+    if contains_symlink:
+        assert (workspace / "escape").is_symlink()
 
 
 def test_code_limit_type_and_root_user(tmp_path, monkeypatch):

@@ -211,12 +211,12 @@ def test_search_rejects_moving_refs_bad_roles_and_broken_trees(pins: _Pins, tmp_
     assert search_skills(pins.repo, pins.approved, "generator")[1]["name"] == "申报处理"
 
 
-def test_symlink_in_the_pinned_tree_is_refused(pins: _Pins, tmp_path: Path):
+def test_symlink_in_the_pinned_tree_is_refused(pins: _Pins, tmp_path: Path, portable_symlink):
     outside = tmp_path / "outside.md"
     outside.write_text("OUTSIDE-SKILL-MARKER\n", encoding="utf-8")
     link = pins.repo / "src" / "cater" / "agent_v2" / "skills" / "linked" / "SKILL.md"
     link.parent.mkdir()
-    link.symlink_to(outside)
+    portable_symlink(link, outside)
     _git(pins.repo, "config", "core.symlinks", "true")
     pinned = _commit(pins.repo, "add a linked skill")
     listed = _git(pins.repo, "ls-tree", "-r", pinned, "--", "src/cater/agent_v2/skills/linked/SKILL.md")
@@ -257,13 +257,13 @@ def test_candidates_stay_inside_one_ticket(tmp_path: Path):
     assert not (root / "absent").exists()
 
 
-def test_candidate_paths_and_symlinks_cannot_cross_tickets(tmp_path: Path):
+def test_candidate_paths_and_symlinks_cannot_cross_tickets(tmp_path: Path, portable_symlink):
     root = tmp_path / "tickets"
     root.mkdir()
     kept = submit_candidate(root, "ticket-a", _payload())
     escaped = root / "ticket-b" / "candidates"
     escaped.parent.mkdir()
-    escaped.symlink_to(root / "ticket-a" / "candidates", target_is_directory=True)
+    portable_symlink(escaped, root / "ticket-a" / "candidates", target_is_directory=True)
     with pytest.raises(KnowledgeError, match="symlink refused"):
         submit_candidate(root, "ticket-b", _payload(name="越票候选", summary="不应写进甲票。"))
     assert [item["id"] for item in list_candidates(root, "ticket-a")] == [kept["id"]]

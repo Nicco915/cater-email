@@ -3,6 +3,10 @@
 One consumer holds ``v2-daemon-consumer``. A second process exits. Heartbeat
 files stay compatible with the Lite dashboard and add the V2 queue fields.
 Secrets are stripped before they reach ``daemon.log`` or the heartbeat.
+
+Intake stays on its own lock and keeps persisting new tickets and replies
+while a ticket holds the single execution slot. Channel cursors move only
+inside the channel callback, after that callback has persisted its batch.
 """
 from __future__ import annotations
 
@@ -14,8 +18,10 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 import tomllib
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +33,8 @@ from . import channels, qa, scheduler, workflow
 from .channels import V2DeliveryPolicy, load_v2_policy
 
 CONSUMER_LOCK = scheduler.CONSUMER_TASK_NAME
+INTAKE_LOCK = "v2-intake-collect"
+INTAKE_LEDGER = "intake-ledger.jsonl"
 CONTROL_FILE = "v2-control.json"
 HEARTBEAT_FILE = "daemon-heartbeat.json"
 TASKS_FILE = "daemon-tasks.json"
@@ -484,12 +492,251 @@ def create_v2_dashboard_app(root, *, overdue_days=3):
     return create_app(root, overdue_days=overdue_days)
 
 
+class IntakeCollector:
+    """Persist local, mail, and Feishu intake off the execution slot.
+
+    One pass at a time holds ``v2-intake-collect``. A second passer records
+    ``busy`` and leaves cursors untouched. Each channel callback must persist
+    its batch before it advances that channel's cursor, and must raise if it
+    cannot finish. This collector never starts a ticket step.
+    """
+
+    def __init__(self, root, channels, *, interval=2.0, logger=None,
+                 on_result=None, extra_secrets=()):
+        self.root = Path(root)
+        self._channels = list(channels)
+        self.interval = max(0.01, float(interval))
+        self.logger = logger
+        self.on_result = on_result
+        self.extra_secrets = tuple(extra_secrets)
+        self._state = threading.Lock()
+        self._lifecycle = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._generation = 0
+        self.passes = 0
+        self.errors = 0
+        self.last_at = None
+        self.last_outcome = None
+        self.sources = {}
+
+    def snapshot(self) -> dict:
+        with self._state:
+            return {
+                "passes": self.passes,
+                "errors": self.errors,
+                "last_at": self.last_at,
+                "last_result": _intake_label(self.last_outcome),
+                "sources": {name: dict(info) for name, info in self.sources.items()},
+            }
+
+    def collect_once(self) -> dict:
+        """Run one exclusive pass. Disabled intake records a skip and stages nothing."""
+        with self._state:
+            outcome = self._collect_locked()
+            self._remember(outcome)
+            return outcome
+
+    def start(self) -> None:
+        with self._lifecycle:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._generation += 1
+            generation = self._generation
+            self._stop.clear()
+            thread = threading.Thread(
+                target=self._loop, args=(generation,), name="v2-intake", daemon=False,
+            )
+            self._thread = thread
+            thread.start()
+
+    def stop(self, *, final=True) -> dict | None:
+        """Finish the in-flight pass, then optionally collect once more.
+
+        ``final`` is ignored when intake has been disabled. The in-flight
+        pass is never cancelled: a cursor that the callback already moved
+        has a persisted batch behind it, and a callback that raises leaves
+        its cursor where it was.
+        """
+        with self._lifecycle:
+            self._generation += 1
+            self._stop.set()
+            thread = self._thread
+            self._thread = None
+        if (thread is not None and thread.is_alive()
+                and thread is not threading.current_thread()):
+            thread.join()
+        if final and read_control(self.root).get("intake_enabled", True):
+            try:
+                return self.collect_once()
+            except Exception as exc:  # noqa: BLE001 — shutdown must not drop the step
+                self._log("intake final pass failed: %s", exc)
+                return {"errors": 1, "stopped": True}
+        return {"stopped": True, "final": False}
+
+    def _loop(self, generation: int) -> None:
+        while generation == self._generation and not self._stop.is_set():
+            try:
+                self.collect_once()
+            except Exception as exc:  # noqa: BLE001 — keep the loop until stop
+                self._log("intake pass failed: %s", exc)
+            if self._stop.wait(self.interval) or generation != self._generation:
+                return
+
+    def _collect_locked(self) -> dict:
+        control = read_control(self.root)
+        if not control.get("intake_enabled", True):
+            outcome = {
+                "skipped": True,
+                "busy": False,
+                "errors": 0,
+                "sources": {
+                    name: {"last_result": "skipped"} for name, _callback in self._channels
+                },
+            }
+            self._log("intake skipped by v2-control.json")
+            self._ledger({"status": "skipped", "reason": "intake_disabled"})
+            self._emit(outcome)
+            return outcome
+        try:
+            with ops.task_lock(self.root, INTAKE_LOCK):
+                return self._collect_holding_lock()
+        except ops.OpRefused:
+            outcome = {"skipped": False, "busy": True, "errors": 0, "sources": {}}
+            self._ledger({"status": "busy"})
+            self._emit(outcome)
+            return outcome
+
+    def _collect_holding_lock(self) -> dict:
+        sources = {}
+        errors = 0
+        for name, callback in self._channels:
+            if callback is None:
+                sources[name] = {"note": "not configured"}
+                continue
+            try:
+                outcome = _call(callback, self.root)
+            except Exception as exc:  # noqa: BLE001 — one channel must not drop the others
+                errors += 1
+                message = redact_secrets(
+                    f"{type(exc).__name__}: {exc}", extra_secrets=self.extra_secrets,
+                )
+                sources[name] = {
+                    "last_scan_at": utc_now(),
+                    "last_result": "error",
+                    "note": message,
+                }
+                if self.logger is not None:
+                    self.logger.error("collect %s failed: %s", name, message)
+                self._ledger({"status": "error", "source": name, "error": message})
+            else:
+                sources[name] = {"last_scan_at": utc_now(), "last_result": "ok"}
+                self._log("collect %s ok", name)
+                self._ledger({
+                    "status": "ok",
+                    "source": name,
+                    "summary": _summarize_intake(outcome),
+                })
+        outcome = {"skipped": False, "busy": False, "errors": errors, "sources": sources}
+        self._emit(outcome)
+        return outcome
+
+    def _remember(self, outcome: dict) -> None:
+        self.passes += 1
+        self.errors += int(outcome.get("errors") or 0)
+        self.last_at = utc_now()
+        self.last_outcome = outcome
+        if outcome.get("sources"):
+            self.sources = {
+                name: dict(info) for name, info in outcome["sources"].items()
+            }
+
+    def _ledger(self, payload: dict) -> None:
+        path = self.root / INTAKE_LEDGER
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps({"at": utc_now(), **payload}, ensure_ascii=False) + "\n"
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.flush()
+        except OSError as exc:
+            self._log("intake ledger failed: %s", exc)
+
+    def _emit(self, outcome: dict) -> None:
+        if self.on_result is None:
+            return
+        try:
+            self.on_result(outcome)
+        except Exception as exc:  # noqa: BLE001 — heartbeat must not abort intake
+            self._log("intake heartbeat update failed: %s", exc)
+
+    def _log(self, message, *args) -> None:
+        if self.logger is None:
+            return
+        if args and isinstance(args[-1], BaseException):
+            rendered = redact_secrets(
+                f"{type(args[-1]).__name__}: {args[-1]}", extra_secrets=self.extra_secrets,
+            )
+            self.logger.error(message, *args[:-1], rendered)
+            return
+        self.logger.info(message, *args)
+
+
+def _intake_label(outcome: dict | None) -> str | None:
+    if not outcome:
+        return None
+    if outcome.get("skipped"):
+        return "skipped"
+    if outcome.get("busy"):
+        return "busy"
+    if int(outcome.get("errors") or 0):
+        return "error"
+    return "ok"
+
+
+def _summarize_intake(outcome: Any) -> dict:
+    if outcome is None:
+        return {"kind": "none"}
+    if isinstance(outcome, list):
+        return {"kind": "list", "count": len(outcome)}
+    if isinstance(outcome, tuple) and len(outcome) == 2:
+        messages, staged = outcome
+        return {
+            "messages": len(list(messages or [])),
+            "staged": len(list(staged or [])),
+        }
+    if isinstance(outcome, dict):
+        staged = outcome.get("staged") or []
+        return {
+            "staged": len(list(staged)),
+            "messages": outcome.get("messages"),
+            "first_scan": outcome.get("first_scan"),
+            "supplements": len(list(outcome.get("supplements") or [])),
+        }
+    return {"kind": type(outcome).__name__}
+
+
+def _paint_sources(sources: dict, outcome: dict) -> None:
+    if outcome.get("skipped"):
+        for source in sources.values():
+            if source.get("last_result") is None:
+                source["last_result"] = "skipped"
+        return
+    for name, info in (outcome.get("sources") or {}).items():
+        slot = sources.get(name)
+        if slot is None:
+            continue
+        for key in ("last_result", "last_scan_at", "note"):
+            if info.get(key) is not None:
+                slot[key] = info[key]
+
+
 class V2Daemon:
     """One intake/schedule/deliver cycle. The caller holds the consumer lock."""
 
     def __init__(self, root, *, policy=None, collect_local=None, collect_mail=None,
                  collect_feishu=None, schedule=None, deliver=None, extra_secrets=(),
-                 log_days=30, interval=30):
+                 log_days=30, interval=30, collect_interval=2.0):
         self.root = Path(root)
         self.policy = policy
         self.collect_local = collect_local
@@ -500,9 +747,22 @@ class V2Daemon:
         self.extra_secrets = tuple(extra_secrets)
         self.log_days = log_days
         self.interval = interval
+        self.collect_interval = collect_interval
         self.root.mkdir(parents=True, exist_ok=True)
         self.log_path = self.root / "daemon.log"
         self.logger = _build_logger(self.log_path, days=log_days, extra_secrets=self.extra_secrets)
+        self._beat_lock = threading.RLock()
+        channels = (
+            ("local", collect_local),
+            ("mail", collect_mail),
+            ("feishu", collect_feishu),
+        )
+        self._intake = None
+        if any(callback is not None for _name, callback in channels):
+            self._intake = IntakeCollector(
+                self.root, channels, interval=collect_interval, logger=self.logger,
+                on_result=self._note_intake, extra_secrets=self.extra_secrets,
+            )
 
     def _effective_policy(self, control: dict) -> V2DeliveryPolicy | None:
         policy = self.policy
@@ -558,7 +818,11 @@ class V2Daemon:
             errors += 1
             self.logger.error("archive recovery failed: %s", redact_secrets(
                 f"{type(exc).__name__}: {exc}", extra_secrets=self.extra_secrets))
-        if control["intake_enabled"]:
+        if self._intake is not None:
+            before = self._intake.errors
+            _paint_sources(sources, self._intake.collect_once())
+            errors += self._intake.errors - before
+        elif control["intake_enabled"]:
             for name, callback in (
                 ("local", self.collect_local),
                 ("mail", self.collect_mail),
@@ -585,7 +849,9 @@ class V2Daemon:
         report = {}
         if self.schedule is not None:
             heartbeat["phase"] = "scheduling"
+            self._merge_intake(heartbeat, sources)
             self._beat(heartbeat)
+            overlap_base = self._intake.errors if self._intake is not None else 0
             try:
                 report = _call(self.schedule, self.root) or {}
             except Exception as exc:  # noqa: BLE001
@@ -593,6 +859,9 @@ class V2Daemon:
                 self.logger.error("schedule failed: %s", redact_secrets(
                     f"{type(exc).__name__}: {exc}", extra_secrets=self.extra_secrets))
                 report = {}
+            if self._intake is not None:
+                errors += self._intake.errors - overlap_base
+                self._merge_intake(heartbeat, sources)
         active = [path.name for path in _active_dirs(self.root)]
         heartbeat["queue_depth"] = int(report.get("queue_depth", len(active)))
         heartbeat["active_ticket"] = report.get("active_ticket")
@@ -647,15 +916,71 @@ class V2Daemon:
         return f"{latest.get('type')}"
 
     def _beat(self, heartbeat: dict) -> None:
-        heartbeat["beat_at"] = utc_now()
-        safe = _redact_value(heartbeat, self.extra_secrets)
-        _write_json(self.root / HEARTBEAT_FILE, safe)
+        with self._beat_lock:
+            heartbeat["beat_at"] = utc_now()
+            safe = _redact_value(heartbeat, self.extra_secrets)
+            _write_json(self.root / HEARTBEAT_FILE, safe)
+
+    def _note_intake(self, outcome: dict) -> None:
+        """Patch the heartbeat while a ticket step is still inside the SDK."""
+        with self._beat_lock:
+            heartbeat = _read_json(self.root / HEARTBEAT_FILE, {})
+            if not isinstance(heartbeat, dict) or not heartbeat:
+                return
+            collector = heartbeat.setdefault("collector", {})
+            collector["enabled"] = True
+            collector["last_at"] = utc_now()
+            collector["last_result"] = _intake_label(outcome)
+            slot = heartbeat.setdefault("sources", {})
+            for name, info in (outcome.get("sources") or {}).items():
+                current = slot.setdefault(name, {})
+                if outcome.get("skipped"):
+                    if current.get("last_result") is None:
+                        current["last_result"] = "skipped"
+                    continue
+                for key in ("last_result", "last_scan_at", "note"):
+                    if info.get(key) is not None:
+                        current[key] = info[key]
+            heartbeat["beat_at"] = utc_now()
+            _write_json(self.root / HEARTBEAT_FILE,
+                        _redact_value(heartbeat, self.extra_secrets))
+
+    def _merge_intake(self, heartbeat: dict, sources: dict) -> None:
+        if self._intake is None:
+            return
+        snap = self._intake.snapshot()
+        if snap.get("sources"):
+            _paint_sources(sources, {"sources": snap["sources"]})
+        if snap.get("last_at"):
+            heartbeat["collector"]["last_at"] = snap["last_at"]
+
+    @contextmanager
+    def overlap_intake(self):
+        """Keep collecting while the caller is inside one ticket step.
+
+        When intake is already disabled, the step still finishes and nothing
+        new is staged. Shutdown joins the in-flight pass before returning.
+        """
+        intake = self._intake
+        if intake is None or not read_control(self.root).get("intake_enabled", True):
+            yield
+            return
+        intake.start()
+        try:
+            yield
+        finally:
+            enabled = read_control(self.root).get("intake_enabled", True)
+            intake.stop(final=bool(enabled))
 
     def report_slot(self, ticket_id: str, role: str) -> None:
-        heartbeat = _read_json(self.root / HEARTBEAT_FILE, {})
-        heartbeat.update(active_ticket=ticket_id, active_role=role,
-                         last_event=f"{ticket_id}:running")
-        self._beat(heartbeat)
+        with self._beat_lock:
+            heartbeat = _read_json(self.root / HEARTBEAT_FILE, {})
+            if not isinstance(heartbeat, dict):
+                heartbeat = {}
+            heartbeat.update(active_ticket=ticket_id, active_role=role,
+                             last_event=f"{ticket_id}:running", beat_at=utc_now())
+            _write_json(self.root / HEARTBEAT_FILE,
+                        _redact_value(heartbeat, self.extra_secrets))
 
     def _write_tasks(self, names: list[str]) -> None:
         _write_json(self.root / TASKS_FILE, {
@@ -687,6 +1012,7 @@ def build_v2_daemon(
     extra_secrets=(),
     log_days: int = 30,
     interval: int = 30,
+    collect_interval: float = 2.0,
 ) -> V2Daemon:
     """Wire together channels, Q&A, serial scheduler, delivery, and archive recovery."""
     root = Path(root)
@@ -724,6 +1050,10 @@ def build_v2_daemon(
         entries, _rev = channels.build_ticket_manifest(ticket_dir, ticket_id=ticket_dir.name)
         return entries or None
 
+    overlap = any(callback is not None for callback in (
+        collect_local_cb, collect_mail_cb, collect_feishu_cb,
+    ))
+
     sched = scheduler.SerialScheduler(
         root,
         runner=runner,
@@ -736,6 +1066,7 @@ def build_v2_daemon(
         risk_signals=risk_signals,
         max_consecutive_prescans=max_consecutive_prescans,
         on_slot=lambda ticket_id, role: instance.report_slot(ticket_id, role),
+        during_step=(lambda: instance.overlap_intake()) if overlap else None,
         manifest_provider=_manifest_for,
         use_consumer_lock=False,
     )
@@ -765,7 +1096,11 @@ def build_v2_daemon(
         sched.client = (feishu_group_client
                         if policy is not None and policy.mail_live and control["sending_enabled"]
                         else None)
-        summary = sched.run_cycle(max_steps=max_steps_per_cycle, collect=False)
+        summary = sched.run_cycle(
+            max_steps=max_steps_per_cycle,
+            collect=False,
+            pause_check=lambda: not read_control(root).get("intake_enabled", True),
+        )
         steps = summary.get("steps") or []
         last = steps[-1] if steps else None
         return {
@@ -817,6 +1152,7 @@ def build_v2_daemon(
         extra_secrets=extra_secrets,
         log_days=log_days,
         interval=interval,
+        collect_interval=collect_interval,
     )
     return instance
 
@@ -948,6 +1284,9 @@ def main(argv=None) -> int:
 
 __all__ = [
     "CONSUMER_LOCK",
+    "INTAKE_LEDGER",
+    "INTAKE_LOCK",
+    "IntakeCollector",
     "P0_LOCK",
     "V2Daemon",
     "assert_p0_locked",

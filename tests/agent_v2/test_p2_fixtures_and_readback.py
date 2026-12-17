@@ -173,11 +173,11 @@ def _readback(artifact: dict, spec, rows, totals, *, binding: bool = True, **ext
     )
 
 
-def test_builder_refuses_symlink_root(tmp_path: Path) -> None:
+def test_builder_refuses_symlink_root(tmp_path: Path, portable_symlink) -> None:
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
+    portable_symlink(link, real, target_is_directory=True)
     with pytest.raises(SandboxError):
         build_parts_normal(link)
 

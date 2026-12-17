@@ -126,7 +126,12 @@ def _local_fingerprints(watch: Path) -> list[tuple[str, str]]:
 
 
 def collect_local(watch_dir, root) -> list[Path]:
-    """Stage new local drops. An archived fingerprint is not recreated."""
+    """Stage new local drops. An archived fingerprint is not recreated.
+
+    A sharing violation or other copy error leaves the fingerprint unrecorded
+    so the next pass retries the bytes. Callers may run this during a ticket
+    step; it does not take that ticket's lock.
+    """
     watch, root = Path(watch_dir), Path(root)
     root.mkdir(parents=True, exist_ok=True)
     before = {
@@ -208,7 +213,9 @@ def collect_mail(config, gateway, root) -> dict:
     The first scan only records the watermark. Supplements land through
     ``stage_message`` (which also refuses archived groups). Newly applied
     supplements on undelivered groups are returned so the scheduler can drop
-    stale revisions.
+    stale revisions. The UID watermark is written only after every message in
+    the batch has been persisted or rejected; a scan or staging error leaves
+    the previous watermark in place.
     """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -259,7 +266,11 @@ def collect_mail(config, gateway, root) -> dict:
 
 
 def collect_feishu(client, root, *, since_fallback=None) -> tuple[list[dict], list[tuple]]:
-    """Journal replies and stage 建单 files before the Feishu cursor moves."""
+    """Journal replies and stage 建单 files before the Feishu cursor moves.
+
+    A history or staging error propagates before ``commit``, so the cursor
+    stays put and the next pass reads the same window again.
+    """
     messages, staged = feishu.sync_group(client, root, since_fallback=since_fallback)
     return list(messages), list(staged)
 

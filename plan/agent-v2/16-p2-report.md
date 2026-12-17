@@ -34,6 +34,46 @@ PYTHONPATH=src python3 -m pytest -q tests/agent_v2
 
 ## 剩余缺口（待实机/真实模型或 P3 阶段补齐）
 
-- **真实 DeepSeek 模型与固定 SDK 实测**：2026-12-16 已在 Windows 11 Pro（Python 3.13.0、Docker Desktop 28.5.1、SDK 0.2.195 / CLI 2.1.348）用真实 DeepSeek 运行 `parts_unfamiliar_layout` 与 `machine_unfamiliar_layout`，**尚未通过**。首轮两票因 `_P2_CONTRACT_PARTS` / `_P2_CONTRACT_MACHINE` 示例将明细与整机字段写为裸 `...`，模型按示例输出裸标量，触发全字段 `INVALID_FIELD_ENVELOPE` 阻断且零产物；提交 `bf2f1a7` 已澄清提示词契约。复测中整机票暴露模型语义提取错误（表头误作字段证据值、`2 UNITS` 误作净重、重量组数量引用 MSO 单元格），仍以 `validation_failed` 阻断且零产物。当前工作流对首轮生成校验失败直接定格，不会将 `validation_issues` 自动回灌模型返修，需完善契约/返修机制后重跑真实模型 A1–A3、A9。
+- **真实 DeepSeek 模型与固定 SDK 实测**：2026-12-16 已在 Windows 11 Pro（Python 3.13.0、Docker Desktop 28.5.1、SDK 0.2.195 / CLI 2.1.348）用真实 DeepSeek 运行 `parts_unfamiliar_layout` 与 `machine_unfamiliar_layout`，**尚未通过**。首轮两票因 `_P2_CONTRACT_PARTS` / `_P2_CONTRACT_MACHINE` 示例将明细与整机字段写为裸 `...`，模型按示例输出裸标量，触发全字段 `INVALID_FIELD_ENVELOPE` 阻断且零产物；提交 `bf2f1a7` 已澄清提示词契约。复测中整机票暴露模型语义提取错误（表头误作字段证据值、`2 UNITS` 误作净重、重量组数量引用 MSO 单元格），仍以 `validation_failed` 阻断且零产物。首轮生成校验失败回灌与提示词上下文的修复见下节「2026-12-17 Windows 反馈修复」，真实 DeepSeek A1–A3、A9 仍待在 Windows 实机复测。
 - **Core / Lite / Golden 真实夹具回归**：本隔离工作树不含未跟踪的本地真实业务原件（`tests/core/fixtures/machine_mail.html` 等），按约束不补入真实文件；本分支未改动 `src/cater/core/`、`src/cater/lite/`、`src/cater/app/`。
 - **P3 渠道与队列**：本地/邮件/飞书串行队列、待答唤醒恢复、看板与实单试运行留待 P3。
+
+## 2026-12-17 Windows 反馈修复（P3 工作树，未提交）
+
+在 `Nicco915/cater-v2-p3` 工作树（基线 `62b740a` + 协调者未提交的有界返修改动）上修复 P2 Windows 反馈，**完整保留协调者已加入的 `_REPAIRABLE_GENERATION_ISSUES`、共享 `MAX_REVIEW_REPAIRS = 2` 返修封顶与续跑原生成会话机制**。未提交、未推送，未触碰 Lite 生产、`src/cater/core/`、`src/cater/lite/` 或 Grok 负责的 `sandbox.py` / `adapter.py` / `skills/`。
+
+### 根因与处置
+
+1. **提示词缺少宿主元数据（关键根因）**：原 `_P2_GENERATOR_TEMPLATE` / `_P2_BLIND_TEMPLATE` 只列出挂载文件与 SHA-256，未提供 `input_revision`、业务确认 `question_id`/`message_id`/`field` 及参考库 `db_version`/机型行，模型只能猜测 `confirmation` 与 `reference` 原子字段。现新增 `_format_p2_ticket_context`，向生成与盲审角色注入本票非敏感上下文（`input_revision`、有效业务确认、已批准规则、`db_version`、机型参考行前 40 条及别名），并在挂载清单中标注各文件 `input_revision`。
+2. **陌生布局取证指引不足**：`_P2_CONTRACT_COMMON` 补充 exact workbook、`extract_text`、confirmation、reference、derived 五类原子的具体 JSON 形态；明确禁止把表头、合并标题或标签格当字段值（错位标签/值对须引用实际值单元格）、配件空隔行写入 `coverage.excluded_rows`、整机 `serial_number` 必须同时引用工作簿与活跃邮件表序列号格、重量组 `qty` 引用 `"2 UNITS"` 数量格而净/毛重引用各自重量格、单台净重使用 `derived: divide`（`weight_split_v1`）。所有 P2 正式生成轮次均补充缺件/歧义时返回 `ask_business` 的指引。
+3. **有界校验反馈（含预审）**：
+   - 生成阶段的可纠正错误（裸标量、错误单元格引用、`"2 UNITS"` 误作重量、派生复算或 envelope/坐标错误）以及非 JSON 输出（`GENERATION_JSON_INVALID`），在共享返修上限内将完整 `validation_issues`（`code`/`field_path`/`expected`/`actual`）回灌原生成会话续跑；盲审阶段的同类可纠正提取错误亦走同一有界返修轮次，重置后由全新空白审核会话复审。
+   - **预审捷径**：`stop_after_prescan=True` 时若模型直接提交完整申报包且含可纠正错误，不再首轮直接定格，而是记录返修反馈并挂起为 `prescanned` 让出队列槽位，下一轮正式生成携带反馈修复；非可纠正的业务/策略缺陷（歧义目的国、Care Kit 超 0.05、隐藏表/引用邮件证据、篡改金额等）仍立即 `validation_failed` 定格且零产物。
+   - **防燃烧**：对「相同提交 + 相同 issue code/field_path」的重复校验失败提前以 `repeated_failure` 停票，不再空耗第 3 次生成调用。
+4. **校验器正确性（`validator.py`）**：
+   - 补齐 `summary` 必填字段检查（此前 `evidence.py` 对缺失的 `total_qty`/`machine_count` 等逐键跳过），报 `MISSING_SUMMARY`。
+   - 消除级联误报：`evidence.py` 在重量组 `qty`/`net_weight` 校验失败提前 `continue` 时漏记该组 MSO，若申报的组内 MSO 并集实际与整机一致，过滤掉虚假的 `WEIGHT_GROUP_COVERAGE_MISMATCH`，避免掩盖可修复的字段错误。
+   - 盲审目的国一致性改按规范 ISO 三位码 `alpha3` 比对，避免可选展示名（如 `"Brazil"` vs `"巴西"`）造成假差异；`alpha3` 不一致仍阻断。作废提交时同步清理过期 `declaration_digest`。
+
+### 本地验证证据（macOS arm64，Python 3.13.5，Docker `cater-agent-v2:p0`）
+
+```sh
+docker build -t cater-agent-v2:p0 docker/agent-v2
+PYTHONPATH=src python3 -m pytest -q -ra tests/agent_v2
+PYTHONPATH=src python3 -m pytest -q tests/core/test_template_writer.py -k 'storage_types or zero_rows or single_and_extended'
+```
+
+- `tests/agent_v2`：**256 通过，1 跳过，0 失败**（67.23s）。唯一跳过项为 `tests/agent_v2/test_agent.py:465`（本机未安装固定版本 `claude-agent-sdk==0.2.195`）。
+- 新增覆盖：
+  - `test_workflow_p2.py`：生成/盲审提示词携带票级上下文与原子示例；缺失 summary 字段拒绝与同 `alpha3` 盲审匹配；非 JSON 首轮输出经反馈修复通过；相同失败第 2 轮提前 `repeated_failure`、不同失败第 3 轮封顶阻断；预审完整申报捷径让槽后携反馈完成、非可纠正缺陷首轮定格；盲审提取失误触发有界返修。
+  - `test_p2_acceptance.py`：模拟 Windows 三类语义错误（裸标量、`"2 UNITS"` 误作净重、MSO 格误作数量）经回灌一次修复完成交付；`test_p2_real_docker_unfamiliar_machine_repairs_extraction_slip` 在真实离线 Docker 容器内读取陌生整机工作簿与邮件、注入错误并经反馈修复，最终双工作簿发布且交付清单摘要核验通过；植入错误负例全部阻断且零产物。
+- Core 合成模板写表：**3 通过**。
+
+### Windows 实机待验与阻塞
+
+- **真实 DeepSeek 复测（待 Windows 执行）**：本 macOS 工作节点无授权 `DEEPSEEK_API_KEY`，且未安装 `claude-agent-sdk==0.2.195`，按约束未发起真实模型调用。请在已注入专用密钥的 Windows 11 环境按 `Windows端验收.md` 第 4 节重跑 `parts_unfamiliar_layout`、`machine_unfamiliar_layout` 及 A1–A3、A9，确认首轮语义错误能在 ≤2 次返修内自愈、真实缺件仍零产物定格。
+- **Windows 环境权限缺口（环境性）**：未开启开发者模式时测试侧 `Path.symlink_to` 触发 `WinError 1314`（11 项环境失败，HEAD 既有），与本次改动无关；真实 Docker 集成测试不受影响。
+
+### 修复后的真实模型复验
+
+macOS 使用固定 SDK、DeepSeek 和断网 Docker，对两张陌生版式合成票执行生成、独立盲审、比对和出表回读。配件通过并生成 1 份工作簿，3 次 SDK 启动、13 次响应，峰值估算 USD 0.018082。整机最终版本通过并生成 2 份工作簿，3 次启动、14 次响应，峰值估算 USD 0.036843。两张票的成功运行均没有返修。整机此前也通过过一次含返修的运行。保留 Windows 实机复验及真实模型错页负例待验。
