@@ -174,7 +174,17 @@ try {
             } catch {
                 $Beat = $null
             }
-            if ($Beat -and $Beat.state -eq "running" -and $Beat.runtime -eq "agent_v2" -and $Beat.pid -eq $DaemonProcess.Id) {
+            $BeatPid = 0
+            if ($Beat -and $Beat.pid) { $BeatPid = [int]$Beat.pid }
+            $OwnsBeat = $false
+            $ProbePid = $BeatPid
+            for ($Hop = 0; $Hop -lt 5 -and $ProbePid -gt 0; $Hop++) {
+                if ($ProbePid -eq $DaemonProcess.Id) { $OwnsBeat = $true; break }
+                $Parent = Get-CimInstance Win32_Process -Filter "ProcessId = $ProbePid" -ErrorAction SilentlyContinue
+                if (-not $Parent -or $Parent.ParentProcessId -eq $ProbePid) { break }
+                $ProbePid = [int]$Parent.ParentProcessId
+            }
+            if ($OwnsBeat -and $Beat.state -eq "running" -and $Beat.runtime -eq "agent_v2") {
                 $DaemonReady = $true
                 break
             }

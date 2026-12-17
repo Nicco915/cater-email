@@ -105,6 +105,8 @@ Return ONLY a single JSON object (no markdown fences) with:
   "business_type": {business_type!r},
   "invoice_no": {{"value": ..., "evidence": [...]}},
   "destination": {{"value": "<3-letter ISO alpha3>", "name": ..., "evidence": [...]}},
+Every summary, item and machine field (except source_row and summary.machine_count)
+MUST be an envelope object {{"value": ..., "evidence": [...]}}, never a bare scalar.
 Every field envelope has "value" and a non-empty "evidence" list of atoms:
   workbook: {{"kind": "workbook", "file_id": ..., "sheet": ..., "cell": "B1",
               "raw": <cell value>, "operation": "exact"}}
@@ -126,18 +128,18 @@ _P2_CONTRACT_PARTS = _P2_CONTRACT_COMMON + """For parts additionally provide:
   "gross_weight": envelope, "packages": envelope,
   "coverage": {{"file_id": ..., "sheet": ..., "first_row": ..., "last_row": ...,
                 "key_column": "<column letter>", "excluded_rows": [{{"row": ..., "reason": ...}}]}},
-  "items": [{{"source_row": ..., "part_code": ..., "qty": ..., "unit_price": ...,
-              "line_amount": ..., "net_weight": ..., "coo": ..., "hs_code": ...,
-              "product_name": ..., "spec": ...}}],
+  "items": [{{"source_row": <int>, "part_code": envelope, "qty": envelope, "unit_price": envelope,
+              "line_amount": envelope, "net_weight": envelope, "coo": envelope, "hs_code": envelope,
+              "product_name": envelope, "spec": envelope}}],
   "summary": {{"source_invoice_total": envelope, "declared_total": envelope,
                "total_qty": envelope, "total_net_weight": envelope, "rule_id": ...}}
 """
 
 _P2_CONTRACT_MACHINE = _P2_CONTRACT_COMMON + """For machine additionally provide:
-  "machines": [{{"mso": ..., "model": ..., "serial_number": ..., "pin": ...,
-                 "engine": ..., "dealer_code": ..., "dealer_order": ..., "order": ...,
-                 "total_sales_price": ..., "net_weight": ..., "hs_code": ...,
-                 "product_name": ..., "declaration": ...}}],
+  "machines": [{{"mso": envelope, "model": envelope, "serial_number": envelope, "pin": envelope,
+                 "engine": envelope, "dealer_code": envelope, "dealer_order": envelope, "order": envelope,
+                 "total_sales_price": envelope, "net_weight": envelope, "hs_code": envelope,
+                 "product_name": envelope, "declaration": envelope}}],
   "weight_groups": [{{"msos": [envelope, ...], "qty": envelope,
                       "net_weight": envelope, "gross_weight": envelope}}],
   "summary": {{"machine_count": <int>, "total_sales_price": envelope,
