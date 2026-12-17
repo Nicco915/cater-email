@@ -1,6 +1,6 @@
 # P3 本地合成验收
 
-基线为 P2 `578c598`。Claude Code 完成串行队列、问答日志及工作流续跑，Grok 完成渠道适配、守护、回退及 Windows 入口。集成接手后补齐守护入口、发送开关、飞书结果不明停发、预审让位、补件重启恢复、旧审核会话失效及合成联调。Antigravity 因服务端网络故障停止。本轮使用合成数据、脚本化 SDK 和模拟邮件及飞书。Windows 合并验收待执行。
+基线为 P2 `578c598`。Claude Code 完成串行队列、问答日志及工作流续跑，Grok 完成渠道适配、守护、回退及 Windows 入口。集成接手后补齐守护入口、发送开关、飞书结果不明停发、预审让位、补件重启恢复、旧审核会话失效及合成联调。Antigravity 因服务端网络故障停止。本轮使用合成数据、脚本化 SDK 和模拟邮件及飞书。Windows 合并验收已于 2026-12-16 执行，结果见下节。
 
 ## 本地验收证据
 
@@ -24,8 +24,11 @@ V2 全套 248 项通过、1 项跳过，耗时 137.36 秒。真实 Docker 沙箱
 
 ## Windows 合并验收与缺证
 
-1. **P0 异常封顶**。按 [P0 Windows 验收](11-p0-windows-acceptance.md) 复测 W1–W3，并在新合成根将 `extract --launch-limit 1`、`resume --answer COD`、`blind` 分进程执行。核对启动前预扣、跨进程及角色共用封顶、两次待答重扫零新增 SDK 调用和状态中的 `launch_cap`。再用默认 8 次验证正常流程。旧 Windows 证据验证过 SDK 联通、隔离、续跑和响应、费用门控。新增启动封顶尚待 Windows 复验。单轮逐 HTTP 硬上限和实际费用硬上限仍缺证。
-2. **P1 实际 DeepSeek**。用固定 SDK、CLI、端点和模型，运行 `python -m cater.agent_v2.workflow <合成根> <合成票号> --init-synthetic`。留存工作流状态、生成与审核独立会话、冻结取证、候选只读比较和工作簿回读。按 [P1 报告](14-p1-report.md) 同样保存错页拒绝与零产物的实际模型证据。
-3. **P2 实际 DeepSeek**。在独立的合成目录调用 `synthetic_p2.create_all_p2_fixtures`。把各票返回的 `manifest`、`business_type`、`references`、`confirmations` 传给 `workflow.run_ticket`，使用默认 SDK 运行器。先跑陌生配件、陌生整机，再按 [P2 报告](16-p2-report.md) 重跑 A1–A3、A9。负例以报告中的注入方式保持待检错误命中，记录规则阻断和独立审核结果。留存出表回读、两次返修上限、用量及候选隔离证据。P1、P2 的实际模型证据均待补。
-4. **P3 Windows**。在专用克隆复制示例 TOML 后，使用 `start-v2-trial.bat` 启动隔离目录和环回看板。先用默认离线配置核对启动、心跳、端口及重复启动拒绝，再运行 P3 模拟渠道专项。执行停止、对账、移交演练，保留两次启动、进程列表、看板、游标、回执和归档记录。依赖版本、Windows 容器、文件占用及一键重启证据均待补。[切换与回退步骤](09-production-cutover.md)
-5. **A10 新订单**。仅在试单前检查及回退演练通过后，由操作员交付已授权的新订单并确认本人目标。核对实际收到的附件、原件事实、审核冻结与比较记录、业务问答、回执和归档。记录脱敏票号、SHA、首问延迟、待答调用数、审核级别、返修次数、总耗时、用量与费用。A10 待验。
+2026-12-16 在独立工作树 `D:\project\cater-v2-acceptance`（`origin/Nicco915/cater-v2-p3`，基线 `838c9e4`，修复提交 `bf2f1a7`）执行，未触碰主工作区与 Lite 生产守护。环境为 Windows 11 Pro、Python 3.13.0、Docker Desktop 28.5.1（WSL2 Linux）、LibreOffice Calc、固定镜像 `cater-agent-v2:p0`、SDK 0.2.195 / CLI 2.1.348、`deepseek-flash`。脱敏证据保存在本机 `runtime/windows-acceptance/agent-v2-p3/` 及 `%TEMP%\cater-v2-acceptance-cc23ae74`。
+
+1. **合成回归（通过，含环境权限缺口）**：`tests/agent_v2` 为 237 通过、11 失败、1 跳过；11 项失败均为测试侧 `Path.symlink_to` 在未开启 Windows 开发者模式下触发 `WinError 1314`，真实 Docker 集成测试全部通过。P2 验收 8 通过，P3 专项 43 通过，Core 合成模板写表 3 通过。独立克隆缺少未入库本地业务夹具，`tests/core tests/lite tests/golden` 不作为本次基准。
+2. **P0 异常封顶（通过）**：`extract --launch-limit 1` 后 `sdk_launches=1`；两次跨进程 `resume` 均返回 `waiting` 且不扣减；`resume --answer COD` 与 `blind` 均被 `launch_cap` 阻断且计数不变。默认 8 次下 A 票正常流程共用 4 次启动，B 票独立计数；审核复用同一会话并拒绝 USD 56.90，COD 恢复原生成会话；`response_budget` 与 `cost_budget` 门控通过。单轮逐 HTTP 硬上限与实际费用硬上限仍缺证。
+3. **P1 实际 DeepSeek（通过）**：`parts-live` 21.26 秒完成，3 次启动、11 次响应，估算约 USD 0.006456，L1 审核 `pass`。openpyxl 与 LibreOffice Calc 重开台账核对前导零料号、数量、金额、HS 均正确。错页拒绝的真实模型负例待补。
+4. **P2 实际 DeepSeek（未通过）**：陌生配件与陌生整机两票首轮均因提示词示例未标明明细/整机字段的 envelope 包装而触发 `INVALID_FIELD_ENVELOPE`（`bf2f1a7` 已修正提示词）。复测整机票暴露模型语义提取错误，以 `validation_failed` 阻断且零产物；首轮生成校验失败目前直接定格，不自动回灌返修，真实模型 A1–A3、A9 仍待通过。
+5. **P3 Windows 启停与回退（通过，含一处脚本修复）**：修复 `start-v2-trial.ps1` 未兼容 venv 转发启动器子进程 PID 的问题（`bf2f1a7`）后，一键启动 11.05 秒完成守护心跳与 `127.0.0.1:8781` 看板（HTTP 200），重复启动拒绝，试验后 V2 进程全部清理。离线配置（`sdk_enabled/mail_enabled/feishu_enabled=false`）下 `stop_and_reconcile` 与五桶回退演练通过：已交付、结果不明、在途不可映射票拒绝移交，消费者持锁拒绝移交，仅 `local-fresh` 与 `local-waiting` 移交并保留游标。
+6. **A4 与 A10（保留阻塞/待验）**：A4 的“长 SDK 步骤期间独立收集和持久化新来件、答复”尚未实现，缺证保留阻塞；真实飞书群历史权限与错收件/断网实机演练未展开。A10 新订单未经操作员授权，保留待验。

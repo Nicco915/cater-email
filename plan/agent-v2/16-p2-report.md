@@ -34,6 +34,6 @@ PYTHONPATH=src python3 -m pytest -q tests/agent_v2
 
 ## 剩余缺口（待实机/真实模型或 P3 阶段补齐）
 
-- **真实 DeepSeek 模型与固定 SDK 实测**：本环境未安装 `claude-agent-sdk==0.2.195`（1 项既有探针跳过）且未提供 `DEEPSEEK_API_KEY`，当前 P2 端到端由脚本化异步 `runner` 驱动真实沙箱/核验/写表/回读栈；真实模型下 A1–A3、A9 与 Windows 复验待凭据与目标机就绪后补跑。
+- **真实 DeepSeek 模型与固定 SDK 实测**：2026-12-16 已在 Windows 11 Pro（Python 3.13.0、Docker Desktop 28.5.1、SDK 0.2.195 / CLI 2.1.348）用真实 DeepSeek 运行 `parts_unfamiliar_layout` 与 `machine_unfamiliar_layout`，**尚未通过**。首轮两票因 `_P2_CONTRACT_PARTS` / `_P2_CONTRACT_MACHINE` 示例将明细与整机字段写为裸 `...`，模型按示例输出裸标量，触发全字段 `INVALID_FIELD_ENVELOPE` 阻断且零产物；提交 `bf2f1a7` 已澄清提示词契约。复测中整机票暴露模型语义提取错误（表头误作字段证据值、`2 UNITS` 误作净重、重量组数量引用 MSO 单元格），仍以 `validation_failed` 阻断且零产物。当前工作流对首轮生成校验失败直接定格，不会将 `validation_issues` 自动回灌模型返修，需完善契约/返修机制后重跑真实模型 A1–A3、A9。
 - **Core / Lite / Golden 真实夹具回归**：本隔离工作树不含未跟踪的本地真实业务原件（`tests/core/fixtures/machine_mail.html` 等），按约束不补入真实文件；本分支未改动 `src/cater/core/`、`src/cater/lite/`、`src/cater/app/`。
 - **P3 渠道与队列**：本地/邮件/飞书串行队列、待答唤醒恢复、看板与实单试运行留待 P3。

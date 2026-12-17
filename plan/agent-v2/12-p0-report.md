@@ -68,4 +68,6 @@ Windows 五段合计约 USD 0.004303，缓存创建为 0。两次确认等待的
 
 P0 采用异常封顶。单票默认最多启动 SDK 8 次，启动前扣减，生成、审核、恢复与重启共用额度。待答重扫不扣减。单轮沿用 SDK 轮次及超时控制，停票原因记录在票级状态。
 
-响应次数与估算费用继续记录，并用于下一轮的启动检查。逐 HTTP 请求数和单轮费用硬上限列为后续加固。上文 Windows 实测为本次改造前的记录，新增异常封顶仍待 Windows 复验。
+响应次数与估算费用继续记录，并用于下一轮的启动检查。逐 HTTP 请求数和单轮费用硬上限列为后续加固。
+
+上述异常封顶已于 2026-12-16 在 Windows 11 Pro（Python 3.13.0、Docker Desktop 28.5.1，分支 `Nicco915/cater-v2-p3`，提交 `838c9e4`/`bf2f1a7`）复验通过：`extract --launch-limit 1` 后 `sdk_launches=1`，两次独立进程 `resume` 均返回 `waiting` 且不扣减，随后 `resume --answer COD` 与 `blind` 均被 `launch_cap` 阻断且启动数保持 1；默认 8 次下正常四步（生成、B 票、盲审、比对、COD 恢复）在 A 票共用 4 次启动，审核会话复用并拒绝 USD 56.90；`response_budget` 与 `cost_budget` 轮间门控复测通过。单轮内部 HTTP 重试计数与实际费用硬上限仍缺证。
