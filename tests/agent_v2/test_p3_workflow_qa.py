@@ -216,6 +216,30 @@ def test_prescan_early_question_yield_and_zero_sdk_reentry(p2_harness, tmp_path)
     assert completed["usage"]["sdk_launches"] == completed["sdk_launches"]
 
 
+def test_generator_wait_resume_with_newly_supplied_confirmation(p2_harness, tmp_path):
+    """Initial generation has no confirmation; the reply supplies it for the first time."""
+    bundle = register(p2_harness, synthetic_p2.build_parts_normal(tmp_path))
+    root = tmp_path / "run_new_conf"
+    decl = bundle["expected_declaration"]
+    runner = ScriptedRunner([
+        {"action": "ask_business", "question": "What is the destination alpha3?",
+         "fields": ["destination"], "reason": "destination missing"},
+        decl, decl, pass_verdict(bundle),
+    ])
+    parked = run_p2(root, bundle, runner, confirmations={})
+    assert parked["status"] == "waiting_business"
+    assert parked["waiting"]["fields"] == ["destination"]
+
+    resumed = run_p2(
+        root, bundle, runner, confirmations={},
+        resume_answer={"answer": "ARE 阿联酋"},
+        resume_confirmations=bundle["confirmations"],
+    )
+    assert resumed["status"] == "complete"
+    assert resumed["sdk_launches"] == 4
+    assert "verified_confirmations" in runner.calls[1]["prompt"]
+
+
 def test_reviewer_wait_targeted_compare_vs_fact_change_regeneration(p2_harness, tmp_path):
     bundle = register(p2_harness, synthetic_p2.build_parts_normal(tmp_path))
     decl = bundle["expected_declaration"]

@@ -1407,6 +1407,9 @@ def _run_p2_ticket(
                 changes_facts=changes_facts,
             )
             _write_json(state_file, state)
+            # Refresh local confirmations so validator and prompt context see
+            # answers supplied for the first time on this resume.
+            confs = _merge_confirmations(state.get("confirmations"), confs, manifest_digest=m_digest)
         elif state["stage"] in ("blocked", "waiting_business"):
             return _status(state)
         if state["pending"] is not None:

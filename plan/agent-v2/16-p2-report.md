@@ -95,4 +95,10 @@ macOS 使用固定 SDK、DeepSeek 和断网 Docker，对两张陌生版式合成
 - **宿主坐标比对兜底（通过）**：在真实 SDK 返回层注入确定性故障，强制生成端提交 `Quote_Old_Visible` 结果、同时强制比对阶段误报 `pass`（`wrong-sheet-host-pass-v5`），宿主 `compare_declaration_blind_review` 仍以 `comparison_mismatch` 阻断，逐项列出发票号、金额、覆盖页及明细行坐标差异（`Quote_Old_Visible!B1` vs `Invoice!B1`），**零产物**。
 - **两次返修硬上限（通过，真实模型触发）**：强制生成端在返修后仍提交旧可见页（`wrong-sheet-host-pass-v2`），真实 DeepSeek 审核员在 `reviewer_r0`、`reviewer_r1`、`reviewer_r2` 三个全新独立会话中连续三轮准确识别错页、错发票号（60 vs 34）并要求返修。工作流在第 2 次返修耗尽后返回 `blocked: max_repairs_exceeded`（`repair_count=2`，共 9 次 SDK 启动），拒绝开启第 3 次返修，**零产物**，估算约 USD 0.042541。
 
-证据保存在本机 `%TEMP%\cater-v2-fix-3552674e\negative\`（`adversarial.log`、`adversarial-v2.log`、`adversarial-v6.log` 及各票 `workflow.json`）。缺件自愈场景仍待补测。
+证据保存在本机 `%TEMP%\cater-v2-fix-3552674e\negative\`（`adversarial.log`、`adversarial-v2.log`、`adversarial-v6.log` 及各票 `workflow.json`）。
+
+### Windows 真实模型业务问答与缺件自愈（2026-12-17）
+
+- **缺目的国提问与恢复（通过，含一处工作流修复）**：不提供目的国确认时，真实 DeepSeek 返回 `ask_business`（`waiting_business`，1 次启动，明确指出原产国 CHN/USA 不能作为目的国）；待答复重扫返回 `waiting_business` 且启动数保持 1。首次测试发现 `_apply_business_resume` 合并新确认后未刷新局部变量 `confs`，导致恢复生成误报 `CONFIRMATION_NOT_FOUND`；已修复为恢复后重新合并确认并新增回归测试 `test_generator_wait_resume_with_newly_supplied_confirmation`。修复后答复 `COD 刚果（金）` 恢复原生成会话并完成出表（共 4 次启动，约 USD 0.014488），台账目的国回读为 `COD`。
+- **歧义目的国“刚果”澄清（通过）**：工作簿 `Ship to` 印有“刚果”且无确认时，模型未猜测国别，主动提问区分刚果（布，COG）与刚果（金，COD）；答复 `COD 刚果（金）` 后经有界自愈完成出表（共 6 次启动），台账目的国回读为 `COD`。
+- 本轮 V2 全量回归为 **269 通过、10 跳过、0 失败**。证据保存在本机 `%TEMP%\cater-v2-fix-3552674e\qa\`。真实飞书群内的问答收发联调及 A10 实单仍待授权渠道执行。
