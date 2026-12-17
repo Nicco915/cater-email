@@ -60,3 +60,4 @@ Windows 复验需重跑 P3 专项和 V2 全套。已将符号链接用例接入�
 - **P0 启动封顶复测**：`--launch-limit 1` 下待答重扫返回 `waiting`，`resume --answer COD` 与 `blind` 均被 `launch_cap` 阻断。
 - **P2 真实 DeepSeek**：陌生配件与陌生整机两票均 `complete`（各 3 次启动、0 次返修），生成 1 份配件表与 2 份整机表，openpyxl 与 LibreOffice 重开核对通过（详见 [P2 报告](16-p2-report.md)）。
 - **一键启停**：`start-v2-trial.bat` 正常拉起守护与 `127.0.0.1:8781` 看板，重复启动拒绝，验证后 V2 进程已全部停止。A10 实单仍待操作员授权。
+- **真实模型错页负例与两次返修上限（2026-12-17，`25fe330`）**：通过。无干预时模型在旧可见页置前/置后两种排列下均正确选中现行 `Invoice` 页；宿主注入错页候选且比对误报 `pass` 时以 `comparison_mismatch` 阻断（零产物）；生成端连续错页时，真实审核员跨 3 个独立会话连续要求返修，第 2 次返修后以 `max_repairs_exceeded` 封顶（9 次启动，零产物）。详见 [P2 报告](16-p2-report.md)。

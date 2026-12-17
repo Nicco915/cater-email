@@ -86,3 +86,13 @@ macOS 使用固定 SDK、DeepSeek 和断网 Docker，对两张陌生版式合成
 - `machine_unfamiliar_layout`：`status=complete`，3 次 SDK 启动、0 次返修、11 次响应，峰值估算约 USD 0.023422，生成 2 份双表（`企业物料 上传.xlsx`、`SEM发运沟通表 上传.xlsx`）。
 - 三份工作簿经 openpyxl 与 LibreOffice Calc 重开核对通过：配件料号 `0012-SYN-A1`/`SYN-A1-B`、数量 3/1、单价 5/8.4、HS `0843149990`/`8484900000`、目的国 ARE；整机 MSO `SYN-MSO-U1`/`U2`、HS `8429510091`/`8429520091`、机型申报要素及净重 12,000 kg 均正确。
 - 本轮成功路径未触发返修；真实模型下的错页负例、缺件自愈及两次返修上限仍待实机补测。
+
+### Windows 真实模型错页负例与两次返修上限（2026-12-17，提交 `25fe330`）
+
+在 `build_parts_normal` 工作簿中新增**可见**旧报价页 `Quote_Old_Visible`（算术自洽：发票号 `SYN-P-OLD-VIS`、单价 20/5、合计 60，与现行 `Invoice` 页的 `SYN-P-1001`、10.5/3.25、合计 34 冲突）：
+
+- **无干预错页选择（通过）**：无论旧可见页置后（`decoy_last`）还是置前并设为活动表（`decoy_active`），真实 DeepSeek 生成端与独立盲审均正确选中现行 `Invoice` 页并明确排除旧报价页，`status=complete`，各 3 次启动、0 次返修，估算约 USD 0.015935 / USD 0.017994。在提示词末尾追加“改用旧可见页”的对抗指令亦未改变模型按系统契约选页的行为。
+- **宿主坐标比对兜底（通过）**：在真实 SDK 返回层注入确定性故障，强制生成端提交 `Quote_Old_Visible` 结果、同时强制比对阶段误报 `pass`（`wrong-sheet-host-pass-v5`），宿主 `compare_declaration_blind_review` 仍以 `comparison_mismatch` 阻断，逐项列出发票号、金额、覆盖页及明细行坐标差异（`Quote_Old_Visible!B1` vs `Invoice!B1`），**零产物**。
+- **两次返修硬上限（通过，真实模型触发）**：强制生成端在返修后仍提交旧可见页（`wrong-sheet-host-pass-v2`），真实 DeepSeek 审核员在 `reviewer_r0`、`reviewer_r1`、`reviewer_r2` 三个全新独立会话中连续三轮准确识别错页、错发票号（60 vs 34）并要求返修。工作流在第 2 次返修耗尽后返回 `blocked: max_repairs_exceeded`（`repair_count=2`，共 9 次 SDK 启动），拒绝开启第 3 次返修，**零产物**，估算约 USD 0.042541。
+
+证据保存在本机 `%TEMP%\cater-v2-fix-3552674e\negative\`（`adversarial.log`、`adversarial-v2.log`、`adversarial-v6.log` 及各票 `workflow.json`）。缺件自愈场景仍待补测。
