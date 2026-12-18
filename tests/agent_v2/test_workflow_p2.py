@@ -322,6 +322,33 @@ def test_validate_declaration_package_parts_machine_and_order_independence(tmp_p
     assert compare_declaration_blind_review(mv, reordered)["matched"] is True
 
 
+def test_blind_comparison_allows_supplementary_corroborating_cells(tmp_path):
+    bundle = synthetic_p2.build_parts_normal(tmp_path)
+    wb_path = Path(bundle["files"]["workbook"])
+    wb = openpyxl.load_workbook(wb_path)
+    wb["Packing List"]["G10"] = "SYN-P-1001"
+    wb.save(wb_path)
+    wb.close()
+    manifest = copy.deepcopy(bundle["manifest"])
+    manifest[0]["sha256"] = workflow._sha256(wb_path)
+    decl = bundle["expected_declaration"]
+    verified = validate_declaration_package(
+        decl, manifest, references=bundle["references"], confirmations=bundle["confirmations"])
+
+    corroborated = copy.deepcopy(decl)
+    corroborated["invoice_no"]["evidence"].append({
+        "kind": "workbook", "file_id": "f1", "sheet": "Packing List",
+        "cell": "G10", "raw": "SYN-P-1001", "operation": "exact",
+    })
+    assert compare_declaration_blind_review(verified, corroborated)["matched"] is True
+
+    # Substituting an unrelated cell with no shared coordinate still blocks.
+    substituted = copy.deepcopy(corroborated)
+    substituted["invoice_no"]["evidence"] = [substituted["invoice_no"]["evidence"][-1]]
+    with pytest.raises(ValueError, match="invoice_no"):
+        compare_declaration_blind_review(verified, substituted)
+
+
 def test_care_kit_boundaries_and_non_leak(tmp_path):
     five = synthetic_p2.build_parts_care_kit_boundary(tmp_path, residual_cents=5)
     ok = validate_declaration_package(

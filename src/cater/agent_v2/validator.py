@@ -590,8 +590,28 @@ def _nested(decl: Mapping[str, Any], path: str) -> Any:
     return current
 
 
+_SIGNATURE_EPSILON = Decimal("1e-9")
+
+
 def _compare_field(diffs: list[str], label: str, left: Any, right: Any) -> None:
-    if left != right:
+    if not (isinstance(left, tuple) and isinstance(right, tuple)
+            and len(left) == 2 and len(right) == 2):
+        if left != right:
+            diffs.append(f"{label}: generator={_sig_text(left)} vs blind={_sig_text(right)}")
+        return
+    left_val, left_atoms = left
+    right_val, right_atoms = right
+    if isinstance(left_val, Decimal) and isinstance(right_val, Decimal):
+        values_match = abs(left_val - right_val) <= _SIGNATURE_EPSILON
+    else:
+        values_match = left_val == right_val
+    # Extra corroborating atoms for the same fact are allowed, but both sides
+    # must share at least one primary source coordinate. Wrong-sheet/row/cell
+    # selections have an empty intersection and remain blocked.
+    coords_match = (not left_atoms and not right_atoms) or bool(
+        set(left_atoms) & set(right_atoms)
+    )
+    if not (values_match and coords_match):
         diffs.append(f"{label}: generator={_sig_text(left)} vs blind={_sig_text(right)}")
 
 
