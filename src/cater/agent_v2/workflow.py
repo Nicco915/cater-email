@@ -160,7 +160,13 @@ Extraction rules for unfamiliar layouts:
 3. If a required business fact is missing or ambiguous across sources (e.g.
    "刚果" without a verified confirmation), return ONLY
    {{"action": "ask_business", "question": "...", "fields": ["destination"], "reason": "..."}}
-   instead of guessing. Do not wrap JSON in markdown fences.
+   instead of guessing. The "question" text MUST be in Simplified Chinese for
+   business operators. Do not wrap JSON in markdown fences.
+4. When multiple unlabeled columns hold long text for the same field (e.g.
+   declaration elements in O vs auxiliary attributes in P, where only the
+   first row has P populated), check non-empty coverage across ALL item rows
+   in Python and use the column populated on every item row. Never pick a
+   column from just the first item row.
 """
 
 _P2_CONTRACT_PARTS = _P2_CONTRACT_COMMON + """For parts additionally provide:
@@ -271,23 +277,24 @@ Return ONLY JSON:
   "repair_instructions": "<required if verdict == repair>"}}"""
 
 _P3_PRESCAN_NOTE = """
-Prescan protocol (CATER P3): before generating, check whether any required
-business fact is missing, ambiguous (e.g. an ambiguous country name such as
-"刚果" without an ISO alpha-3 code), or conflicting across sources.
-- If business clarification is required, return ONLY:
+Prescan protocol (CATER P3): keep prescan lightweight (at most 1-3 tool calls).
+First check business_confirmations in the Ticket context against required
+business facts (especially destination).
+- If a required confirmation is missing or ambiguous (e.g. an ambiguous country
+  name such as "刚果" without an ISO alpha-3 code), do NOT extract the full
+  workbook rows or assemble the declaration JSON. Return ONLY within 1-2 tool
+  turns:
   {"action": "ask_business", "question": "<merged concise question>",
    "fields": ["destination", ...], "reason": "<why business input is needed>"}
   The "question" text MUST be written in Simplified Chinese for business
   operators (never English). For a single destination question, you may add
   "destination_candidate" containing a country name or ISO alpha-3 code for
   the operator to confirm.
-- If the sources are readable and no business question blocks prescan, return
-  ONLY {"action": "ready_to_generate", "summary": "<brief prescan findings>"}
-  to yield the queue slot before the full generation pass.
-- If you can already extract the complete valid declaration JSON, you may
-  return it directly. If that shortcut has correctable envelope or cell
-  errors, the host records the validator findings and yields to the full
-  generation pass with that feedback rather than starting blind review.
+- If all required business facts are already confirmed, return ONLY
+  {"action": "ready_to_generate", "summary": "<brief prescan findings>"}
+  within 1-3 tool turns to yield the queue slot before the full generation
+  pass. Leave full row-by-row extraction and JSON assembly to the formal
+  generation pass; never spend many turns building the full declaration here.
 When resuming after a business reply, a verified answer from the business is
 included below and in the host confirmations; use it as confirmation evidence
 instead of re-asking the same question."""

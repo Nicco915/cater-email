@@ -271,6 +271,22 @@ def test_p2_prompts_expose_ticket_context_and_unfamiliar_layout_rules(tmp_path: 
         assert '"SYN915F-ALIAS": "SYN915F"' in prompt
         assert "never a bare scalar" in prompt
         assert "extract_text" in prompt
+        assert "non-empty coverage across ALL item rows" in prompt
+        assert "Simplified Chinese" in prompt
+
+    # Prescan prompt must stay lightweight and check confirmations first.
+    prescan_runner = _ScriptedRunner(
+        generates=[{"action": "ready_to_generate", "summary": "ready"}],
+        blinds=[], compares=[],
+    )
+    workflow.run_ticket(
+        tmp_path / "run_prescan", bundle["ticket_id"], runner=prescan_runner,
+        manifest=bundle["manifest"], business_type="machine",
+        references=bundle["references"], confirmations=bundle["confirmations"],
+        stop_after_prescan=True,
+    )
+    assert "keep prescan lightweight" in prescan_runner.calls[0]["prompt"]
+    assert "never spend many turns building the full declaration" in prescan_runner.calls[0]["prompt"]
 
 
 # ---------------------------------------------------------------------------
