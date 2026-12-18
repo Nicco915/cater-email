@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from cater.core.references import CountryIndex
+from cater.lite.destination import derive_destination
 from cater.lite.feishu import (
     _journal_paths,
     _locate_question_message,
@@ -259,6 +260,63 @@ def _resolve_destination(text: str, countries: CountryIndex) -> str | None:
     if prefix:
         return countries.resolve(prefix.group(1))
     return None
+
+
+def extract_intake_confirmation(
+    ticket_dir: str | Path,
+    *,
+    current_input_revision: Any,
+    current_manifest_digest: str,
+) -> dict[str, dict[str, Any]]:
+    """Build a verified confirmation from an explicit intake destination label.
+
+    Only strong ``目的国：...`` / ``Destination: ...`` labels in the Feishu
+    command note (``intake-note.txt``) or mail body count. Printed ports/routes
+    inside workbooks are never consulted; missing/ambiguous notes yield no
+    confirmation so the generator must ask the business.
+    """
+    ticket_dir = Path(ticket_dir)
+    note_path = ticket_dir / "intake-note.txt"
+    subject, body = "", ""
+    message_id = f"intake:{ticket_dir.name}"
+    if note_path.is_file():
+        body = note_path.read_text(encoding="utf-8", errors="replace").strip()
+    group_dir = ticket_dir.parent.parent if ticket_dir.parent.name == "subtasks" else None
+    if not body and group_dir is not None and (group_dir / "group.json").is_file():
+        body_path = group_dir / "body.html"
+        if body_path.is_file():
+            body = body_path.read_text(encoding="utf-8", errors="replace")
+        eml_path = group_dir / "original.eml"
+        if eml_path.is_file():
+            from email import policy as email_policy
+            from email.parser import BytesParser
+
+            source = BytesParser(policy=email_policy.default).parsebytes(eml_path.read_bytes())
+            subject = str(source.get("Subject") or "")
+            message_id = str(source.get("Message-ID") or message_id).strip()
+    if not body.strip():
+        return {}
+    derived = derive_destination(subject, body)
+    if not derived or "alpha3" not in derived or derived.get("confirmation_needed"):
+        return {}
+    mention = next(
+        (str(item.get("text") or "") for item in derived.get("evidence", [])
+         if item.get("rule") in {"label_zh", "label_en"} and item.get("source") != "subject"),
+        "",
+    )
+    record = {
+        "question_id": "INTAKE-DEST",
+        "ticket_id": ticket_dir.name,
+        "input_revision": current_input_revision,
+        "message_id": message_id,
+        "field": "destination",
+        "raw": mention or body.strip()[:80],
+        "resolved_value": derived["alpha3"],
+        "resolved_name": derived["name"],
+        "status": "valid",
+        "evidence_digest": None,
+    }
+    return {"INTAKE-DEST": record}
 
 
 def extract_confirmations(

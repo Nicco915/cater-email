@@ -575,3 +575,33 @@ def test_invalidate_ticket_revision_and_delivered_refusal(p2_harness, tmp_path):
         workflow.invalidate_ticket_revision(
             root, bundle["ticket_id"], bundle["manifest"], reason="late_correction",
         )
+
+
+def test_intake_note_destination_extracted_only_with_explicit_label(tmp_path):
+    ticket = tmp_path / "om_intake"
+    ticket.mkdir()
+    (ticket / "intake-note.txt").write_text("目的国:美国", encoding="utf-8")
+    confs = qa.extract_intake_confirmation(
+        ticket, current_input_revision=1, current_manifest_digest="d1")
+    assert confs["INTAKE-DEST"]["resolved_value"] == "USA"
+    assert confs["INTAKE-DEST"]["status"] == "valid"
+
+    (ticket / "intake-note.txt").write_text("请加急处理", encoding="utf-8")
+    assert qa.extract_intake_confirmation(
+        ticket, current_input_revision=1, current_manifest_digest="d1") == {}
+
+    (ticket / "intake-note.txt").write_text("目的国：刚果", encoding="utf-8")
+    assert qa.extract_intake_confirmation(
+        ticket, current_input_revision=1, current_manifest_digest="d1") == {}
+
+
+def test_total_mismatch_is_repairable_within_shared_cap(p2_harness, tmp_path):
+    bundle = register(p2_harness, synthetic_p2.build_parts_normal(tmp_path))
+    bad = copy.deepcopy(bundle["expected_declaration"])
+    bad["summary"]["declared_total"] = "999"
+    decl = bundle["expected_declaration"]
+    runner = ScriptedRunner([bad, decl, decl, pass_verdict(bundle)])
+    res = run_p2(tmp_path / "run_cap", bundle, runner)
+    assert res["status"] == "complete"
+    assert res["repair_count"] == 1
+    assert len(runner.calls) == 4

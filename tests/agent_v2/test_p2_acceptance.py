@@ -287,7 +287,7 @@ def test_a2_parts_and_machine_planted_errors_zero_output(tmp_path: Path) -> None
     for name in ("wrong_destination_ambiguous", "missing_row", "duplicate_row", "amount_tampered"):
         bundle = parts_cases[name]
         decl = bundle["expected_declaration"]
-        runner = _ScriptedRunner(generates=[decl], blinds=[], compares=[])
+        runner = _ScriptedRunner(generates=[decl] * 3, blinds=[], compares=[])
         res = workflow.run_ticket(
             run_root,
             bundle["ticket_id"],
@@ -298,7 +298,7 @@ def test_a2_parts_and_machine_planted_errors_zero_output(tmp_path: Path) -> None
             confirmations=bundle["confirmations"],
         )
         assert res["status"] == "blocked", f"{name}: {res}"
-        assert res["reason"] == "validation_failed"
+        assert res["reason"] in ("validation_failed", "repeated_failure"), f"{name}: {res}"
         assert _output_files(run_root, bundle["ticket_id"]) == []
 
     # Care Kit 0.06 USD must block with zero output.

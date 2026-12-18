@@ -598,14 +598,20 @@ class SerialScheduler:
         confirmations = dict(
             (self.confirmations or {}).get(ticket_id) or {}
         ) or None
+        intake_confs = qa.extract_intake_confirmation(
+            ticket_dir,
+            current_input_revision=manifest[0]["input_revision"],
+            current_manifest_digest=m_digest,
+        )
+        journal_confs, _journal_issues = qa.extract_confirmations(
+            ticket_dir,
+            current_input_revision=(state.get("waiting") or {}).get("input_revision", manifest[0]["input_revision"]) if state else manifest[0]["input_revision"],
+            current_manifest_digest=m_digest,
+        )
+        confirmations = {**(confirmations or {}), **intake_confs, **journal_confs} or None
         if state and state.get("stage") == "waiting_business":
             waiting = state.get("waiting") or {}
-            journal_confs, issues = qa.extract_confirmations(
-                ticket_dir,
-                current_input_revision=waiting.get("input_revision", 1),
-                current_manifest_digest=m_digest,
-            )
-            confirmations = {**(confirmations or {}), **journal_confs}
+            issues = _journal_issues
             resume_answer = _waiting_answer_payload(ticket_dir, state)
             if resume_answer is None:
                 return None

@@ -489,8 +489,19 @@ def _finite_decimal(value: Any) -> Optional[Decimal]:
     return None
 
 
+# IEEE-754 formula caches in real Excel workbooks carry noise such as
+# 31.200000000000003. Tolerate only sub-nanounit float error on plain numeric
+# fields; money/weight precision rules still reject cent-level differences and
+# leading-zero identifiers remain strict strings.
+_NUMERIC_EPSILON = Decimal("1e-9")
+
+
+def _decimals_close(da: Optional[Decimal], dc: Optional[Decimal]) -> bool:
+    return da is not None and dc is not None and abs(da - dc) <= _NUMERIC_EPSILON
+
+
 def _values_equal_exact(actual: Any, claimed: Any) -> bool:
-    """Exact numeric Decimal equality (no bool/NaN/Inf); trimmed string equality.
+    """Numeric equality within 1e-9 float tolerance; trimmed string equality.
 
     Leading-zero identifiers (``"007"``, ``"01012100"``) are never collapsed
     into numbers: a numeric cell or value cannot silently match a string with
@@ -504,19 +515,19 @@ def _values_equal_exact(actual: Any, claimed: Any) -> bool:
     c_num = isinstance(claimed, (int, float, Decimal))
     if a_num and c_num:
         da, dc = _finite_decimal(actual), _finite_decimal(claimed)
-        return da is not None and dc is not None and da == dc
+        return _decimals_close(da, dc)
     if isinstance(actual, str) and isinstance(claimed, str):
         return actual.strip() == claimed.strip()
     if a_num and isinstance(claimed, str):
         if _LEADING_ZERO_RE.match(claimed.strip()):
             return False
         da, dc = _finite_decimal(actual), _finite_decimal(claimed)
-        return da is not None and dc is not None and da == dc
+        return _decimals_close(da, dc)
     if isinstance(actual, str) and c_num:
         if _LEADING_ZERO_RE.match(actual.strip()):
             return False
         da, dc = _finite_decimal(actual), _finite_decimal(claimed)
-        return da is not None and dc is not None and da == dc
+        return _decimals_close(da, dc)
     return False
 
 
@@ -1087,6 +1098,26 @@ class _DeclarationValidator:
             self.add("UNKNOWN_COUNTRY", path,
                      f"目的国 {val!r} 无法唯一映射为有效 ISO 三位码",
                      actual=val)
+            return None
+        # Destination must come from a verified business confirmation (supplied
+        # at intake or answered in Feishu), never inferred from workbook/mail text.
+        atoms = env.get("evidence") if isinstance(env, Mapping) else None
+        confirmed = any(
+            isinstance(atom, Mapping)
+            and atom.get("kind") == "confirmation"
+            and isinstance(self.ctx.confirmations.get(str(atom.get("question_id"))), Mapping)
+            and self.ctx.confirmations[str(atom.get("question_id"))].get("status") == "valid"
+            and self.ctx.confirmations[str(atom.get("question_id"))].get("field") == "destination"
+            for atom in (atoms or ())
+        )
+        if not confirmed:
+            self.add(
+                "MISSING_EVIDENCE", path,
+                "目的国必须引用有效的业务确认记录（confirmation）；若尚无确认，"
+                "请返回 ask_business 询问业务，禁止直接采用原件文本或自行推断",
+                actual=val,
+            )
+            return None
         return code
 
     def run(self) -> ValidationReport:
@@ -1212,7 +1243,7 @@ class _DeclarationValidator:
                 claimed: Any = raw_env.get("value")
             else:
                 claimed = raw_env
-            if _finite_decimal(claimed) != computed:
+            if not _decimals_close(_finite_decimal(claimed), computed):
                 self.add("SUMMARY_TOTAL_MISMATCH", f"summary.{key}",
                          f"{key} 汇总 {claimed!r} 与明细合计 {computed} 不一致",
                          expected=str(computed), actual=str(claimed))
@@ -1236,7 +1267,7 @@ class _DeclarationValidator:
                          expected=f"abs(diff) <= {CARE_KIT_MAX_RESIDUAL}", actual=str(abs(residual)))
             else:
                 self.summary["care_kit_residual"] = str(residual)
-        elif residual != 0:
+        elif abs(residual) > _NUMERIC_EPSILON:
             self.add("TOTAL_MISMATCH", "summary.declared_total",
                      f"非 Care Kit 票申报合计 {declared_total} 与发票总额 {invoice_total} 不一致",
                      expected=str(invoice_total), actual=str(declared_total))

@@ -54,7 +54,7 @@ _REPAIRABLE_GENERATION_ISSUES = frozenset({
     "EVIDENCE_VALUE_MISMATCH", "EVIDENCE_RAW_MISMATCH", "CELL_EMPTY",
     "INVALID_CELL_COORDINATE", "MISSING_CROSS_SOURCE_EVIDENCE",
     "WEIGHT_GROUP_QTY_MISMATCH", "WEIGHT_RECOMPUTE_MISMATCH",
-    "SUMMARY_TOTAL_MISMATCH",
+    "SUMMARY_TOTAL_MISMATCH", "TOTAL_MISMATCH",
     "SCHEMA_INVALID", "INVALID_NUMBER", "INVALID_HS_CODE",
     "INVALID_COVERAGE", "MISSING_COVERAGE", "SHEET_NOT_FOUND",
     "COVERAGE_OUT_OF_RANGE", "CROSS_ROW_MISMATCH", "MISSING_SUMMARY",
@@ -119,7 +119,15 @@ Return ONLY a single JSON object (no markdown fences) with:
   "schema_version": 1, "ticket_id": {ticket_id!r}, "input_revision": <manifest input_revision>,
   "business_type": {business_type!r},
   "invoice_no": {{"value": ..., "evidence": [...]}},
-  "destination": {{"value": "<3-letter ISO alpha3>", "name": ..., "evidence": [...]}},
+  "destination": {{"value": "<3-letter ISO alpha3>", "name": ..., "evidence": [<confirmation atom>]}},
+Destination rule: "destination" MUST cite a valid confirmation atom listed in
+business_confirmations of the Ticket context (supplied at intake or answered
+by the business). Never cite workbook or mail_html text as destination evidence
+and never self-translate a printed port/country name. If no verified
+destination confirmation exists in the Ticket context, return ONLY
+{{"action": "ask_business", "question": "...", "fields": ["destination"], "reason": "..."}}
+(you may mention the port/country printed in the files as a candidate for the
+business to confirm).
 Every summary, item and machine field (except source_row, summary.rule_id and
 summary.machine_count) MUST be an envelope object {{"value": ..., "evidence": [...]}},
 never a bare scalar. Every field envelope has "value" and a non-empty "evidence"
@@ -269,8 +277,10 @@ business fact is missing, ambiguous (e.g. an ambiguous country name such as
 - If business clarification is required, return ONLY:
   {"action": "ask_business", "question": "<merged concise question>",
    "fields": ["destination", ...], "reason": "<why business input is needed>"}
-  For a single destination question, you may add "destination_candidate"
-  containing a country name or ISO alpha-3 code for the operator to confirm.
+  The "question" text MUST be written in Simplified Chinese for business
+  operators (never English). For a single destination question, you may add
+  "destination_candidate" containing a country name or ISO alpha-3 code for
+  the operator to confirm.
 - If the sources are readable and no business question blocks prescan, return
   ONLY {"action": "ready_to_generate", "summary": "<brief prescan findings>"}
   to yield the queue slot before the full generation pass.
@@ -461,8 +471,10 @@ def _record_validation_repair(
             "Reopen the cited source cells/tables with run_python and compare "
             "expected vs actual for every listed issue. Correct only your field "
             "envelopes, cell coordinates, units and derived calculations; never "
-            "invent facts or change source data. If a business fact is genuinely "
-            "missing or ambiguous, return an ask_business action instead."
+            "invent facts, alter unit prices or quantities to force totals, or "
+            "change source data. If a business fact is genuinely missing, "
+            "ambiguous, or the source invoice total genuinely disagrees with "
+            "the line sum, return an ask_business action instead."
         ),
     }
     state["validation_issues"] = list(issues)
@@ -1474,7 +1486,8 @@ def _run_p2_ticket(
                     prompt += (
                         '\nGenerate the declaration JSON now. If a business fact is missing or '
                         'ambiguous, return {"action":"ask_business","question":"...","fields":["..."],'
-                        '"reason":"..."}. Use any verified business replies below.'
+                        '"reason":"..."} (the "question" text MUST be in Simplified Chinese). '
+                        'Use any verified business replies below.'
                     )
                 prompt = _append_business_reply(prompt, state)
                 result, stopped = _run_sdk_step(
@@ -2013,6 +2026,7 @@ def invalidate_ticket_revision(
     reason: str,
     new_confirmations: Mapping[str, dict] | None = None,
     preserve_questions: bool = False,
+    limits: tuple[int, int] | None = None,
     ticket_dir: Path | None = None,
     hold_lock: bool = True,
 ) -> dict[str, Any]:
@@ -2109,6 +2123,10 @@ def invalidate_ticket_revision(
         )
         state["stage"] = "received"
         state["step"] = "generate"
+        if limits is not None:
+            if (len(limits) != 2 or any(type(v) is not int or v < 0 for v in limits)):
+                raise ValueError("limits must be a pair of non-negative integers")
+            state["limits"] = [limits[0], limits[1]]
 
         if not preserve_questions:
             qa.invalidate_open_questions(directory, reason=str(reason), new_input_revision=new_revision)

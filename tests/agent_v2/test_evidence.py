@@ -456,7 +456,7 @@ def _parts_declaration(entry):
         "business_type": "parts",
         "invoice_no": _env("SYN-001", _wb("parts", "Invoice", "B1", "INVOICE NO.: SYN-001",
                                            operation="extract_text", start=13, end=20)),
-        "destination": _env("BRA", _wb("parts", "Invoice", "B2", "BRA")),
+        "destination": _env("BRA", _conf("Q-DEST", "msg-1", "destination")),
         "gross_weight": _env(10.5, _wb("parts", "Invoice", "I8", 10.5),
                              _conf("Q-GW", "msg-1", "gross_weight")),
         "packages": _env(2, _conf("Q-PKG", "msg-1", "packages")),
@@ -487,6 +487,9 @@ def _parts_confirmations():
         "Q-PKG": {"question_id": "Q-PKG", "ticket_id": "T-PARTS", "input_revision": 1,
                   "message_id": "msg-1", "field": "packages", "raw": "共 2 件",
                   "resolved_value": 2, "status": "valid"},
+        "Q-DEST": {"question_id": "Q-DEST", "ticket_id": "T-PARTS", "input_revision": 1,
+                   "message_id": "msg-1", "field": "destination", "raw": "目的国：巴西",
+                   "resolved_value": "BRA", "status": "valid"},
     }
 
 
@@ -909,3 +912,44 @@ def test_machine_conversion_feeds_process_standard_ready(tmp_path):
     provenance_text = json.dumps(result["provenance"], ensure_ascii=False)
     assert "0620186623" in provenance_text
     assert "1|装载机|915F|123KW" in provenance_text
+
+
+def test_float_cache_noise_tolerated_but_cent_difference_and_leading_zero_rejected(tmp_path):
+    entry = _save_xlsx(tmp_path / "parts.xlsx", {"Invoice": _parts_sheet_rows()})
+    decl = _parts_declaration(entry)
+    decl["items"][0]["unit_price"]["value"] = "10.000000000000002"
+    decl["items"][0]["unit_price"]["evidence"][0]["raw"] = 10.0
+    decl["items"][0]["net_weight"]["value"] = 1.5
+    decl["items"][0]["net_weight"]["evidence"][0]["raw"] = 1.5000000000000002
+    assert _validate_parts(tmp_path, decl=decl).ok
+
+    bad = copy.deepcopy(decl)
+    bad["items"][0]["unit_price"]["value"] = "10.01"
+    assert "EVIDENCE_VALUE_MISMATCH" in _codes(_validate_parts(tmp_path, decl=bad))
+    leading = copy.deepcopy(decl)
+    leading["items"][0]["qty"]["value"] = "02"
+    assert "EVIDENCE_VALUE_MISMATCH" in _codes(_validate_parts(tmp_path, decl=leading))
+
+
+def test_summary_sums_tolerate_float_noise_from_derived_inputs(tmp_path):
+    entry = _save_xlsx(tmp_path / "parts.xlsx", {"Invoice": _parts_sheet_rows()})
+    decl = _parts_declaration(entry)
+    noisy = 10.000000000000002
+    decl["items"][0]["unit_price"]["value"] = str(noisy)
+    decl["items"][0]["line_amount"]["value"] = str(2 * noisy)
+    decl["summary"]["declared_total"] = "35.000000000000004"
+    decl["summary"]["total_net_weight"]["value"] = "3.0000000000000004"
+    assert _validate_parts(tmp_path, decl=decl).ok
+
+
+def test_destination_requires_business_confirmation_not_workbook_text(tmp_path):
+    entry = _save_xlsx(tmp_path / "parts.xlsx", {"Invoice": _parts_sheet_rows()})
+    decl = _parts_declaration(entry)
+    decl["destination"] = _env("BRA", _wb("parts", "Invoice", "B2", "BRA"))
+    report = _validate_parts(tmp_path, decl=decl)
+    assert not report.ok
+    assert "MISSING_EVIDENCE" in _codes(report)
+    assert all(
+        issue.correctable for issue in report.blocking_issues
+        if issue.code == "MISSING_EVIDENCE"
+    )
